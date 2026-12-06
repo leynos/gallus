@@ -1,0 +1,12 @@
+# This file is the single source of truth for the compiler, its components, and
+# the development backend. `scripts/check-build-tools.sh` reads both the
+# channel and the component list from here rather than duplicating either.
+[toolchain]
+channel = "nightly-2026-12-03"
+components = [
+  "clippy",
+  "llvm-tools-preview",
+  "rust-analyzer",
+  "rustc-codegen-cranelift-preview",
+  "rustfmt",
+]
