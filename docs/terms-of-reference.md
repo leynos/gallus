@@ -20,10 +20,10 @@ visible or a page avoiding horizontal overflow above a specified width. It also
 asks whether browser reuse and native case generation can make broader
 exploration economical.
 
-The project starts from that engineering need. No user study, adoption target,
-or performance benchmark currently establishes wider demand. The first useful
-evidence must come from running a Python test against a real, controlled page
-and diagnosing a deliberately introduced layout defect.
+The project starts from that engineering need. The first useful evidence comes
+from running a Python test against a real, controlled page and diagnosing a
+deliberately introduced layout defect. Existing df12 applications provide
+practical targets for subsequent use; external recruitment is unnecessary.
 
 The inspected repository contains a Rust library scaffold and a greeting
 function. It does not yet implement layout testing or expose the proposed Python
@@ -72,9 +72,8 @@ claim forms part of this draft.
 
 ## 4. Users and stakeholders
 
-The Python library surface is an explicit requirement. The initial user segment
-below is a working assumption derived from that requirement, rather than a
-claim about an established customer base.
+The Python library surface is an explicit requirement. The initial users are
+engineers writing and maintaining tests for df12 web applications.
 
 | Role                                                              | Concern and current alternative                                                                                                                          | Evidence needed                                                                      | Decision right                                                      |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
@@ -86,8 +85,23 @@ claim about an established customer base.
 _Table 2: Stakeholder concerns and the evidence that answers them._
 
 The initial scope does not target people seeking a no-code visual design
-editor. Release ownership and a supported distribution matrix remain open; this
-draft does not invent a governance body or an enterprise deployment requirement.
+editor.
+
+### 4.1. Internal validation targets
+
+Three existing df12 applications provide representative layout workloads:
+
+- Vibe Coder (web game): game controls, play area, and responsive layout.
+- Wildside (progressive web application): mobile layouts, navigation, and
+  viewport-dependent controls.
+- df12-www (df12 home page): content layout, navigation, and breakpoint
+  transitions.
+
+Use these targets as appropriate to the capabilities delivered by each slice.
+These are candidate test workloads, not claims of existing Gallus integration.
+Small deterministic fixtures remain the basis for conformance and acceptance;
+testing all three applications is not a prerequisite for completing a slice.
+External adopter recruitment and adoption targets are deferred.
 
 ## 5. Job to be done
 
@@ -150,9 +164,9 @@ _Table 3: Product goals and their observable outcomes._
 
 ## 7. Success criteria
 
-Implementation acceptance and product outcome measurement answer different
-questions. The following acceptance criteria make early delivery observable;
-they do not substitute for later evidence from application teams.
+The following acceptance criteria make early delivery observable. Internal
+application tests complement the controlled fixtures and help expose additional
+practical requirements.
 
 | ID  | Acceptance target                                                                                  | Conditions and evidence                                                                                                      | Baseline                                |
 | --- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -167,9 +181,8 @@ _Table 4: Initial implementation acceptance criteria._
 Maintainers review the executable evidence for S1–S5. Operational success
 requires measured elapsed time, browser process-tree memory, completed cases,
 and cleanup under a stated workload. Baselines and numerical targets remain
-open under Q3. User-facing outcome validation requires application engineers to
-reproduce and fix defects with the reports; recruitment, measurement ownership,
-and adoption thresholds remain open under Q4.
+open under Q3. Use the internal applications in §4.1 to exercise the workflow
+where useful. Neither external recruitment nor adoption metrics gate delivery.
 
 ## 8. Constraints and assumptions
 
@@ -194,20 +207,20 @@ constraint. No delivery date or infrastructure budget accompanied the brief.
 
 | ID  | Assumption                                                                                         | Failure consequence                                                           | Verification and expiry trigger                                                        |
 | --- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| A1  | [ASSUMED] The first adopter can provide a repeatable application fixture and readiness condition.  | Shrinking and replay may diagnose changing state rather than a layout defect. | Validate with the first real-page slice; revisit when admitting stateful scenarios.    |
-| A2  | [ASSUMED] A bounded Galen profile delivers useful contracts before dynamic language compatibility. | The initial profile may exclude the adopter's essential specifications.       | Exercise representative contracts; revisit before expanding the profile.               |
+| A1  | [ASSUMED] A repeatable application fixture and readiness condition can be established.             | Shrinking and replay may diagnose changing state rather than a layout defect. | Validate with the first real-page slice; revisit when admitting stateful scenarios.    |
+| A2  | [ASSUMED] A bounded Galen profile delivers useful contracts before dynamic language compatibility. | The initial profile may omit useful application contracts.                    | Exercise representative contracts; revisit before expanding the profile.               |
 | A3  | [ASSUMED] Browser reuse offers worthwhile savings for representative workloads.                    | Pool complexity may cost more than it saves.                                  | Compare equivalent cold and reusable runs; revisit before enabling warm fixture reuse. |
 
 _Table 6: Assumptions, consequences, and evidence needed._
 
 ### 8.3 Dependencies
 
-| Dependency                                                                  | Provider and consumer                                                                                        | Unblock condition                                                                                                  | Gate                                               |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Pinned Galen implementation and usable fixture corpus                       | Galen upstream supplies reference behaviour; the Gallus conformance harness consumes it.                     | Record the revision, runtime, licence provenance, harness inputs, and normalized outputs for the declared profile. | Compatibility acceptance, not document drafting.   |
-| Browser automation with the required measurement and isolation capabilities | agent-browser and a supported browser supply execution; the Gallus adapter consumes it.                      | Validate the pinned adapter against the required viewport, reset, readiness, and observation contract.             | First real-page slice and later capability claims. |
-| Native Python packaging                                                     | Python, Rust, and PyO3 supply the build boundary; package users consume the resulting distribution.          | Build, import, and exercise the Python slice on each proposed release platform.                                    | Distribution promises; Q1 remains open.            |
-| Representative application fixture                                          | An initial adopter supplies repeatable application state; acceptance and performance experiments consume it. | Demonstrate reproducibility and a deliberately failing variant.                                                    | User outcome and performance validation.           |
+| Dependency                                                                  | Provider and consumer                                                                               | Unblock condition                                                                                                  | Gate                                               |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Pinned Galen implementation and usable fixture corpus                       | Galen upstream supplies reference behaviour; the Gallus conformance harness consumes it.            | Record the revision, runtime, licence provenance, harness inputs, and normalized outputs for the declared profile. | Compatibility acceptance, not document drafting.   |
+| Browser automation with the required measurement and isolation capabilities | agent-browser and a supported browser supply execution; the Gallus adapter consumes it.             | Validate the pinned adapter against the required viewport, reset, readiness, and observation contract.             | First real-page slice and later capability claims. |
+| Native Python packaging                                                     | Python, Rust, and PyO3 supply the build boundary; package users consume the resulting distribution. | Build, import, and exercise the Python slice on each proposed release platform.                                    | Distribution promises; Q1 remains open.            |
+| Representative application fixture                                          | Controlled fixtures and existing df12 applications provide representative workloads.                | Demonstrate reproducibility and a deliberately failing variant.                                                    | Technical acceptance and performance validation.   |
 
 _Table 7: Capability dependencies and their exact unblock conditions._
 
@@ -222,15 +235,14 @@ the selected versions and their evidence.
 | Q1  | Which Python versions, operating systems, and browser builds form the first release matrix? Gates distribution claims.            | Successful build, import, real-page check, and replay for every advertised combination.                | Maintainers propose the matrix from evidence; project requester resolves scope. |
 | Q2  | Which dynamic Galen constructs justify their implementation cost? Gates expansion beyond the initial declarative profile.         | Representative specifications and oracle cases establish the benefit and required execution semantics. | Review a profile expansion in the design and roadmap.                           |
 | Q3  | What time, memory, and cleanup budgets make the pool worthwhile? Gates performance claims and default tuning.                     | Measure equivalent workloads, establish baselines, and choose explicit targets.                        | Maintainer experiment; requester prioritizes the trade-off.                     |
-| Q4  | Which application teams will validate the workflow, and who owns that measurement? Gates claims about adoption and user outcomes. | Identify a participant, task, outcome measure, and accountable owner.                                  | Product discovery; owner not yet assigned.                                      |
 
 _Table 8: Unresolved decisions and the work they actually gate._
 
 ## 10. Handoff and change control
 
 The brief provides enough direction for a technical design and a vertical slice
-roadmap. Q1–Q4 limit later release and outcome claims; they do not block the
-documentation or a bounded first slice.
+roadmap. Q1–Q3 limit later release and performance claims; they do not block
+the documentation or a bounded first slice.
 
 The design inherits G1–G5, C1–C5, S1–S5, and A1–A3. It owns the Python
 contracts, oracle protocol, IR, browser lifecycle, and verification design. The

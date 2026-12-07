@@ -879,8 +879,11 @@ Durable decision-record candidates are the Galen compatibility/profile
 contract, agent-browser process adapter, and fixture isolation policy. They
 remain draft design decisions here; maintainers can record accepted decisions
 in architecture decision records without duplicating this entire document.
-Adopter validation (ToR Q4) concerns usefulness of the resulting workflow and
-does not substitute for conformance evidence.
+Vibe Coder, Wildside, and df12-www provide internal application workloads for
+exercising delivered capabilities (see [ToR §4.1](terms-of-reference.md#41-internal-validation-targets)).
+Use them alongside controlled fixtures as appropriate. External recruitment
+does not gate implementation, and application use does not substitute for
+conformance evidence.
 
 This draft is ready to inform the first bounded implementation plan. No
 installed `execplans` skill was available during documentation authoring, so a

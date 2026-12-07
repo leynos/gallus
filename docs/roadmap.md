@@ -171,11 +171,13 @@ introduces another source of state.
   unstable replay.
   - Requires 2.2.2. See
     [design §§8.3, 12.1](gallus-design.md#83-semantic-shrinking-and-a-worked-counterexample)
-    and [ToR S2/Q4](terms-of-reference.md#7-success-criteria).
+    and [ToR S2](terms-of-reference.md#7-success-criteria).
   - Success: the controlled island produces an independently reproduced
     reduced failure; other cases expose unsupported global-minimum claims and
-    report `unstable` or `budget_exhausted` correctly. Record the adopter
-    validation task and owner before making usefulness or adoption claims.
+    report `unstable` or `budget_exhausted` correctly. Existing df12
+    applications can exercise the delivered workflow where appropriate (see
+    [ToR §4.1](terms-of-reference.md#41-internal-validation-targets)).
+    Application integration and external recruitment do not gate this task.
 
 ## 3. Reuse browser resources without changing the answer
 
