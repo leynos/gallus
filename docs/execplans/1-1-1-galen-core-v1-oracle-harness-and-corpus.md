@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (expert design review in progress; not yet ready for approval)
+Status: DRAFT (expert design review applied; awaiting owner approval)
 
 Branch: `1-1-1-galen-core-v1-oracle-harness-and-corpus`
 
@@ -32,8 +32,8 @@ contributor can do three things that are impossible today:
 1. Run `make test` on a machine without Java and see a committed *corpus*
    (versioned examples with Galen's recorded answers) replayed against a small
    reference evaluator. The replay passes for the correct evaluator and fails,
-   at exactly the witness that matters, for a deliberately wrong evaluator that
-   treats an upper bound as exclusive.
+   at exactly the witnesses that matter, for a deliberately wrong evaluator
+   that treats an upper bound as exclusive.
 2. Run `make oracle-verify` on a machine with a Java Development Kit (JDK) and
    Maven, and see the pinned Galen build asked every corpus question again,
    with any drift from the committed answers reported as a failure.
@@ -46,19 +46,37 @@ A small example makes the central claim concrete. For the specification line
 Galen build is asked about widths 239, 240, 720, and 721. The expected recorded
 answers are fail, pass, pass, fail. An evaluator that uses `width < 720`
 instead of `width <= 720` agrees at 239, 240, and 721 but disagrees at 720. The
-harness must report that single disagreement. If it reports nothing, the
-harness cannot tell a right implementation from a plausible wrong one, and the
-task has failed.
+harness must report that disagreement. If it reports nothing, the harness
+cannot tell a right implementation from a plausible wrong one, and the task has
+failed.
 
 The harness must also never confuse three different things: Galen accepted the
 input, Galen rejected the input, and the harness itself failed to obtain an
 answer (Java missing, a crash, a timeout, malformed output). The third is never
 evidence about the input.
 
-This plan adds no parser, no typed intermediate representation (IR), no Python
-package, no browser adapter, and no public Rust interface. The `greet()` stub
-is untouched. Existing behaviour is preserved except that `tests/stub.rs`,
-whose own comment says to delete it once real tests exist, is removed.
+Existing behaviour is preserved except that `tests/stub.rs`, whose own comment
+says to delete it once real tests exist, is removed.
+
+### Out of scope
+
+- A Galen parser, a typed intermediate representation (IR), a production
+  evaluator, the Python package, a browser adapter, or any public Rust
+  interface. These belong to roadmap 1.1.2 and later. The `greet()` stub is
+  untouched.
+- Deciding what the `galen-core-v1` profile admits. This task records what
+  Galen does (decision D8).
+- Fractional measurements, real browsers, and agreement between Galen's
+  Selenium measurements and Gallus's (browser correspondence, roadmap 1.2.1).
+- Held-out cases that implementers may not edit (roadmap 4.2.2), though the
+  corpus layout must not prevent them.
+- Grammar-generated sources, mutated malformed sources, and real HTML
+  fixtures, which `docs/gallus-design.md` §7.2 lists for later corpus growth.
+- Imports, properties files, section filters, tags, and scripted expansion in
+  page specifications.
+- A hosted continuous-integration job that runs the live oracle (decision D6).
+- Any Verus or Kani proof, and any prover wiring (decision D5).
+- Correcting `docs/users-guide.md`, which still describes a project template.
 
 ## Constraints
 
@@ -77,9 +95,11 @@ whose own comment says to delete it once real tests exist, is removed.
 - No source-compatibility machinery of any kind: the crate is unreleased
   (version 0.1.0, no release tag) and has no external consumers.
 - The oracle's answers are never authored or edited by hand. Files under
-  `tests/conformance/corpus/galen-core-v1/expected/` are written only by
-  `make oracle-record` from the pinned Galen build. A golden expectation is
-  never weakened to make a check pass (`docs/gallus-design.md` §13).
+  `tests/conformance/corpus/galen-core-v1/expected/`, and the seal in the
+  corpus manifest, are written only by `make oracle-record` from the pinned
+  Galen build. A golden expectation is never weakened to make a check pass
+  (`docs/gallus-design.md` §13). When an author's prediction disagrees with the
+  oracle, the prediction is corrected, never the recorded answer.
 - Upstream Galen material copied into the corpus keeps its Apache-2.0
   attribution: a copy of the licence, the origin repository, commit, and path
   for each derived case, and a statement of what was changed. This repository
@@ -93,7 +113,9 @@ whose own comment says to delete it once real tests exist, is removed.
 - Environment variables are not read with `std::env::var` (denied in
   `clippy.toml`) and tests do not mutate the process environment. The child
   Java process receives a cleared environment through `Command::env_clear`,
-  which is the one permitted form of environment configuration.
+  which is the one permitted form of environment configuration. The location of
+  the oracle build is passed to the adapter as a value, never discovered from
+  the environment.
 - Dependencies use caret requirements only. The authorized additions are
   listed in `Interfaces and dependencies`; anything else needs escalation.
 - `typos.toml` is generated and must not be edited by hand. Narrow spelling
@@ -119,39 +141,42 @@ Each changed path belongs to exactly one category by this whole-file rule:
 - Code: `tests/**/*.rs`, `tests/**/*.feature`, `tools/galen-oracle/src/**`,
   and `Makefile`.
 - Test data: hand-authored case files under
-  `tests/conformance/corpus/galen-core-v1/cases/` and the corpus manifest.
+  `tests/conformance/corpus/galen-core-v1/cases/`.
 - Configuration: `Cargo.toml`, `.config/nextest.toml`,
-  `tools/galen-oracle/pom.xml`, `.gitignore`, and `typos.local.toml`.
+  `tools/galen-oracle/pom.xml`, `tools/galen-oracle/settings.xml`,
+  `.gitignore`, and `typos.local.toml`.
 - Documentation: everything under `docs/` except `docs/execplans/`, plus
-  `README.md`, corpus `README.md`, and licence or provenance notices.
+  `README.md`, the corpus `README.md`, and provenance notices.
 - Generated and excluded from all budgets: `Cargo.lock`,
-  `tools/galen-oracle/SHA256SUMS`, oracle-written files under
-  `tests/conformance/corpus/galen-core-v1/expected/`, `insta` snapshot files
+  `tools/galen-oracle/SHA256SUMS`, the corpus `manifest.json` and files under
+  `expected/` (both written by the recorder), `insta` snapshot files
   (`*.snap`), and the verbatim Apache-2.0 licence text.
 
 No comparable history exists for sizing. The only prior plan,
 `docs/execplans/documentation-foundation.md`, was documentation-only, set no
-size, time, or iteration budget, and forbade code. The budgets below are
-therefore first estimates from the survey in `Context and orientation`, with
-about one third contingency, and repeated pressure on them is a signal to
-revisit scope, not to raise them.
+size, time, or iteration budget, and forbade code. The budgets below are first
+estimates from the survey in `Context and orientation`. The design review
+judged the first draft's code and data estimates too low for twelve modules
+under a 70-line function limit and a complexity threshold of 9, so they were
+re-based before approval, with about one quarter contingency. Pressure on them
+during execution is a signal to revisit scope, not to raise them.
 
-- Files: more than 45 changed non-ExecPlan, non-generated files.
-- Code: more than 1,900 net lines. Estimate: about 1,050 lines of Rust across
-  nine modules, 330 of Java, 40 of Gherkin, 30 of Makefile.
-- Test data: more than 900 net lines. Estimate: about 80 cases at roughly
-  eight lines each.
-- Configuration: more than 220 net lines. Estimate: about 25 in `Cargo.toml`,
-  10 in nextest configuration, 110 in `pom.xml`.
-- Documentation: more than 480 net lines. Estimate: about 110 for the decision
-  record, 90 for the developers' guide, 60 across the design, context, layout,
-  contents, and users' guide, and 60 for corpus provenance.
+- Files: more than 55 changed non-ExecPlan, non-generated files.
+- Code: more than 2,700 net lines. Estimate: about 1,650 lines of Rust across
+  thirteen modules including tests, 420 of Java, 50 of Gherkin, 25 of Makefile.
+- Test data: more than 1,300 net lines. Estimate: about 60 cases at roughly
+  sixteen lines each.
+- Configuration: more than 260 net lines. Estimate: about 25 in `Cargo.toml`,
+  12 in nextest configuration, 130 in `pom.xml`, 25 in `settings.xml`.
+- Documentation: more than 480 net lines. Estimate: about 120 for the decision
+  record, 100 for the developers' guide, 60 across the design, context, layout,
+  and contents, and 60 for corpus provenance.
 - Interface: any need for a `pub` item in `src/`, or for a Cargo feature.
 - Dependencies: any crate, Maven artefact, or tool not listed in
   `Interfaces and dependencies`.
 - Architecture: any need to run Java during `make test`, to hand-edit an
-  expected file, to build Galen from source, or to change the pinned Galen
-  identity.
+  expected file or the seal, to build Galen from source, or to change the
+  pinned Galen identity.
 - Oracle disagreement with this plan: if the pinned Galen build's answer for
   any of the six central witnesses (239, 240, 720, 721, absent, not displayed)
   differs from the prediction in `Purpose / big picture`, stop. The oracle is
@@ -169,40 +194,73 @@ another.
 ## Risks
 
 - Risk: Galen 2.4.4 targets Java 8 and may misbehave on JDK 21 (reflection
-  limits, the bundled Rhino 1.7.7.2 script engine, or Selenium classes loading
-  at start-up). Severity: high. Likelihood: medium. Mitigation: `EP-M0` proves
-  the six central witnesses on JDK 21 before any Rust is written. Contingency,
-  in order: JDK 27 (installed), then a Java 8 container under rootless Podman.
-  Either contingency changes the recorded runtime and needs owner approval.
+  limits, the bundled Rhino 1.7.7.2 script engine, logging bindings, or
+  Selenium classes loading at start-up). Severity: high. Likelihood: medium.
+  Mitigation: `EP-M0` exercises both the single-line reader and the
+  whole-specification reader (which starts Rhino) on JDK 21 before any Rust is
+  written. Contingency, in order: JDK 27 (installed), then a Java 8 container
+  under rootless Podman. Either contingency changes the recorded runtime and
+  needs owner approval.
 - Risk: the committed expected answers drift from Galen, or are edited by
   hand, and ordinary gates keep passing because they only replay the record.
-  Severity: high. Likelihood: low. Mitigation: `make oracle-verify` re-asks
-  every question and fails on any difference; the developers' guide makes it a
-  required check for any change touching the corpus, the adapter, or the pin.
-  Residual gap: no hosted job runs it (see decision D6).
+  Severity: high. Likelihood: medium. Mitigation: the recorder writes a *seal*
+  into the corpus manifest (digests of every case file, every expected file,
+  the oracle class path, and the adapter sources). The Java-free tier checks
+  the seal, so hosted CI fails when a case, the adapter, or the pin changes
+  without re-recording, and a hand edit needs a second, visible edit to the
+  seal. `make oracle-verify` re-asks every question. Residual gap: a determined
+  hand edit of both files is caught only by the live tier, which no hosted job
+  runs (decision D6).
+- Risk: verification rots because it fails for reasons unrelated to Galen,
+  such as a routine JDK patch update, and contributors stop running it.
+  Severity: high. Likelihood: high if unaddressed. Mitigation: only the Java
+  feature release (21), the class-path digest, the adapter digest, and the
+  explicit configuration are enforced. The full JDK vendor and version are
+  recorded once in the manifest as information.
+- Risk: the child process deadlocks or is orphaned: a full output pipe blocks
+  the Java process while the parent waits, or a killed test leaves a Java
+  process running on a shared host. Severity: high. Likelihood: medium.
+  Mitigation: the adapter writes its response to a file; its standard output
+  and error are redirected to files, never pipes; it halts itself at its own
+  deadline; the parent kills and reaps on expiry; the timeout test asserts the
+  child was reaped.
 - Risk: Galen reads ambient configuration (a `galen.config` file in the
   working directory or home directory), which changes the `~` tolerance and
   whether visibility is checked. Severity: medium. Likelihood: medium.
-  Mitigation: the child runs in an empty temporary working directory with
-  `user.home` pointing at another empty directory, a cleared environment, and
-  explicit property values; the adapter echoes the effective values and the
-  harness rejects a mismatch.
-- Risk: Maven resolves a different transitive jar than the one recorded.
-  Severity: medium. Likelihood: low. Mitigation:
-  `tools/galen-oracle/SHA256SUMS` lists every resolved jar, and
-  `make oracle-build` fails unless the resolved set matches it exactly in both
-  directions.
+  Mitigation: the child runs in a fresh run directory with `user.home` pointing
+  at another empty directory, a cleared environment, and explicit property
+  values; the adapter echoes the effective values and the harness rejects a
+  mismatch. `EP-M0` plants decoy configuration files to prove the isolation.
+- Risk: Maven resolves a different transitive jar than the one recorded, or a
+  contributor's mirror settings substitute another repository. Severity:
+  medium. Likelihood: low. Mitigation: a committed
+  `tools/galen-oracle/settings.xml` names Maven Central only; Maven runs with
+  strict checksums and a cleared environment; the Rust adapter verifies every
+  jar against `tools/galen-oracle/SHA256SUMS`, in both directions, at every
+  launch.
+- Risk: Maven plugins are code that runs at build time and are pinned by
+  version, not by digest. Severity: medium. Likelihood: low. Mitigation: pin
+  every plugin version in `pom.xml`; run Maven with a cleared environment so no
+  credential is exposed; `EP-M0` evaluates whether Maven 3.9's trusted-checksum
+  support can cover plugins and records the finding. Residual risk is accepted
+  for a developer-only tool and stated in the decision record.
+- Risk: Maven Central stops serving a jar from this 2019 dependency set.
+  Severity: medium. Likelihood: low. Mitigation: the checksum file proves
+  integrity whatever the source; `EP-M0` records the jar count and size so the
+  owner can archive `target/galen-oracle/lib/` outside the repository.
 - Risk: old transitive dependencies (Selenium 3.14.0, Jackson 2.9.7) carry
   known vulnerabilities. Severity: low. Likelihood: high. Mitigation: they run
   only on a developer machine, on repository-controlled input, with no network
-  use at run time and no installation outside `target/`. They never ship. The
-  decision record states this boundary.
+  use at run time and no installation outside `target/`. They never ship.
 - Risk: the corpus encodes Galen's parsing quirks (for example a missing `px`
   accepted after `>`), and a later reader mistakes a recorded quirk for a
   feature the profile promises. Severity: medium. Likelihood: medium.
-  Mitigation: every case carries a `disposition` of `core` or `quirk`; this
-  task records what Galen does and explicitly does not decide profile admission
-  (decision D8).
+  Mitigation: every case carries a `disposition` of `core` or `quirk`; quirks
+  are excluded from agreement counts and reported separately (decision D8).
+- Risk: Galen keeps configuration in static singletons, so an answer could
+  depend on the order of queries within one batch. Severity: medium.
+  Likelihood: low. Mitigation: `EP-M3` records once in file order and once in
+  reversed order and requires identical answers.
 - Risk: adding the first dependencies makes the first build slow while compile
   slots are shared with other agents. Severity: low. Likelihood: high.
   Mitigation: allow for queueing in time budgets; never start a second build to
@@ -218,15 +276,19 @@ another.
 - [x] (2026-12-08) Reconnaissance completed: repository survey, upstream
   document reconciliation, Galen source research at the pinned commit, and host
   tool checks.
-- [x] (2026-12-08) Initial draft written.
-- [ ] Expert design review applied (in progress; findings not yet folded in).
-- [ ] Plan approved by the owner, including decisions D1, D2, D5, D6, and D7.
-- [ ] `EP-M0` feasibility probe: pinned Galen answers the six central
-  witnesses on the recorded JDK.
-- [ ] `EP-M1` pure comparison core and negative control pass without Java.
-- [ ] `EP-M2` oracle adapter, build pinning, and recorded seed corpus.
-- [ ] `EP-M3` recorded replay, live verification, and behavioural acceptance.
-- [ ] `EP-M4` documentation, decision record, and delivery closure; roadmap
+- [x] (2026-12-08) Initial draft written and committed (`389b1c1`).
+- [x] (2026-12-08) Expert design review held (three independent reviewers) and
+  its accepted findings applied; see decisions D11 to D18 and the
+  `Revision note`.
+- [ ] Plan approved by the owner, including decisions D1, D2, D5, D6, D7, D8,
+  and D9.
+- [ ] `EP-M0` feasibility probe: pinned Galen answers the central witnesses on
+  the recorded JDK under isolated configuration.
+- [ ] `EP-M1` pure comparison core and negative controls pass without Java.
+- [ ] `EP-M2` oracle adapter, pinning, and the six central witnesses recorded.
+- [ ] `EP-M3` seed corpus breadth recorded and sealed.
+- [ ] `EP-M4` recorded replay, live verification, and behavioural acceptance.
+- [ ] `EP-M5` documentation, decision record, and delivery closure; roadmap
   1.1.1 ticked.
 
 ## Surprises & discoveries
@@ -245,25 +307,32 @@ another.
 - Observation: Galen measures element size as whole numbers.
   Evidence: `SpecValidationSize` reads `element.getArea().getWidth()`, and
   `Rect` holds `int` fields. Impact: the shared observation record uses integer
-  CSS pixels for this slice; fractional measurements are out of scope here and
-  belong to browser correspondence (roadmap 1.2.1).
+  CSS pixels for this slice.
+- Observation: Galen compares an observed value with a bound by scaling a
+  `double` by ten to the bound's precision and truncating toward zero to an
+  `int` (`RangeValue.convertValue`). Impact: the proof statements carried
+  forward to 1.1.2 must model that computation, not an idealized one.
 - Observation: Galen's range parser is more permissive than the illustrative
   grammar in `docs/gallus-design.md` §5.2. Evidence (by reading source, to be
-  confirmed by the oracle in `EP-M2`): `width > 100` parses without `px`;
+  confirmed by the oracle in `EP-M3`): `width > 100` parses without `px`;
   non-numeric text before the first digit is skipped; a leading `-` is
   accepted. Impact: recorded as `quirk` cases; the design grammar is not
   changed by this task (decision D8).
 - Observation: the host had no Java when planning began; the owner then
   installed OpenJDK 21.0.13 (default `java`, `javac`, and Maven 3.9.9 runtime)
-  and OpenJDK 27.0.1 (with compiler). JDK 21 is the oldest available on Rocky
-  10. Both compilers accept `--release 8` with an obsolescence warning. Impact:
-  decision D2.
+  and OpenJDK 27.0.1 with its compiler. JDK 21 is the oldest release available
+  on Rocky 10. Both compilers accept `--release 8` with an obsolescence
+  warning. Impact: decision D2.
 - Observation: Verus is not installed on the host and the repository
   configures neither Verus nor Kani (Kani is installed but unwired). Impact:
   decision D5.
 - Observation: `AGENTS.md` says the nextest configuration serializes
   compiler-spawning tests, but only the `ui` profile does. Impact: the
   live-oracle tests need their own serialized test group.
+- Observation: `make spelling` checks tracked files only, so a new document
+  can pass while untracked and fail once committed. Evidence: the first draft
+  of this plan passed, then failed on a hyphenated word after `git add`.
+  Impact: stage new files before running the spelling gate.
 
 ## Decision log
 
@@ -275,83 +344,134 @@ another.
   the same code. The rejected alternative, building Galen from source at the
   pin, drags in a Node.js 6 download through `frontend-maven-plugin`,
   decade-old Maven plugins, and a build that upstream only ran on JDK 8, all to
-  reproduce a jar that already exists with a published checksum. This is a
-  clarification of `docs/gallus-design.md` §7.1, which names only the commit;
-  `EP-M4` records it there and in the decision record. Needs owner acceptance.
-  Date/Author: 2026-12-08, planning agent.
-- D2. Decision: record OpenJDK 21 (the host default, an LTS release, and the
-  JDK Maven runs on) as the oracle runtime; compile the adapter with
-  `--release 17`. Rationale: JDK 21 is the oldest release available on the host
-  platform and is what `java` and `mvn` resolve to, so the recorded runtime
-  matches what a contributor gets by default. JDK 27 is kept as the first
-  contingency. The runtime's vendor and version are written into every expected
-  file, so a different runtime is visible, not silent. Needs owner acceptance.
-  Date/Author: 2026-12-08, planning agent.
+  reproduce a jar that already exists with a published checksum. This clarifies
+  `docs/gallus-design.md` §7.1, which names only the commit; `EP-M5` records it
+  there and in the decision record. Needs owner acceptance. Date/Author:
+  2026-12-08, planning agent.
+- D2. Decision: record OpenJDK feature release 21 as the oracle runtime and
+  compile the adapter with `--release 17`. Enforce the feature release only.
+  Rationale: JDK 21 is the oldest release on the host platform, a long-term
+  support release, and what `java` and `mvn` resolve to by default. Enforcing
+  the full version string would break verification at every quarterly update
+  and exclude contributors on another vendor's build. JDK 27 is the first
+  contingency. A Java 8 container was considered as the pinned runtime and
+  rejected for a solo-maintained project as heavier than the risk warrants; it
+  stays the documented fallback. Needs owner acceptance. Date/Author:
+  2026-12-08, planning agent; revised after review.
 - D3. Decision: two tiers. The *recorded* tier replays committed oracle
   answers and runs in ordinary gates without Java. The *live* tier asks the
   pinned Galen build and runs only through `make oracle-verify` and
   `make oracle-record`. Rationale: roadmap 1.3.1 forbids Java in normal checks,
   and hosted CI provisions no JDK. Recording alone would let drift hide;
   live-only would make every gate depend on Java. The two tiers share one
-  comparison core, so the recorded tier cannot quietly use different rules.
-  Date/Author: 2026-12-08, planning agent.
+  comparison core. Date/Author: 2026-12-08, planning agent.
 - D4. Decision: the harness is one integration-test binary,
   `tests/conformance/main.rs`, organized as ports and adapters, not a new crate
   and not a feature-gated module in `src/`. Rationale: `docs/gallus-design.md`
   §4 says to keep components as modules until a packaging boundary is
   demonstrated. A test binary adds no public interface, no doctest obligations,
-  and no compiled code in the library. The rejected alternative, a
-  `conformance` Cargo feature inside the crate, would let later comparisons see
-  crate internals but would add a feature and public surface before any
-  consumer exists. Task 1.1.2 supplies the first real candidate and may promote
-  the harness under the abstraction policy in `AGENTS.md` if the test-binary
-  boundary then proves too narrow. Date/Author: 2026-12-08, planning agent.
+  and no compiled code in the library. Known consequence for 1.1.2: an
+  integration test sees only `pub` items, so that task must choose how its
+  parser and evaluator reach the candidate port, either through a public
+  function that projects its IR into the normalized structure defined here, or
+  by promoting the harness under the abstraction policy in `AGENTS.md`. This
+  plan does not pre-empt that choice. Date/Author: 2026-12-08, planning agent;
+  revised after review.
 - D5. Decision: no Verus or Kani proof in this task. The witness lemma is
   discharged by exhaustive enumeration over a small domain plus a `proptest`
-  property; its statement is recorded for reuse. Rationale: see
-  `Formal verification decision`. In short, the only evaluator this task
-  contains is a test-only reference model that 1.1.2 replaces; the authority
-  for inclusivity is Galen's observed behaviour, which no proof reaches; and
-  wiring a prover (pin files, Makefile target, contract tests) for a
-  four-comparison fact about scaffolding would be an artificial obligation.
-  Needs owner acceptance, since the brief asks for Verus wherever contractual
-  logic warrants it. Date/Author: 2026-12-08, planning agent.
+  property; improved proof statements are recorded for 1.1.2. Rationale: see
+  `Formal verification decision`. In short, no stable, production pure kernel
+  exists to prove anything about; the only evaluator here is a test-only model
+  that 1.1.2 deletes; and the property that carries risk is empirical. Needs
+  owner acceptance, since the brief asks for Verus wherever contractual logic
+  warrants it. Date/Author: 2026-12-08, planning agent; review concurred.
 - D6. Decision: no hosted CI job runs the live oracle in this task.
   Rationale: it would need JDK and Maven provisioning, a dependency cache,
   network access to Maven Central, and updates to the workflow contract checks,
-  which is a separate reviewable change. The cost is that drift is caught only
-  when someone runs `make oracle-verify`. Recommended follow-up: add the hosted
-  job before roadmap 1.3.2 publishes a live conformance matrix. Needs owner
-  acceptance. Date/Author: 2026-12-08, planning agent.
+  which is a separate reviewable change. The seal (D13) lets hosted CI catch
+  most staleness without Java. Recommended follow-up: add the hosted job before
+  roadmap 1.3.2 publishes a live conformance matrix. Needs owner acceptance.
+  Date/Author: 2026-12-08, planning agent.
 - D7. Decision: record the oracle contract as a proposed decision record,
-  `docs/adrs/adr-0001-galen-oracle-harness.md`, covering D1, D2, D3, the
-  outcome classification, and the corpus record format. Rationale:
+  `docs/adrs/adr-0001-galen-oracle-harness.md`. Rationale:
   `docs/gallus-design.md` §13 names the Galen compatibility contract as a
   decision-record candidate, and these choices are hard to reverse once later
   tasks build on the corpus. Its status stays `Proposed` until the owner
   accepts it; this plan does not self-accept. Date/Author: 2026-12-08, planning
   agent.
 - D8. Decision: this task records what Galen does; it does not decide what
-  `galen-core-v1` admits. Cases are tagged `core` (the forms named in design
-  §5.1 and §5.2) or `quirk` (anything Galen accepts or rejects surprisingly).
+  `galen-core-v1` admits. Cases are `core` (the forms named in design §5.1 and
+  §5.2, each with an author's prediction) or `quirk` (anything else, with no
+  prediction, excluded from agreement counts and reported separately).
   Rationale: profile admission is a product decision tied to the parser in
-  1.1.2 and 1.2.1. Recording quirks now is cheap and prevents a parser from
-  being written against the illustrative grammar alone. Date/Author:
+  1.1.2 and 1.2.1. Recording quirks now is cheap and stops a parser being
+  written against the illustrative grammar alone. Needs owner acceptance,
+  because it shapes what counts as conformance evidence. Date/Author:
   2026-12-08, planning agent.
 - D9. Decision: only an upstream `SyntaxException` counts as *rejection*. Any
-  other exception from Galen while reading or validating is reported as the
-  harness failure `oracle_exception`, with the case quarantined and explained.
-  Rationale: Galen throws `IllegalArgumentException` and `NullPointerException`
-  on some inputs. Treating every exception as "Galen said no" would turn
-  harness bugs and upstream crashes into negative syntax evidence, which
-  `docs/gallus-design.md` §7.2 forbids. Date/Author: 2026-12-08, planning agent.
+  other exception from Galen is the harness failure `oracle_exception`, and the
+  case is quarantined with a written reason. Rationale: Galen throws
+  `IllegalArgumentException` and `NullPointerException` on some inputs.
+  Treating every exception as "Galen said no" would turn harness bugs and
+  upstream crashes into negative syntax evidence, which `docs/gallus-design.md`
+  §7.2 forbids. Needs owner acceptance, for the same reason as D8. Date/Author:
+  2026-12-08, planning agent.
 - D10. Decision: the adapter answers a whole batch in one Java process, and
-  the harness never keeps a process alive between test functions. Rationale:
-  starting a Java process per case would cost about a second each for roughly
-  eighty cases. A shared long-lived process would need a process-wide handle,
-  which the fixture guidance rules out because such a handle is never dropped.
-  One short-lived process per verification run has a clear owner, deadline, and
-  clean-up. Date/Author: 2026-12-08, planning agent.
+  the harness never keeps a process alive between test functions. Rationale: a
+  process per case would cost about a second each. A shared long-lived process
+  would need a process-wide handle, which the fixture guidance rules out
+  because such a handle is never dropped. One short-lived process per run has a
+  clear owner, deadline, and clean-up. Date/Author: 2026-12-08, planning agent.
+- D11. Decision: reject the alternative of a Java-owned live tier with a
+  data-only corpus and a thin Rust replay. Rationale: the review's strongest
+  alternative would remove the subprocess adapter and about a third of the
+  Rust. It was rejected because harness failures would become Maven exit codes
+  instead of typed inconclusive outcomes, which is the roadmap's first success
+  criterion, and because Rust could not query the oracle on demand, which 1.1.2
+  and later generated differential cases need. Using Galen's command-line
+  distribution was also rejected: it has no seam for supplying observations
+  without a browser. Date/Author: 2026-12-08, design review.
+- D12. Decision: the candidate port has two operations, `recognize` and
+  `evaluate`, and each `core` case carries an author's prediction that the
+  test-only candidates are built from. Rationale: the first draft's port could
+  only produce semantic disagreement, while the report counted four kinds, and
+  its reference model had no stated source of bounds. Author predictions give a
+  candidate that is independent of the oracle: the oracle's recorded structure
+  is compared *against* the prediction, not used to build the model.
+  Date/Author: 2026-12-08, design review.
+- D13. Decision: the recorder seals the corpus; the hand-typed per-case hash
+  is dropped. Rationale: a hash typed beside the text it covers detects nothing
+  and ignored the observation. A recorder-written seal binds each answer to its
+  whole query and makes staleness visible without Java. Date/Author:
+  2026-12-08, design review.
+- D14. Decision: the oracle port returns a result that is total over the
+  requested cases by construction, separating whole-batch failures from
+  per-case failures. Rationale: a list of pairs permits missing, duplicate, and
+  unknown identifiers and forces batch failures to be copied into every case.
+  Date/Author: 2026-12-08, design review.
+- D15. Decision: the adapter writes its response to a file as one line per
+  query; standard output and error go to files; class-path verification happens
+  in the Rust adapter at every launch. Rationale: avoids pipe deadlock and log
+  pollution, names the culprit when a batch dies part-way, and closes the gap
+  between build-time verification and run time. It also keeps checksum logic in
+  tested Rust instead of an unlinted Makefile recipe. Date/Author: 2026-12-08,
+  design review.
+- D16. Decision: recording and verification are separate entry points selected
+  by test-name filters (`record::` and `live::`), and verification never
+  writes. Rationale: if one filter covered both, verification would re-record
+  and always pass. Date/Author: 2026-12-08, design review.
+- D17. Decision: Maven stays the resolver, with committed settings.
+  Rationale: the review asked whether a committed list of URLs and digests with
+  plain `javac` would remove Maven's build-time code execution. It would, at
+  the cost of hand-maintaining a transitive closure of several dozen jars.
+  Maven with pinned plugins, Central-only settings, strict checksums, and a
+  cleared environment is the smaller maintenance burden; `EP-M0` records the
+  closure so the choice can be revisited with evidence. Date/Author:
+  2026-12-08, planning agent.
+- D18. Decision: `docs/users-guide.md` is not changed.
+  Rationale: no behaviour a library consumer can observe changes, and the guide
+  currently describes a project template. Contributor-facing material goes in
+  the developers' guide. Date/Author: 2026-12-08, design review.
 
 ## Outcomes & retrospective
 
@@ -371,8 +491,8 @@ The repository is a single Cargo package, `gallus` 0.1.0, edition 2024, with no
 workspace, no features, and no dependencies of any kind. `src/lib.rs` contains
 a crate comment and `pub const fn greet() -> &'static str`. `tests/stub.rs`
 contains one placeholder test whose module comment says to delete it once real
-tests exist. A code-graph index of the tree shows twelve files and no other
-Rust symbols.
+tests exist; it does not call `greet()`. A code-graph index of the tree shows
+twelve files and no other Rust symbols.
 
 The Rust toolchain is pinned to `nightly-2026-12-03` in `rust-toolchain.toml`,
 using the Cranelift code generator and the mold linker for development builds.
@@ -382,7 +502,8 @@ environment variables through `std::env`. `Cargo.toml` denies, among others,
 `expect_used`, `unwrap_used`, `indexing_slicing`, `string_slice`,
 `float_arithmetic`, the lossy cast lints, `print_stdout`, `print_stderr`, and
 `missing_docs`. These apply to test binaries too, apart from the test-only
-allowance for `expect`.
+allowance for `expect`, which does not cover helper functions outside a
+`#[test]` function.
 
 ### Gates as they really are
 
@@ -392,23 +513,25 @@ allowance for `expect`.
 `make markdownlint` and `make nixie` exist and are not part of `all`.
 `make test` uses `cargo nextest` when available and then runs doctests.
 `make test-ui` is a deliberate no-op while no `tests/compile_*.rs` exists.
-Hosted CI (`.github/workflows/ci.yml`) runs on `ubuntu-latest`, provisions no
-Java, and exercises tests through the coverage action, not `make test`. No
-Makefile target mentions Java, Verus, or Kani.
+`make lint` runs `shellcheck` over tracked `*.sh` files only, so shell inside a
+Makefile recipe is not linted. Hosted CI (`.github/workflows/ci.yml`) runs on
+`ubuntu-latest`, provisions no Java, and exercises tests through the coverage
+action, not `make test`. No Makefile target mentions Java, Verus, or Kani.
 
 ### What the upstream documents say about this task
 
 `docs/roadmap.md` lists 1.1.1 as unchecked, with no deferral attached, and
 1.1.2 as its only direct dependant. All 29 roadmap checkboxes are unchecked,
 which matches the tree. `docs/gallus-design.md` §7 pins Galen by commit, asks
-for the runtime, dependency manifest, configuration, locale, and adapter
-revision to be recorded, and names the 239/240/720/721 witnesses and the
-exclusive-upper-bound negative control. `docs/terms-of-reference.md` requires
-"the revision, runtime, licence provenance, harness inputs, and normalized
-outputs" to be recorded for the pinned Galen dependency. `docs/context.md`
-defines *compatibility profile*, *syntax oracle*, *semantic oracle*,
-*conformance corpus*, *differential discrepancy*, and the four statuses
-`passed`, `failed`, `inconclusive`, and `error`.
+for the runtime, dependency manifest, configuration, locale, properties,
+section filters, and adapter revision to be recorded, and names the
+239/240/720/721 witnesses and the exclusive-upper-bound negative control.
+`docs/terms-of-reference.md` requires "the revision, runtime, licence
+provenance, harness inputs, and normalized outputs" to be recorded for the
+pinned Galen dependency. `docs/context.md` defines *compatibility profile*,
+*syntax oracle*, *semantic oracle*, *conformance corpus*, *differential
+discrepancy*, and the four run statuses `passed`, `failed`, `inconclusive`, and
+`error`.
 
 ### Reconciled stale or inconsistent statements
 
@@ -421,29 +544,32 @@ defines *compatibility profile*, *syntax oracle*, *semantic oracle*,
   D1 reconciles this.
 - `docs/context.md` does not define *witness*, *canonical observation*,
   *negative control*, or *harness failure*, though the design uses the first
-  three. `EP-M4` adds them.
+  three. `EP-M5` adds them.
+- `docs/context.md` uses `passed` and `failed` for run statuses, and calls a
+  crash an `error`. This plan uses passed and failed for one oracle verdict on
+  one predicate, and follows design §7.2 in treating an oracle crash as an
+  inconclusive *harness* outcome. `EP-M5` states the two layers explicitly in
+  `docs/context.md` so the words are not confused.
 - `docs/gallus-design.md` §7.2 asks for held-out cases; the roadmap schedules
-  them in 4.2.2, not here. They are out of scope, and the corpus layout must
-  not prevent them.
-- `docs/users-guide.md` still describes a rendered project template, not
-  Gallus, while `README.md` says it covers current scaffold commands. Fixing
-  that mismatch is outside this task; `EP-M4` adds only the new Makefile
-  targets to its target list.
+  them in 4.2.2, not here.
+- `docs/users-guide.md` describes a rendered project template, while
+  `README.md` says it covers current scaffold commands. Out of scope (D18).
 - `docs/context.md` calls `galen-core-v1` a *proposed* profile. This task does
   not change that status (decision D8).
 
 ### What Galen does at the pin
 
 These facts come from reading Galen's source at the pinned commit. They are
-predictions until `EP-M0` and `EP-M2` confirm them by execution.
+predictions until `EP-M0` and later milestones confirm them by execution.
 
 - `Range.holds` treats `a to b` as inclusive at both ends, `>` and `<` as
   strict, and `>=` and `<=` as inclusive. `~ n` becomes `n - d to n + d`, where
   `d` is the configuration property `galen.range.approximation`, default 2.
 - Range bounds are fixed-point: an integer value and a decimal precision.
 - `SpecReader.read(String)` reads one specification line.
-  `PageSpecReader.read(InputStream, ...)` reads a whole specification. Both
-  signal a syntax error with `com.galenframework.parser.SyntaxException`.
+  `PageSpecReader.read(InputStream, ...)` reads a whole specification and
+  always constructs a Rhino script executor. Both signal a syntax error with
+  `com.galenframework.parser.SyntaxException`.
 - `PageValidation.check(objectName, spec)` returns a `ValidationResult` whose
   `error` is null on success and otherwise carries messages such as
   `"object" width is 721px which is not in range of 240 to 720px`,
@@ -477,8 +603,8 @@ adds none).
 Skills for the implementer: `execplans`, `rust-router`, `rust-unit-testing`,
 `rust-errors`, `proptest`, `nextest`, `hexagonal-architecture`,
 `arch-supply-chain`, `arch-decision-records`, `en-gb-oxendict-style`,
-`commit-message`, and `pr-creation`. Load `rust-verification` only if decision
-D5 is overturned. Use the `codegraph` tools for code navigation.
+`commit-message`, and `pr-creation`. Load `rust-verification` and `verus` only
+if decision D5 is overturned. Use the `codegraph` tools for code navigation.
 
 ## Conformance basis
 
@@ -495,16 +621,18 @@ Upstream artefacts, all read at `dde1d47`:
 
 Derived requirements:
 
-- `REQ-pin`: the oracle's identity (commit, artefact coordinates, checksum of
-  every jar) and runtime inputs (JDK vendor and version, properties, locale,
-  time zone, encoding, adapter revision) are recorded and checked.
+- `REQ-pin`: the oracle's identity (commit, artefact coordinates, digest of
+  every jar, digest of the adapter sources) and runtime inputs (Java feature
+  release, Galen properties, locale, time zone, encoding, empty section filter)
+  are recorded and enforced; the full JDK vendor and version are recorded as
+  information.
 - `REQ-provenance`: every corpus case states its origin and licence.
 - `REQ-sources`: the corpus holds sources Galen accepts and sources Galen
   rejects, for absolute width and height ranges and for `visible`.
 - `REQ-structures`: Galen's parsed result for each accepted source is recorded
-  in a normalized form.
+  in a normalized form with a stated schema.
 - `REQ-observations`: one observation record format feeds both the oracle and
-  any candidate evaluator.
+  every candidate, and is covered by the seal.
 - `REQ-partition`: every exchange with the oracle is classified as exactly one
   of acceptance, rejection, or harness failure.
 - `REQ-control`: the inclusive-bound witnesses expose the exclusive-bound
@@ -518,12 +646,15 @@ Trace links:
 
 ```plaintext
 G3 -> R3 -> design §7.1 pin -> REQ-pin -> EP-M2 -> AC-pin
-ToR pinned-Galen row -> REQ-provenance -> EP-M2 -> AC-provenance
-C3 -> V1 -> REQ-sources -> EP-M2, EP-M3 -> AC-syntax
-C3 -> V2 -> REQ-structures, REQ-observations -> EP-M2, EP-M3 -> AC-structure
-design §7.2 harness outcomes -> REQ-partition -> EP-M1, EP-M3 -> AC-partition
-design §7.1 negative control -> V2 -> REQ-control -> EP-M1, EP-M3 -> AC-control
-S3 baseline "corpus and harness not yet present" -> GAP-no-corpus -> EP-M2
+ToR pinned-Galen row -> REQ-provenance -> EP-M3 -> AC-provenance
+C3 -> V1 -> REQ-sources -> EP-M3, EP-M4 -> AC-syntax
+C3 -> V2 -> REQ-structures -> EP-M2, EP-M3 -> AC-structure
+design §6, §7.1 -> REQ-observations -> EP-M2, EP-M4 -> AC-observation
+design §7.2 harness outcomes -> REQ-partition -> EP-M1, EP-M2 -> AC-partition
+design §7.1 negative control -> V2 -> REQ-control -> EP-M1, EP-M4 -> AC-control
+GAP-no-oracle -> EP-M2 -> AC-pin, AC-live
+GAP-no-corpus (S3 baseline) -> EP-M3 -> AC-seal, AC-syntax
+GAP-no-control -> EP-M1, EP-M4 -> AC-control
 ```
 
 The `AC-` identifiers are defined in `Validation and acceptance`.
@@ -536,83 +667,120 @@ parser or evaluator yet. GAP1 stays open until 1.1.2 and 1.2.1.
 
 ### Abstract model
 
-The model has four kinds of value.
-
-A *query* is either a syntax query (a source text, read as one specification
-line or as a whole page specification) or a validation query (one specification
-line, an object name, and an observation).
+A *query* is one of two kinds. A *syntax query* is a source text read either as
+one specification line or as a whole page specification. A *validation query*
+is one specification line, an object name, and an observation.
 
 An *observation* says, for one object: whether it is present, whether it is
 displayed, and, when present, its area as integer left, top, width, and height
-in CSS pixels.
+in CSS pixels. This is Galen's view of a page; it is deliberately narrower than
+the design's future `ObservationSet`.
 
-An *oracle answer* is one of: `accepted` with a normalized structure;
-`rejected` with a message and optional line; `passed`; or `failed` with
-messages. A syntax query yields only the first two; a validation query yields
-only the last two, or `rejected` if its specification line does not parse.
+A *syntax answer* is `accepted` with a normalized structure, or `rejected` with
+a diagnostic. A *validation answer* is `passed`, or `failed` with a reason
+(`out_of_range`, `absent`, `not_visible`, or `other`) and Galen's message text,
+or `rejected` when the specification line does not parse. A rejected validation
+query counts in the rejection partition, never in the semantic one.
 
-A *harness failure* is one of: `oracle_unavailable` (no launch descriptor or no
-runnable Java), `oracle_timeout`, `oracle_crash` (the process ended abnormally
-or before answering), `protocol_violation` (output that is not a well-formed
-answer for a known query), `oracle_exception` (Galen raised something other
-than a syntax error), `unsupported_operation` (the adapter's page double was
-asked for something it does not model), and `pin_mismatch` (the adapter's
-reported identity, runtime, or configuration differs from the corpus manifest).
+A *normalized structure* for a specification line is its kind (`width`,
+`height`, or `visible`) and, for a dimension, a range: an optional lower and an
+optional upper bound, each a decimal string with its precision and an inclusive
+flag, a unit, and the form the author wrote (`exact`, `between`, `greater_than`,
+`greater_than_or_equals`, `less_than`, `less_than_or_equals`, or
+`approximate`). Exact is stored as two equal inclusive bounds; approximate is
+stored as the bounds Galen computed, with the form retained. For a page
+specification it is the ordered object names with locator type and value, the
+ordered section names, and each object's ordered specification structures. Only
+map ordering and Java object identity are removed. Of a diagnostic, the line
+number is compared; Galen's prose is kept for information.
 
-An *exchange* is therefore `Result<OracleAnswer, HarnessFailure>`. A
-*comparison* of an exchange with a candidate's answer yields `agree`,
-`discrepancy` (with a kind: recognition, rejection, structural, or semantic), or
-`inconclusive` carrying the harness failure.
+A *case failure* is `oracle_exception` (Galen raised something other than a
+syntax error), `unsupported_operation` (the adapter's page double was asked for
+something it does not model), or `protocol_violation` (a response line that is
+not a well-formed answer for its query). A *batch failure* is
+`oracle_unavailable` (no runnable Java or no oracle build), `oracle_timeout`,
+`oracle_crash` (the process ended before answering every query, naming the
+query in progress), or `pin_mismatch` (the class path, adapter digest, Java
+feature release, or echoed configuration differs from the manifest). Together
+these are the *harness failures*.
 
-The *reference model* for a range is a lower and an upper bound, each either
-absent or a fixed-point number, and each marked inclusive or exclusive. Its
-verdict on a present, displayed element of width `w` is: every present bound is
-satisfied by `w`. The *mutant family* is the reference model with the upper
-bound, the lower bound, or both, forced to exclusive.
+A *comparison* of an oracle result with a candidate's answer is `agree`,
+`discrepancy` with a kind (recognition: the candidate rejected what the oracle
+accepted; rejection: the candidate accepted what the oracle rejected;
+structural: both accepted but the structures differ; semantic: the verdicts
+differ), or `inconclusive` carrying the harness failure.
 
-Malformed inputs are handled by classification, not by panicking: bytes that
-are not a well-formed answer become `protocol_violation`; a corpus case with no
-expected file, a duplicate identifier, or a source hash that does not match its
-text is a corpus error that fails the run.
+Each `core` case carries an *author's prediction*, written before the oracle is
+consulted: for a syntax case, accepted with a structure or rejected; for a
+validation case, the structure to evaluate and the witness class (`below_lower`,
+`at_lower`, `inside`, `at_upper`, `above_upper`, `absent`, or
+`not_displayed`). A `quirk` case carries no prediction.
+
+The *reference model* evaluates a predicted structure against an observation:
+absent gives failed-absent; present but not displayed gives failed-not-visible;
+otherwise `visible` passes, and a dimension passes exactly when every present
+bound is satisfied by the measured value, compared in 64-bit integers. The
+model handles integer bounds only; a case with a decimal bound is recorded but
+marked `unmodelled` and excluded from model comparison. The *mutant family* is
+the reference model with every inclusive upper bound, every inclusive lower
+bound, or both, treated as exclusive.
+
+Malformed inputs are classified, not panicked on: bytes that are not a
+well-formed response line become `protocol_violation`; a corpus with a
+duplicate identifier, a missing or orphan expected record, a broken seal, or a
+`core` case without a prediction is a corpus error that fails the run.
 
 ### Invariants and lemmas
 
-- `INV-partition` (establishes `REQ-partition`): the classifier is total and
-  single-valued. For every process outcome (exit status or signal, standard
-  output bytes, whether the deadline passed, whether output exceeded its size
-  limit) and every query, it returns exactly one exchange value and never
-  panics.
-- `INV-no-false-rejection` (establishes `REQ-partition`): the classifier
-  returns `rejected` only when the adapter's response for that query explicitly
-  says so. Timeouts, crashes, missing responses, non-zero exits, and malformed
-  output never produce `rejected`, `accepted`, `passed`, or `failed`.
+- `INV-partition` (establishes `REQ-partition`): the pipeline from launch to
+  answer is total and single-valued. A launch attempt yields a process outcome
+  or `oracle_unavailable`. For every process outcome (exit status or signal,
+  response bytes, whether the deadline passed, whether a size limit was
+  exceeded) the classifier returns either one batch failure or, for each
+  requested case exactly once, one answer or one case failure. The identity
+  check then yields the same result or `pin_mismatch`. No stage panics.
+- `INV-no-false-rejection` (establishes `REQ-partition`): `rejected` is
+  produced only from a response line that says so for that query. Timeouts,
+  crashes, missing or duplicate lines, non-zero exits, and malformed output
+  never produce an answer of any kind.
 - `INV-inconclusive-is-not-agreement` (establishes `REQ-partition`): a harness
   failure always compares as `inconclusive`, whatever the candidate answered,
-  and is excluded from every agreement count and its denominator. A run with
-  zero eligible cases in a required partition fails; it does not pass vacuously.
-- `INV-corpus-integrity` (establishes `REQ-provenance`, `REQ-pin`): case
-  identifiers are unique; every case has exactly one expected record and every
-  expected record has a case; each case's recorded hash matches its source
-  text; every expected record names the manifest's pin and runtime; every case
-  has an origin and a licence.
-- `INV-witness-partition` (establishes `REQ-sources`, `REQ-control`): the
-  seed corpus contains, for the central range, a witness in each of the classes
-  below-lower, at-lower, at-upper, above-upper, absent, and not displayed, and
-  for each admitted range form at least one passing and one failing witness.
-- `L-witness-adequacy` (establishes `REQ-control`): for every pair of integer
-  bounds `lo <= hi`, the reference model for `lo to hi` gives fail, pass, pass,
+  and is excluded from every agreement count and denominator. A run fails,
+  instead of passing vacuously, when any of these partitions has no eligible
+  case: accepted syntax, rejected syntax, structure, passing semantics, failing
+  semantics, `visible`.
+- `INV-corpus-integrity` (establishes `REQ-provenance`, `REQ-pin`,
+  `REQ-observations`): case identifiers are unique; every case has exactly one
+  expected record and the reverse; every case has an origin and a licence; every
+  `core` case has a prediction; the manifest's seal matches the digests of
+  every case file and expected file; each expected record's query digest
+  matches the canonical form of its case's whole query, observation included.
+- `INV-witness-partition` (establishes `REQ-sources`, `REQ-control`): for
+  every inclusive bound in a `core` semantic case set there is an at-bound
+  witness and a witness just outside it; the central width range has all seven
+  witness classes.
+- `L-witness-adequacy` (establishes `REQ-control`): for all 32-bit integers
+  `lo <= hi`, evaluated in 64-bit arithmetic so that `lo - 1` and `hi + 1`
+  cannot overflow, the reference model for `lo to hi` gives fail, pass, pass,
   fail at `lo - 1`, `lo`, `hi`, `hi + 1`; the exclusive-upper mutant differs
   from it at `hi` and nowhere else among the four; the exclusive-lower mutant
-  differs at `lo` and nowhere else; when `lo = hi` the two differences coincide
-  at the single value.
+  differs at `lo` and nowhere else; when `lo = hi` the two coincide.
 - `L-oracle-inclusive` (establishes `REQ-control`): the pinned Galen build's
-  recorded answers for `width 240 to 720 px` at 239, 240, 720, 721 are fail,
-  pass, pass, fail. This is an empirical claim about the oracle, discharged by
-  recording and live verification, not by reasoning.
+  answers for `width 240 to 720 px` at 239, 240, 720, 721 are fail, pass, pass,
+  fail. This is an empirical claim, discharged by recording and live
+  verification, not by reasoning.
+- `L-prediction-agrees` (establishes `REQ-structures`, `REQ-sources`): for
+  every `core` case the oracle's recorded answer agrees with the author's
+  prediction and, for validation cases, with the reference model.
 - `L-control-detected` (establishes `REQ-control`): comparing the recorded
-  answers with the exclusive-upper mutant yields exactly one discrepancy, of
-  kind semantic, at width 720; comparing them with the reference model yields
-  none.
+  answers with the exclusive-upper mutant yields a semantic discrepancy for
+  exactly the `core` cases whose witness class is `at_upper` on an inclusive
+  upper bound, a set that includes `dim-width-range-720`; likewise `at_lower`
+  for the exclusive-lower mutant. A candidate that accepts every source yields
+  a rejection discrepancy for exactly the rejected `core` syntax cases. A
+  candidate whose predicted structures have the upper inclusive flag flipped
+  yields a structural discrepancy for exactly the accepted `core` dimension
+  cases with an upper bound.
 
 ### Axioms (trusted, not verified here)
 
@@ -626,12 +794,14 @@ text is a corpus error that fails the run.
   reproducible upstream build.
 - `AXIOM-central-integrity`: a jar whose SHA-256 matches
   `tools/galen-oracle/SHA256SUMS` is the jar that was reviewed when that file
-  was written. Depends on: `make oracle-build`.
-- `AXIOM-jvm`: the recorded JDK executes Java 8 bytecode as specified.
-  Depends on: the live tier. Exercised, not proven, by `EP-M0`.
+  was first written. Depends on: every launch.
+- `AXIOM-jvm`: a JDK of the recorded feature release executes Java 8 bytecode
+  as specified, identically across vendors and patch levels for the code paths
+  used. Depends on: the live tier. Exercised, not proven, by `EP-M0` and by the
+  cross-runtime check in `EP-M3`.
 - `AXIOM-process`: the operating system delivers a child's exit status and
   honours a kill request. Depends on: the subprocess adapter. Exercised by the
-  live timeout test.
+  stub-launcher tests.
 
 Repository-owned logic that builds on these interfaces (the page double, the
 normalizer, the classifier, the configuration isolation) is verified against
@@ -640,399 +810,507 @@ the real Galen build in the live tier, not assumed.
 ### Methods per obligation
 
 - Obligation: `INV-partition` and `INV-no-false-rejection`.
-  Method: a parameterized `rstest` table over the finite outcome partition,
-  plus a `proptest` property over arbitrary output bytes and exit statuses.
-  Rationale: the partition is small and explicit, so a table states it exactly;
-  arbitrary bytes are a broad input space where sampling finds parser panics
-  that a table would miss. Domain: exit status in `{0, 1, 2, 137}` or signal;
-  deadline passed or not; output empty, truncated, oversized, valid,
-  valid-for-another-query, or random bytes up to 4 KiB. Artefact:
-  `tests/conformance/classify.rs` and its tests. Evidence:
-  `cargo nextest run --test conformance classify` fails before the classifier
-  exists (missing symbol), then passes. Non-vacuity: the table includes at
-  least one row reaching each of the four answers and each of the seven
-  failures, asserted by a completeness test that enumerates both enums. The
-  property records, with `prop_assert!` on a counter, that generated cases
-  reach both well-formed and malformed responses. Negative control: temporarily
-  map a non-zero exit to `rejected`; the table row for exit status 1 must fail;
-  revert.
+  Method: `rstest` tables per stage (launch, classify, identity), three
+  `proptest` properties, and stub-launcher tests of the real subprocess path.
+  Rationale: each stage's partition is small and explicit, so a table states it
+  exactly; arbitrary bytes are a broad space where sampling finds parser
+  panics; real child processes are needed to exercise kill and reap. Domain:
+  exit status 0, 1, 137, or a signal; deadline passed or not; response empty,
+  complete, cut short, oversized, containing a duplicate or unknown identifier,
+  or belonging to another query. The three properties draw, respectively,
+  well-formed responses built by construction, single structured mutations of
+  well-formed responses, and raw bytes up to 4 KiB. Artefact:
+  `tests/conformance/classify.rs`, `tests/conformance/java.rs`. Evidence:
+  `cargo nextest run --test conformance classify java` fails first on missing
+  symbols, then passes. The stub-launcher tests run in the ordinary tier on
+  Unix hosts: a launcher script written to a temporary directory that sleeps
+  yields `oracle_timeout` and a reaped child; one that exits 3 yields
+  `oracle_crash`; one that writes an oversized response yields
+  `protocol_violation`; a launcher path that does not exist, and an empty
+  oracle directory, each yield `oracle_unavailable`. Non-vacuity: a
+  completeness test enumerates every answer and every failure variant and
+  asserts each is produced by at least one committed row, counted per stage.
+  Each property is over one class by construction, so no case is filtered and
+  reaching each class is guaranteed. Negative control: seed one fault, mapping
+  a non-zero exit to `rejected`; the exit-status row must fail; revert, and
+  record the transcript in `Artefacts and notes`.
 - Obligation: `INV-inconclusive-is-not-agreement`.
-  Method: `rstest` table over the product of exchange kinds and candidate
-  answers, plus a snapshot of the rendered agreement report. Rationale: the
-  product is finite (eleven exchange kinds by four candidate answers) and can
-  be enumerated in full. Artefact: `tests/conformance/compare.rs`,
-  `tests/conformance/report.rs`. Evidence: focused test run; snapshot review
-  with `cargo insta review`. Non-vacuity: a test feeds a run in which every
-  case is a harness failure and asserts the run is reported as failed with zero
-  agreements, not passed.
+  Method: `rstest` table over the full product of oracle results and candidate
+  answers, plus an `insta` snapshot of the rendered agreement report.
+  Rationale: the product is finite and can be enumerated completely. Artefact:
+  `tests/conformance/compare.rs`, `tests/conformance/report.rs`. Evidence:
+  focused test run and a reviewed snapshot. Non-vacuity: one test feeds a run
+  in which every case is a harness failure and asserts the run fails with zero
+  agreements; one test per required partition empties it and asserts the run
+  fails naming that partition.
 - Obligation: `INV-corpus-integrity`.
   Method: named `rstest` cases over the committed corpus and over small
-  in-memory corpora each broken in one way. Rationale: each integrity rule is a
-  distinct, finite condition. Artefact: `tests/conformance/corpus.rs`.
-  Evidence: focused test run. Non-vacuity: one deliberately broken corpus per
-  rule (duplicate identifier, missing expected record, orphan expected record,
-  hash mismatch, missing licence, wrong pin) must each be rejected with its own
-  error variant.
+  in-memory corpora, each broken in exactly one way. Rationale: each integrity
+  rule is a distinct, finite condition. Artefact:
+  `tests/conformance/corpus.rs`. Evidence: focused test run. Non-vacuity: one
+  broken corpus per rule (duplicate identifier, missing expected record, orphan
+  expected record, missing licence, `core` case without prediction, case file
+  changed after sealing, expected file changed after sealing, observation
+  changed after recording) must each be rejected with its own error variant.
 - Obligation: `INV-witness-partition`.
-  Method: a test that classifies every committed case and asserts each required
-  class is non-empty. Artefact: `tests/conformance/acceptance.rs`. Non-vacuity:
-  this obligation is itself the non-vacuity guard for the corpus; it fails if a
-  class is emptied.
+  Method: a test over the committed corpus computed from the authors' witness
+  classes and predicted structures. Rationale: the classes are a finite, named
+  partition. Artefact: `tests/conformance/acceptance.rs`. Evidence: focused
+  test run. Non-vacuity: this obligation is the non-vacuity guard for the
+  corpus; a companion test removes the `at_upper` witness from an in-memory
+  copy and asserts the check fails.
 - Obligation: `L-witness-adequacy`.
-  Method: exhaustive enumeration of all `0 <= lo <= hi <= 12` (91 ranges, four
-  witnesses each, three mutants) in a deterministic test, plus a `proptest`
-  property over `lo`, `hi` drawn from the whole `i32` range with `lo <= hi`
-  built by construction, not by filtering. Rationale: see
+  Method: exhaustive enumeration of all `-3 <= lo <= hi <= 12` in a
+  deterministic test, plus a `proptest` property over `lo` and a non-negative
+  `span` drawn from the 32-bit range, with `hi = lo + span` clamped by
+  construction, evaluated in 64-bit integers. Rationale: see
   `Formal verification decision`. Artefact: `tests/conformance/model.rs`.
-  Evidence: focused test run. Non-vacuity: bounds are constructed as `lo` and
-  `lo + span`, so no case is discarded; the property classifies `span == 0` and
-  `span > 0` and asserts both occur. Negative control: the mutant family *is*
-  the control; in addition, replacing the reference model's `<=` with `<` must
-  fail the enumeration; revert.
-- Obligation: `L-oracle-inclusive`.
-  Method: recorded answers checked in the recorded tier; the same answers
-  re-derived in the live tier. Artefact: expected records for cases
-  `dim-width-range-239`, `-240`, `-720`, `-721`;
-  `tests/conformance/acceptance.rs`; `tests/conformance/live.rs`. Evidence:
-  `make test` and `make oracle-verify`. Non-vacuity: the live tier fails if the
-  adapter's echoed pin, runtime, or configuration differs from the manifest, so
-  a stale or misconfigured oracle cannot satisfy it.
+  Evidence: focused test run. Non-vacuity: no generated case is discarded; the
+  enumeration covers negative, zero, and positive bounds and `lo = hi`; the
+  fail, pass, pass, fail pattern is asserted directly, independently of the
+  mutants, and the committed mutant family is the negative control.
+- Obligation: `L-oracle-inclusive` and `L-prediction-agrees`.
+  Method: recorded answers compared with predictions and the model in the
+  recorded tier; the same answers re-derived from Galen in the live tier.
+  Rationale: an empirical claim about an external system can only be
+  established by observing that system. Artefact:
+  `tests/conformance/acceptance.rs`, `tests/conformance/live.rs`. Evidence:
+  `make test` and `make oracle-verify`. Non-vacuity: predictions are
+  hand-authored and never produced from the oracle's output, so agreement is
+  between two independent sources. The live tier fails on any identity
+  difference, so a stale or misconfigured oracle cannot satisfy it; a live
+  `oracle_unavailable` fails verification instead of skipping it.
 - Obligation: `L-control-detected`.
-  Method: a behavioural scenario and a named test comparing the recorded
-  answers with the reference model and with each mutant. Artefact:
-  `tests/features/oracle_harness.feature`, `tests/conformance/acceptance.rs`.
-  Evidence: the scenario passes; a snapshot shows the single discrepancy.
-  Non-vacuity: the assertion is on the exact set of disagreeing case identifiers
-  (`{dim-width-range-720}`), so both "no discrepancy" and "every case
-  disagrees" fail.
+  Method: named tests and behavioural scenarios comparing the recorded answers
+  with each committed wrong candidate. Rationale: a finite set of named wrong
+  implementations, each with an exactly predictable footprint. Artefact:
+  `tests/features/oracle_harness.feature`, `tests/conformance/acceptance.rs`,
+  `tests/conformance/bdd.rs`. Evidence: the scenarios pass; a snapshot lists
+  the discrepancies. Non-vacuity: each assertion is equality between the set of
+  disagreeing case identifiers and a set computed from the authors' witness
+  classes, so both "no discrepancy" and "everything disagrees" fail; the
+  expected set is asserted non-empty and to contain `dim-width-range-720`.
 
 Seeds and regressions: `proptest` regression files under
-`tests/conformance/proptest-regressions/` are committed when produced.
-Temporary seeded faults are applied and reverted within one working session and
-are never committed; the transcript of each rejection is recorded in
-`Artefacts and notes`.
+`tests/conformance/proptest-regressions/` are committed when produced. The one
+temporary seeded fault is applied and reverted within one working session and
+never committed.
 
 ### Formal verification decision
 
 Neither Verus nor Kani is planned for this task (decision D5).
 
-The candidate obligation is `L-witness-adequacy`, the only statement here that
-quantifies over an unbounded domain. It is a fact about four comparisons. It
-concerns the reference model, which is test scaffolding that task 1.1.2
-replaces with the production evaluator. The property that actually carries
-risk, that Galen's upper bound is inclusive, is empirical and is settled by
-asking Galen, which no prover can do. A proof here would also require the
-repository's first prover wiring (pinned version and checksum files, a Makefile
-target, contract tests), which is a larger change than the lemma. Exhaustive
-enumeration over a small domain plus generated cases across the full integer
-range gives adequate assurance for scaffolding.
+Formal proof needs a small, stable, pure kernel of production logic. This task
+has none. Its only evaluator is the reference model, test scaffolding that
+1.1.2 deletes when the production evaluator arrives. A proof about it would
+verify scaffolding against a specification that mirrors it. The property that
+actually carries risk, that Galen's upper bound is inclusive, is empirical and
+is settled by asking Galen, which no prover can do. The one statement
+quantified over an unbounded domain, `L-witness-adequacy`, is a fact about four
+comparisons; exhaustive enumeration over a small domain plus generated cases
+across the 32-bit range is adequate assurance for scaffolding. Kani is rejected
+for the same reason: bounded exhaustive exploration of throwaway code buys
+nothing the enumeration does not.
 
-What a proof would add: certainty for all mathematical integers, where the
-tests give certainty for 91 ranges and sampled confidence beyond. What it would
-leave unverified regardless: the oracle's behaviour, the Java adapter, the
+What a proof would add: certainty for all integers, where the tests give
+certainty for 136 ranges and sampled confidence beyond. What it would leave
+unverified regardless: the oracle's behaviour, the Java adapter, the
 classifier, and the subprocess boundary.
 
-Where Verus becomes warranted is recorded for the next task. When 1.1.2
-introduces the production range type and evaluator, the contractual kernel is
-Galen's fixed-point comparison: an observed measurement is truncated toward
-zero at the range's precision and compared with integer bounds. The statements
-to carry forward, as hypotheses about the eventual proof, are:
+Verus becomes warranted in 1.1.2, when the production range type and evaluator
+exist. The contractual kernel there is Galen's fixed-point comparison. The
+sketch below is recorded so that 1.1.2 can design its range representation
+around it. The statements are hypotheses about the eventual proof, not
+commitments to a decomposition.
 
 ```plaintext
-SPEC  holds(range, v) == forall present bound b in range: satisfies(b, v)
-L1    inclusive bounds: holds(lo to hi, v) <==> lo <= v && v <= hi
-L2    boundary witnesses: for lo <= hi, holds at lo and hi; fails at lo-1, hi+1
-L3    mutation distinction: exclusive-upper differs from L1 exactly at v == hi
-L4    truncation: scaling by 10^p then truncating toward zero is monotone,
-      and holds depends on v only through the truncated value
-L5    approximation: (~ n with delta d) == (n - d to n + d)
+MODEL   A bound is a pair (value: int, precision: nat) denoting the rational
+        value / 10^precision. A range has an optional lower and upper bound,
+        each inclusive or exclusive.
+REP     The executable bound type refines MODEL: its fields are machine
+        integers, and every operation's result equals the MODEL result
+        provided no intermediate value overflows. No-overflow is an explicit
+        precondition, discharged by a checked constructor.
+SPEC    holds(range, m) == every present bound b satisfies cmp(b, q(m, b)),
+        where q(m, b) is the measurement m scaled by 10^precision(b) and
+        truncated toward zero. Each bound uses its own precision.
+PRE     lo <= hi for a two-bound range; the fate of lo > hi (rejected at
+        construction, or an always-false range) must be decided and stated.
+L-incl  With integer measurement m and precision 0, holds(lo to hi, m)
+        <==> lo <= m && m <= hi.
+L-trunc q is monotone in m, and holds depends on m only through q.
+L-mut   An evaluator differing only by an exclusive upper bound differs from
+        SPEC exactly when q(m, upper) == value(upper).
+L-apx   ~ n with tolerance d equals (n - d) to (n + d), with n - d and n + d
+        expressed at n's precision.
 ```
 
-No `assume`, `admit`, or trusted proof body is to be introduced to make any of
+`L-incl` and `L-mut` alone follow by unfolding `SPEC` and would be the vacuous
+kind of proof to avoid; the substance is in `REP` and `L-trunc`. Galen performs
+the scaling in double-precision floating point before truncating to an `int`,
+so 1.1.2 must first decide, from oracle evidence, the measurement domain over
+which an exact rational model and Galen's floating computation agree. No
+`assume`, `admit`, or trusted proof body is to be introduced to make any of
 these compile ahead of that milestone.
 
 ### Suggested BDD features
 
 The repository has no behaviour-driven development (BDD) runner yet. This plan
 adds `rstest-bdd`, an authorized dependency, so the scenarios below are
-adopted, not merely proposed. Proposed path:
-`tests/features/oracle_harness.feature`, bound by step definitions in
-`tests/conformance/bdd.rs`. They run in the recorded tier, without Java.
+adopted, not merely proposed. Path: `tests/features/oracle_harness.feature`,
+bound by step definitions in `tests/conformance/bdd.rs`. They run in the
+recorded tier, without Java.
 
 ```gherkin
 Feature: Galen oracle harness for absolute dimensions and visible
   The harness reports what the pinned Galen build answered, and never
   mistakes its own failures for answers.
 
-  Scenario: Inclusive bounds agree with the reference evaluator
+  Scenario: The reference evaluator agrees with the recorded oracle answers
     Given the recorded galen-core-v1 seed corpus
-    And the reference range evaluator
-    When every dimension witness is compared with the recorded oracle answers
+    And the reference evaluator
+    When every core validation case is compared with its recorded answer
     Then no discrepancy is reported
-    And the agreement count equals the number of eligible witnesses
+    And every required partition has at least one eligible case
 
-  Scenario: An exclusive upper bound is exposed at the boundary witness
+  Scenario: An exclusive upper bound is exposed at the boundary witnesses
     Given the recorded galen-core-v1 seed corpus
-    And an evaluator that treats the upper bound as exclusive
-    When every dimension witness is compared with the recorded oracle answers
-    Then exactly one semantic discrepancy is reported
-    And it is for the witness "dim-width-range-720"
+    And an evaluator that treats inclusive upper bounds as exclusive
+    When every core validation case is compared with its recorded answer
+    Then a semantic discrepancy is reported for exactly the at-upper witnesses
+    And one of them is "dim-width-range-720"
 
-  Scenario: A rejected source is recorded as rejection
-    Given the recorded answer for the source "width 240 to 720 px trailing"
-    When the answer is classified
-    Then it is a rejection with a message
+  Scenario: A candidate that accepts everything is exposed
+    Given the recorded galen-core-v1 seed corpus
+    And a candidate that accepts every source
+    When every core syntax case is compared with its recorded answer
+    Then a rejection discrepancy is reported for exactly the rejected cases
 
   Scenario: A missing oracle runtime is inconclusive, not a rejection
-    Given a launch descriptor that names a Java program which does not exist
+    Given an oracle installation whose Java program does not exist
     When the harness asks the oracle about "width 240 to 720 px"
     Then the outcome is the harness failure "oracle_unavailable"
     And the comparison is inconclusive
 
-  Scenario: A corpus case without a recorded answer fails the run
-    Given a corpus in which one case has no expected record
+  Scenario: A corpus changed after recording fails the run
+    Given a copy of the corpus in which one observation was edited
     When the corpus is loaded
-    Then loading fails with a missing-expectation error naming that case
+    Then loading fails with a broken-seal error naming that case file
 ```
 
-Scenarios 1 and 2 link to `REQ-control`, `EP-M3`, and `AC-control`. Scenarios 3
-and 4 link to `REQ-partition`, `EP-M3`, and `AC-partition`. Scenario 5 links to
-`REQ-provenance`, `EP-M3`, and `AC-provenance`. Runner command:
-`cargo nextest run --test conformance bdd`.
+Scenarios 1 to 3 link to `REQ-control`, `REQ-sources`, `EP-M4`, `AC-control`,
+and `AC-syntax`. Scenario 4 links to `REQ-partition`, `EP-M2`, and
+`AC-partition`. Scenario 5 links to `REQ-observations`, `EP-M3`, and `AC-seal`.
+Runner command: `cargo nextest run --test conformance bdd`.
 
 ## Plan of work
 
-The work is one vertical slice built in four steps after a feasibility probe.
+The work is one vertical slice built in five steps after a feasibility probe.
 The shape follows ports and adapters. The *domain* is pure: queries,
 observations, answers, harness failures, comparison, the reference model, and
 the report. It has no file, process, or clock access. Two *driven ports* face
-outward: an oracle port ("answer these queries") and a candidate port
-("evaluate this validation query"). Adapters implement them: a recorded-corpus
-adapter and a Java subprocess adapter for the oracle port; the reference model
-and its mutants for the candidate port. Tests are the composition root.
+outward: an oracle port ("answer this batch") and a candidate port ("recognize
+this source" and "evaluate this validation query"). Adapters implement them: a
+recorded-corpus adapter and a Java subprocess adapter for the oracle port; the
+prediction-backed reference candidate and its wrong variants for the candidate
+port. Tests are the composition root.
 
 ### `EP-M0` feasibility probe (prototype)
 
 Question: does `galen-core` 2.4.4, resolved from Maven Central, run on JDK 21
-and answer the six central witnesses as predicted, under isolated configuration?
+and answer the central witnesses as predicted, under isolated configuration?
 
 Create a throwaway Maven project under `target/galen-oracle-probe/` (inside
-`target/`, so it is ignored by Git and by the code index). It declares the
-single dependency `com.galenframework:galen-core:2.4.4` and one class with a
-`main` method that: builds a page double holding one object named `object`;
-reads `width 240 to 720 px` with `SpecReader`; runs
-`new PageValidation(null, page, pageSpec, null, null).check("object", spec)`
-for widths 239, 240, 720, 721, then for an absent and a not-displayed element;
-reads `visible` and checks it against the same three element states; and prints
-each result's error messages or `PASS`.
+`target/`, so it is ignored by Git and by the code index) declaring the single
+dependency `com.galenframework:galen-core:2.4.4`, with one class whose `main`
+method does the following and prints each result:
 
-Expected observations: `FAIL`, `PASS`, `PASS`, `FAIL` for the four widths; an
-"is absent on page" message; an "is not visible on page" message. Also confirm
-that running from an empty working directory with `-Duser.home` set to an empty
-directory, and with
-`-Dgalen.range.approximation=2 -Dgalen.spec.global.visibility=true`, gives the
-same answers, and note whether Galen honours those properties from the command
-line or needs a `galen.config` file written into the working directory. Record
-the resolved jar count and total size.
+1. Builds a page double holding one object named `object`; reads
+   `width 240 to 720 px` with `SpecReader`; runs
+   `new PageValidation(null, page, pageSpec, null, null).check("object", spec)`
+   for widths 239, 240, 720, 721, then for an absent and a not-displayed
+   element; reads `visible` and checks it against the same three states.
+2. Reads a minimal whole specification (an `@objects` block, one section, one
+   object with `visible` and a width range) with `PageSpecReader`, which starts
+   Rhino.
+3. Checks `width ~ 100 px` at 97 and 98 with the approximation property left
+   at 2, then repeats with the property set to 5, to learn how Galen takes the
+   property (command line, or a `galen.config` file).
 
-Go: all six answers match and the process exits within ten seconds. No-go: a
-start-up failure or a differing answer. A start-up failure triggers the
-contingencies under `Risks` and needs owner approval to change the runtime. A
-differing answer triggers the oracle-disagreement tolerance.
+Run it from an empty working directory with `user.home` set to another empty
+directory, a cleared environment, `DISPLAY` unset, headless mode, and all
+standard error captured. Then plant decoy `galen.config` files with a different
+approximation in both directories and confirm whether they change the answers.
+Run the whole probe on JDK 21 and again on JDK 27. Record: the answers;
+everything written to standard error (reflective-access or logging warnings);
+whether the process exits by itself (no lingering non-daemon thread); the
+resolved jar count and total size; the `dependency:tree` output, confirming no
+version ranges; and whether Maven's trusted-checksum support could cover
+plugins.
 
-The probe is deleted afterwards (`rm -rf target/galen-oracle-probe`). Its
-transcript goes in `Artefacts and notes`. Nothing from it is committed.
+Expected: fail, pass, pass, fail for the four widths; "is absent on page" and
+"is not visible on page"; a successful whole-specification read; 97 fails and
+98 passes at tolerance 2; identical answers on JDK 21 and 27.
 
-### `EP-M1` pure comparison core and negative control
+Go: all answers match on JDK 21 and the process exits within ten seconds.
+No-go: a start-up failure triggers the contingencies under `Risks` and needs
+owner approval to change the runtime; a differing answer triggers the
+oracle-disagreement tolerance. If decoy configuration cannot be neutralized
+from the command line, the adapter instead writes an explicit `galen.config`
+into its run directory; record which.
 
-Assigned: `REQ-partition`, `REQ-control` (model half), `GAP-no-control`;
-decisions D4, D5, D9.
+The probe is deleted afterwards. Its transcript goes in `Artefacts and notes`.
+Nothing from it is committed.
+
+### `EP-M1` pure comparison core and negative controls
+
+Assigned: `REQ-partition`, the model half of `REQ-control`, `GAP-no-control`;
+decisions D4, D5, D9, D12, D14.
 
 Add the development dependencies listed in `Interfaces and dependencies` to
-`Cargo.toml`. Create the integration-test binary `tests/conformance/main.rs`
-with a module comment and these modules, each with its own `//!` comment and
-each well under 400 lines: `domain.rs` (queries, observations, answers, harness
-failures, exchange), `classify.rs` (process outcome to exchange), `compare.rs`
-(exchange and candidate answer to comparison), `model.rs` (reference range
-model, mutant family, candidate port), and `report.rs` (counts by kind with
-denominators, rendered as text).
+`Cargo.toml`. Create `tests/conformance/main.rs` with a module comment and
+these modules, each with its own `//!` comment and each under 400 lines:
+`domain.rs` (queries, observations, answers, failures), `structure.rs` (the
+normalized structure and its serialized form), `classify.rs` (process outcome
+to batch result), `compare.rs` (oracle result and candidate answer to
+comparison), `model.rs` (reference model and mutant family), `candidate.rs`
+(the candidate port and the prediction-backed candidates, including the
+accept-everything and flipped-flag variants), and `report.rs` (counts by kind
+with denominators, rendered as text).
 
-Red first: write the `rstest` tables for `INV-partition`,
-`INV-no-false-rejection`, and `INV-inconclusive-is-not-agreement`, and the
-enumeration and property for `L-witness-adequacy`, before the functions they
-call exist. Run the focused command and confirm the failure is a missing symbol
-or a failing assertion for the intended reason. Then implement the smallest
-code that passes. Then refactor so each function reads as a sequence of named
-steps; the classifier in particular should be a short dispatcher over named
+Red first: write the `rstest` tables for `INV-partition` (classify stage),
+`INV-no-false-rejection`, and `INV-inconclusive-is-not-agreement`, the three
+classifier properties, and the enumeration and property for
+`L-witness-adequacy`, before the functions they call exist. Confirm each
+failure is a missing symbol or a failing assertion for the intended reason.
+Implement the smallest code that passes. Then refactor so each function reads
+as a sequence of named steps; the classifier is a short dispatcher over named
 predicates, not one long conditional.
 
-Delete `tests/stub.rs` in the same commit that adds the first real test, as its
-own comment instructs.
+Delete `tests/stub.rs` in the same commit that adds the first real test.
 
-In this milestone the oracle port is exercised only with in-memory answers
-constructed in tests. No corpus file and no Java exist yet.
+In this milestone the oracle port is exercised only with answers constructed in
+tests. No corpus file and no Java exist yet.
 
-Focused commands and results are in `Concrete steps`. End state: `make test`
-passes without Java; the negative-control transcript is recorded.
+### `EP-M2` oracle adapter, pinning, and the six central witnesses
 
-### `EP-M2` oracle adapter, build pinning, and recorded seed corpus
+Assigned: `REQ-pin`, `REQ-observations`, part of `REQ-structures`, the rest of
+`REQ-partition`, `GAP-no-oracle`; decisions D1, D2, D3, D10, D13, D15, D16, D17.
 
-Assigned: `REQ-pin`, `REQ-provenance`, `REQ-sources`, `REQ-structures`,
-`REQ-observations`, `GAP-no-oracle`, `GAP-no-corpus`; decisions D1, D2, D3, D8,
-D9, D10.
+Add `tools/galen-oracle/`: a `pom.xml` declaring `galen-core` 2.4.4, every
+plugin version pinned, compiler release 17, and a build directory of
+`target/galen-oracle/` at the repository root; a `settings.xml` naming Maven
+Central as the only repository; and the Java adapter sources.
 
-Add `tools/galen-oracle/`: a `pom.xml` declaring `galen-core` 2.4.4, pinned
-plugin versions, compiler release 17, and a build directory of
-`target/galen-oracle/` at the repository root; and Java sources for the
-adapter. The adapter reads one JSON request document (a list of queries with
-identifiers) from a file named on its command line and writes one JSON response
-document. For each query it returns one of the four answers or one of the
-adapter-side harness failures (`oracle_exception`, `unsupported_operation`). It
-supplies its own `Page` and `PageElement` implementations built from the
-observation record; every method not needed by width, height, or `visible`
-throws a dedicated exception that the adapter reports as
-`unsupported_operation`. Its response header echoes the Galen artefact version,
-the JDK vendor and version, the effective Galen properties, locale, time zone,
-encoding, and the adapter's own revision string.
+The adapter is started as
+`java <flags> -cp <lib>/*:<classes> <Main> <request-file> <response-file>`. It
+reads one JSON request document (protocol version plus a list of queries with
+identifiers). It writes the response file as JSON Lines: first a header line
+echoing the Galen artefact version, the Java feature release and full version,
+the effective Galen properties, locale, time zone, and encoding; then, for each
+query in order, a `started` line naming the query and then its answer line,
+flushing after each. Every answer is one of the syntax answers, the validation
+answers, `oracle_exception`, or `unsupported_operation`. It supplies its own
+`Page` and `PageElement` implementations built from the observation; every
+method not needed by width, height, or `visible` throws a dedicated exception
+reported as `unsupported_operation`. It sorts all keys and collections it
+normalizes, writes UTF-8 with `\n` line endings, emits numbers only as integers
+or strings, starts a watchdog that halts the process at its own deadline, and
+exits explicitly when finished.
 
-Normalization keeps what matters and drops only incidentals: for a
-specification line, the kind (`width`, `height`, `visible`), and for ranges the
-bound values as decimal strings with their precision, which bounds are present,
-and whether each is inclusive; for a page specification, object names with
-locator type and value, section names in order, and each object's
-specifications in order. Map ordering and Java object identities are the only
-things removed.
+Add Makefile targets. `oracle-build` runs Maven with the committed settings,
+strict checksums, and a cleared environment, compiling the adapter and copying
+every resolved jar into `target/galen-oracle/lib/`. It does no checksum logic
+of its own. `oracle-record` and `oracle-verify` depend on it; their commands
+are in `Concrete steps`.
 
-Add Makefile targets `oracle-build`, `oracle-record`, and `oracle-verify`.
-`oracle-build` runs Maven to compile the adapter and copy every resolved jar
-into `target/galen-oracle/lib/`, then fails unless `sha256sum` of that
-directory equals `tools/galen-oracle/SHA256SUMS` exactly, in both directions,
-and finally writes `target/galen-oracle/launch.json` naming the absolute Java
-program and class path. `oracle-record` depends on `oracle-build` and rewrites
-the expected files. `oracle-verify` depends on `oracle-build` and runs the live
-tests. The first creation of `SHA256SUMS` is a reviewed, deliberate step
-recorded in `Artefacts and notes`; afterwards the file changes only with the
-pin.
+Add the Rust side. `corpus.rs` loads the manifest, cases, and expected files
+through `cap-std` and `camino`, rooted at the corpus directory, and checks
+`INV-corpus-integrity`. `recorded.rs` is the oracle port backed by expected
+files. `java.rs` is the oracle port backed by the subprocess; it is constructed
+from an explicit installation value (the Java program to run and the oracle
+build directory), so tests can point it at a temporary directory. Before every
+launch it hashes every jar in the class path and the tracked adapter sources
+and compares them, in both directions, with `tools/galen-oracle/SHA256SUMS` and
+the manifest; a difference is `pin_mismatch`, and a missing directory or
+program is `oracle_unavailable`. It creates a fresh run directory under
+`target/galen-oracle/run/`, clears the child's environment, and passes explicit
+flags for encoding (UTF-8), language and country (`en`, `GB`), time zone (UTC),
+headless mode, an empty `user.home`, and the Galen properties. It redirects the
+child's standard output and error to files in the run directory, waits with a
+deadline (default 60 seconds), kills and reaps the child on expiry, reads at
+most a fixed number of response bytes (default 4 MiB), and hands the outcome to
+the classifier. It then checks the header against the manifest. A bounded tail
+of the standard error file is quoted in `oracle_crash`.
 
-Create the corpus under `tests/conformance/corpus/galen-core-v1/`:
+Add `record.rs` with one ignored test, `record::write_expected`, the only code
+that writes expected files and the seal, and `live.rs` with ignored tests named
+`live::...`. Add a nextest override that places
+`binary(conformance) & test(/^(live|record)::/)` in a group with one thread. Add
+`*.snap.new` to `.gitignore`.
 
-- `manifest.json`: profile name, Galen pin (commit and artefact coordinates),
-  recorded runtime and configuration, adapter revision, and the corpus format
-  version.
-- `cases/`: hand-authored inputs, one JSON file per feature partition
-  (`dimension-syntax.json`, `dimension-semantics.json`, `visible.json`,
-  `page-structure.json`). Each case has an identifier, a query, a SHA-256 of
-  its source text, feature tags, a `disposition` of `core` or `quirk`, an origin
-  (`synthetic`, or an upstream path and commit), and a licence.
-- `expected/`: one file per case file, written only by `make oracle-record`,
-  holding each case's answer and the echoed pin and runtime.
-- `README.md`, `LICENSE-APACHE-2.0`, and `PROVENANCE.md`: what the corpus is,
-  how to regenerate it, and attribution for upstream-derived cases.
+Create the corpus skeleton under `tests/conformance/corpus/galen-core-v1/` with
+the six central width witnesses, `visible` in its three states, and the syntax
+cases `width 240 to 720 px` (accepted) and `width 240 to 720 px trailing`. A
+case file entry looks like this:
 
-Seed content, about eighty cases:
+```json
+{
+  "id": "dim-width-range-720",
+  "disposition": "core",
+  "tags": ["dimension", "width", "between"],
+  "origin": {"kind": "synthetic"},
+  "licence": "ISC",
+  "query": {
+    "kind": "validate",
+    "spec": "width 240 to 720 px",
+    "object": "object",
+    "observation": {
+      "present": true,
+      "displayed": true,
+      "area": {"left": 0, "top": 0, "width": 720, "height": 100}
+    }
+  },
+  "prediction": {
+    "witness": "at_upper",
+    "structure": {
+      "kind": "width",
+      "form": "between",
+      "unit": "css_px",
+      "lower": {"value": "240", "precision": 0, "inclusive": true},
+      "upper": {"value": "720", "precision": 0, "inclusive": true}
+    }
+  }
+}
+```
 
-- Dimension syntax, accepted: exact (`width 240px`, `height 40 px`), range
-  (`width 240 to 720 px`), each comparison (`>`, `<`, `>=`, `<=`), `~`, and one
-  decimal bound.
-- Dimension syntax, rejected: trailing text after a complete range
-  (`width 240 to 720 px trailing`, and upstream's `width 10 to 40 px 1234 px`),
-  a missing unit (`width 100`), a missing upper bound, `width240px`, a
-  malformed number, and an unknown specification word.
-- Quirks, recorded whichever way Galen answers: `width > 100`, text before
-  the first digit, a negative bound, and `visible` followed by an argument.
-- Dimension semantics: the six central witnesses for width; the same for
-  height; a passing and a failing witness for each comparison and for `~`
-  either side of its tolerance.
-- `visible`: present and displayed, absent, and present but not displayed.
-- Page structure: a minimal whole specification with an `@objects` block, one
-  named section, and one object carrying `visible` and a width range; the same
-  with broken indentation; and upstream's `syntax-error.gspec` case with its
-  expected line number.
+and the recorder writes the matching expected entry:
 
-Upstream-derived cases are re-read from the raw upstream files at the pinned
-commit before being copied; nothing is transcribed from a summary.
+```json
+{
+  "id": "dim-width-range-720",
+  "query_sha256": "<digest of the canonical query>",
+  "answer": {"kind": "passed"}
+}
+```
 
-Add the Rust side: `corpus.rs` (load and check `INV-corpus-integrity`, using
-`cap-std` and `camino` for filesystem access rooted at the corpus directory),
-`recorded.rs` (the oracle port backed by expected files), and `java.rs` (the
-oracle port backed by the subprocess). The subprocess adapter reads
-`launch.json`, clears the child's environment, sets an empty temporary working
-directory and home directory, writes the request file, waits with a deadline
-(default 60 seconds for a batch), reads at most a fixed number of output bytes
-(default 4 MiB), kills and reaps the child on expiry, and hands the outcome to
-the classifier from `EP-M1`. It then compares the response header with the
-manifest and reports `pin_mismatch` on any difference. A missing `launch.json`
-or a missing Java program yields `oracle_unavailable`.
+The manifest holds the format version, the profile name, the Galen commit and
+artefact coordinates, the enforced identity (Java feature release, class-path
+digest, adapter digest, Galen properties, locale, time zone, encoding, empty
+section filter), the informational runtime (full JDK vendor and version), and
+the seal (a digest for every case file and expected file).
 
-Red first: corpus integrity tests against deliberately broken in-memory
-corpora; a test that a missing launch descriptor gives `oracle_unavailable`.
-The live tests are written in this milestone and marked
-`#[ignore = "requires the pinned Galen oracle; run make oracle-verify"]`. Add a
-nextest test group that runs them one at a time.
+The first creation of `SHA256SUMS` is a deliberate reviewed step: confirm the
+`galen-core-2.4.4.jar` digest against the checksum Maven Central publishes
+beside it, generate the file from `target/galen-oracle/lib/`, and record the
+jar count and the confirmation in `Artefacts and notes` for the owner to review.
 
-End state: `make oracle-build` and `make oracle-record` succeed on the host;
-the committed corpus holds oracle-written answers; `make test` still passes
+Red first: the corpus integrity tests against broken in-memory corpora; the
+stub-launcher tests; the launch and identity tables. End state:
+`make oracle-build` and `make oracle-record` succeed on the host; the six
+central witnesses are recorded and match the predictions; `make test` passes
 without Java.
 
-### `EP-M3` recorded replay, live verification, and behavioural acceptance
+### `EP-M3` seed corpus breadth
 
-Assigned: `REQ-control` (oracle half), `REQ-sources`, `REQ-partition`; closes
-all three gaps.
+Assigned: `REQ-provenance`, `REQ-sources`, the rest of `REQ-structures`,
+`GAP-no-corpus`; decisions D8, D9.
+
+Author the remaining cases, each with its prediction where `core`, then record.
+About sixty cases in total, in four case files (`dimension-syntax.json`,
+`dimension-semantics.json`, `visible.json`, `page-structure.json`):
+
+- Dimension syntax, accepted, `core`: exact (`width 240px`, `height 40 px`),
+  between, each of `>`, `<`, `>=`, `<=`, `~`, and one decimal bound.
+- Dimension syntax, rejected, `core`: trailing text after a complete range
+  (including upstream's `width 10 to 40 px 1234 px`), a missing unit
+  (`width 100`), a missing upper bound, `width240px`, a malformed number, and
+  an unknown specification word.
+- Quirks, at most four, recorded whichever way Galen answers: `width > 100`,
+  text before the first digit, a negative bound, and `visible` followed by an
+  argument.
+- Dimension semantics, `core`: the seven witness classes for the central
+  width range; the same for one height range; for each of `>=`, `<=`, exact, and
+  `~`, an at-bound witness and one just outside each inclusive bound; for `>`
+  and `<`, one either side of the strict bound.
+- Dimension semantics, `unmodelled`: two witnesses either side of a decimal
+  bound, recorded for 1.1.2 and excluded from model comparison.
+- `visible`: present and displayed, absent, and present but not displayed.
+- Page structure, at most four: a minimal whole specification; the same with
+  broken indentation; upstream's `syntax-error.gspec` case with its expected
+  line number; and one with an unknown predicate.
+
+Upstream-derived cases are re-read from the raw upstream files at the pinned
+commit before being copied; nothing is transcribed from a summary. Add the
+corpus `README.md`, `LICENSE-APACHE-2.0`, and `PROVENANCE.md`.
+
+Where a prediction and the oracle disagree, record the disagreement in
+`Surprises & discoveries`, then correct the prediction, or reclassify the case
+as a quirk with a reason, never the expected file. A case whose answer is
+`oracle_exception` or `unsupported_operation` is given a `quarantine` field
+with a written reason; its expected record holds that failure, and it is
+excluded from every count except the quarantined count.
+
+Run two determinism checks and record them: record again with the queries in
+reversed order and require identical answers; run the adapter once under JDK 27
+with a different host locale and time zone, with the same explicit flags, and
+require an identical response apart from the informational header fields.
+
+### `EP-M4` recorded replay, live verification, and behavioural acceptance
+
+Assigned: the oracle half of `REQ-control`, `REQ-sources`; closes the three
+gaps.
 
 Add `acceptance.rs`: load the committed corpus through the recorded adapter;
-assert `INV-witness-partition`; compare every dimension and `visible` witness
-with the reference model and assert no discrepancy; compare with each mutant
-and assert the exact set of disagreeing identifiers; snapshot the rendered
-agreement report (separate recognition, rejection, structural, and semantic
-counts with denominators, plus inconclusive and quarantined counts).
+assert `INV-witness-partition`; compare every `core` case with the
+prediction-backed reference candidate and assert no discrepancy
+(`L-prediction-agrees`); compare with each wrong candidate and assert the exact
+disagreeing sets (`L-control-detected`); snapshot the rendered agreement report
+(recognition, rejection, structural, and semantic counts with denominators,
+plus inconclusive, quirk, unmodelled, and quarantined counts) and the
+normalized structure for `width 240 to 720 px`.
 
-Add `live.rs` (ignored tests): every case's live answer equals its recorded
-answer; a batch run with a one-millisecond deadline yields `oracle_timeout`; a
-launch with a class name that does not exist yields `oracle_crash`; a manifest
-altered in memory to expect a different approximation value yields
-`pin_mismatch`.
+Complete `live.rs`: every case's live answer equals its recorded answer; a live
+`oracle_unavailable` fails; a batch with a one-millisecond deadline yields
+`oracle_timeout`; a manifest altered in memory to expect a different
+approximation yields `pin_mismatch`.
 
-Add `tests/features/oracle_harness.feature` and `bdd.rs` with the scenarios from
-`Suggested BDD features`.
+Add `tests/features/oracle_harness.feature` and `bdd.rs`. Apply and revert the
+one seeded classifier fault and record its transcript. Run the full gate
+sequence.
 
-Run the negative controls listed in `Verification plan` and record their
-transcripts. Run the full gate sequence.
-
-End state: every `AC-` item passes; the harness visibly rejects the
-exclusive-bound evaluator using oracle-recorded answers.
-
-### `EP-M4` documentation and delivery closure
+### `EP-M5` documentation and delivery closure
 
 Add `docs/adrs/adr-0001-galen-oracle-harness.md`, status `Proposed`, following
 the template in `docs/documentation-style-guide.md`: the pin and its executable
-artefact, the recorded runtime and configuration, the two tiers, the outcome
-classification, the corpus record format and its interpretation version, the
-security boundary for old dependencies, and the rejected alternatives.
+artefact; the enforced and informational runtime identity; the two tiers; the
+outcome classification; the corpus record format, the seal, and the meaning of
+the format version; the security boundary for old dependencies and Maven
+plugins; and the rejected alternatives (D1, D2, D11, D17).
 
-Update `docs/gallus-design.md` §7.1 to name the artefact beside the commit and
-reference the decision record, and §7.2 to list the harness-failure names
-actually used. Add a short note to §5.2 pointing at the recorded quirk cases
-without changing the grammar. Record in the design the carried-forward proof
-statements from `Formal verification decision`, since they constrain the range
-representation in 1.1.2.
+Update `docs/gallus-design.md`: §7.1 names the artefact beside the commit and
+references the decision record; §7.2 lists the harness-failure names actually
+used; §5.2 gains a short pointer to the recorded quirk cases without changing
+the grammar; the verification section gains the carried-forward proof sketch,
+since it constrains the range representation in 1.1.2.
 
 Update `docs/context.md` with definitions for *witness*, *canonical
-observation*, *negative control*, and *harness failure*.
+observation*, *negative control*, *harness failure*, and *author's prediction*,
+and a sentence separating a predicate verdict from a run status.
 
 Add a "Galen oracle harness" section to `docs/developers-guide.md` after
-`## Tooling`: prerequisites (JDK 21, Maven, first-run network access to Maven
-Central), the three targets, when `make oracle-verify` is required, how to add
-a case, the rule that expected files are never hand-edited, how to update the
-pin, and the reuse policy for the harness (owned by the conformance test
-binary; later tasks add candidates through the candidate port; a second
-consumer outside that binary triggers promotion under the abstraction policy).
+`## Tooling`: prerequisites (a JDK of feature release 21, Maven, first-run
+network access to Maven Central); the three targets; when `make oracle-verify`
+is required (any change to the corpus, the adapter, or the pin); how to add a
+case and write its prediction; the rule that expected files and the seal are
+never hand-edited; how to update the pin; how to accept a snapshot; and the
+reuse policy (the conformance test binary owns the harness; later tasks add
+candidates through the candidate port; a second consumer outside that binary
+triggers promotion under the abstraction policy).
 
 Update `docs/repository-layout.md` for `tests/conformance/`, `tests/features/`,
 `tools/galen-oracle/`, and `docs/adrs/`. Register the decision record and this
-plan in `docs/contents.md`. Add the three targets to the target list in
-`docs/users-guide.md`, stating that they are for contributors and that library
-users never need Java; no other users' guide change is warranted because no
-library behaviour changes.
+plan in `docs/contents.md`.
 
 Search for claims made stale by this work (`grep -rn "stub" docs README.md`,
 and any statement that no corpus or harness exists), excluding
@@ -1048,29 +1326,34 @@ Run the full gates plus `make markdownlint` and `make nixie`. Tick roadmap
   Requirements: de-risks `REQ-pin`. Evidence: probe transcript. Conformance: no
   tracked file changed; no dependency added. Recovery: delete
   `target/galen-oracle-probe/`. Remaining: everything. Compatibility: none.
-- `EP-M1`. Outcome: the pure core and negative control pass in ordinary gates.
-  Requirements: `REQ-partition`, model half of `REQ-control`. Evidence:
-  `AC-partition` (table and property), `L-witness-adequacy` tests. Conformance:
-  no `src/` change; only authorized dependencies; design §4 module boundary
-  kept; no persisted format yet. Recovery: revert the milestone's commits;
+- `EP-M1`. Outcome: the pure core and negative controls pass in ordinary
+  gates. Requirements: `REQ-partition` (classification), model half of
+  `REQ-control`. Evidence: classify, compare, and model tests. Conformance: no
+  `src/` change; only authorized dependencies; design §4 module boundary kept;
+  no persisted format yet. Recovery: revert the milestone's commits;
   `tests/stub.rs` returns with them. Remaining: no oracle, no corpus.
   Compatibility: none.
 - `EP-M2`. Outcome: the pinned oracle can be built, asked, and recorded; the
-  seed corpus is committed. Requirements: `REQ-pin`, `REQ-provenance`,
-  `REQ-sources`, `REQ-structures`, `REQ-observations`. Evidence: `AC-pin`,
-  `AC-provenance`. Conformance: Java absent from `make test`; corpus format
+  central witnesses are committed and sealed. Requirements: `REQ-pin`,
+  `REQ-observations`, `REQ-partition`. Evidence: `AC-pin`, `AC-partition`,
+  `AC-observation`. Conformance: Java absent from `make test`; corpus format
   introduced and versioned (a persisted format, approved by this plan and
   recorded in the decision record); no trust boundary beyond a local child
   process. Recovery: `rm -rf target/galen-oracle` and rerun
-  `make oracle-build`; a bad recording is discarded with
-  `git checkout -- tests/conformance/corpus`. Remaining: acceptance wiring.
+  `make oracle-build`; discard a bad recording with
+  `git checkout -- tests/conformance/corpus`. Remaining: corpus breadth.
   Compatibility: none.
-- `EP-M3`. Outcome: acceptance passes in both tiers. Requirements:
-  `REQ-control`, closes `GAP-no-oracle`, `GAP-no-corpus`, `GAP-no-control`.
-  Evidence: `AC-syntax`, `AC-structure`, `AC-control`, live verification.
-  Conformance: trace links current; no unapproved interface. Recovery: revert
-  the milestone's commits. Remaining: documentation. Compatibility: none.
-- `EP-M4`. Outcome: documents agree with the tree; roadmap 1.1.1 ticked.
+- `EP-M3`. Outcome: the seed corpus is complete, attributed, and sealed.
+  Requirements: `REQ-provenance`, `REQ-sources`, `REQ-structures`. Evidence:
+  `AC-provenance`, `AC-seal`, `AC-structure`, determinism checks. Conformance:
+  no expected file hand-edited; upstream attribution present. Recovery: as
+  `EP-M2`. Remaining: acceptance wiring. Compatibility: none.
+- `EP-M4`. Outcome: acceptance passes in both tiers. Requirements:
+  `REQ-control`; closes `GAP-no-oracle`, `GAP-no-corpus`, `GAP-no-control`.
+  Evidence: `AC-syntax`, `AC-control`, `AC-live`. Conformance: trace links
+  current; no unapproved interface. Recovery: revert the milestone's commits.
+  Remaining: documentation. Compatibility: none.
+- `EP-M5`. Outcome: documents agree with the tree; roadmap 1.1.1 ticked.
   Requirements: documentation duties in `AGENTS.md`. Evidence: documentation
   gates. Conformance: design and context updated; decision record proposed, not
   self-accepted. Recovery: revert documentation commits. Remaining: owner
@@ -1083,58 +1366,73 @@ No milestone introduces an alias, shim, wrapper, or parallel interface.
 
 All commands run from the repository root. Gate output is captured with `tee`;
 `pipefail` is set so a failing gate cannot look successful. Full gates are
-delegated to the `scrutineer` agent, which runs them one after another.
+delegated to the `scrutineer` agent, which runs them one after another. New
+files are staged with `git add` before `make spelling`, which checks tracked
+files only.
 
-`EP-M0`:
+`EP-M0`, for each of JDK 21 and JDK 27 (`JAVA` naming the program):
 
 ```sh
 mvn -q -f target/galen-oracle-probe/pom.xml package dependency:copy-dependencies
-java -Duser.home="$(mktemp -d)" -Dgalen.range.approximation=2 \
-  -Dgalen.spec.global.visibility=true \
-  -cp 'target/galen-oracle-probe/target/classes:target/galen-oracle-probe/target/dependency/*' \
-  Probe
+P="$PWD/target/galen-oracle-probe"
+W="$(mktemp -d)"; H="$(mktemp -d)"
+( cd "$W" && env -i "$JAVA" -Djava.awt.headless=true -Duser.home="$H" \
+    -cp "$P/target/classes:$P/target/dependency/*" Probe ) 2> "$P/stderr.txt"
 ```
 
 ```plaintext
-Expected: six lines; widths 239 and 721 report "which is not in range of 240
-to 720px"; 240 and 720 report PASS; then "is absent on page" and "is not
-visible on page"; exit status 0.
+Expected: FAIL, PASS, PASS, FAIL for widths 239, 240, 720, 721, the failures
+reading "which is not in range of 240 to 720px"; then "is absent on page" and
+"is not visible on page"; the visible checks; a successful whole-specification
+read; the approximation results; exit status 0 within ten seconds.
 ```
 
 `EP-M1`:
 
 ```sh
-cargo nextest run --test conformance classify compare model
+cargo nextest run --test conformance classify compare model candidate report
 ```
 
 ```plaintext
 Red:   error[E0425] or E0432 naming the missing classifier, comparison, or
-       model symbol; then, once stubs exist, assertion failures naming the
-       expected exchange or comparison.
-Green: all classify, compare, and model tests pass.
+       model symbol; then assertion failures naming the expected result.
+Green: all selected tests pass.
 ```
 
-`EP-M2`:
+`EP-M2` and `EP-M3`. The two targets run these commands under the Makefile's
+development flags, so no second dependency build is triggered:
 
 ```sh
-make oracle-build 2>&1 | tee /tmp/oracle-build-gallus-1-1-1-galen-core-v1-oracle-harness-and-corpus.out
+make oracle-build
+# make oracle-record runs:
+cargo nextest run --test conformance --run-ignored only -E 'test(=record::write_expected)'
+# make oracle-verify runs:
+cargo nextest run --test conformance --run-ignored only -E 'test(/^live::/)'
+```
+
+```sh
 make oracle-record 2>&1 | tee /tmp/oracle-record-gallus-1-1-1-galen-core-v1-oracle-harness-and-corpus.out
 git status --short tests/conformance/corpus
 cargo nextest run --test conformance corpus recorded java
 ```
 
 ```plaintext
-Expected: oracle-build ends with the checksum comparison reporting no
-difference; oracle-record writes one expected file per case file; a second
-oracle-record leaves `git status` clean (recording is deterministic).
+Expected: a second oracle-record leaves `git status` clean. Where nextest is
+unavailable the targets fall back to
+`cargo test --test conformance record:: -- --ignored` and
+`cargo test --test conformance live:: -- --ignored --test-threads=1`.
 ```
 
-`EP-M3`:
+`EP-M4`:
 
 ```sh
 cargo nextest run --test conformance acceptance bdd
 make oracle-verify 2>&1 | tee /tmp/oracle-verify-gallus-1-1-1-galen-core-v1-oracle-harness-and-corpus.out
 ```
+
+Snapshots are accepted with `cargo insta review` where `cargo-insta` is
+installed, or otherwise by inspecting the generated `.snap.new` file and
+renaming it; an unreviewed snapshot is never committed.
 
 Gate sequence for every milestone that changes tracked files, in order:
 
@@ -1153,38 +1451,50 @@ make markdownlint 2>&1 | tee /tmp/markdownlint-gallus-$B.out
 make nixie 2>&1 | tee /tmp/nixie-gallus-$B.out
 ```
 
-`make test-ui` is expected to print its intentional no-op message. `make nixie`
-applies only when a Markdown file with a diagram changes; this plan adds no
-diagram, so it is expected to pass trivially.
+`make test-ui` is expected to print its intentional no-op message. This plan
+adds no diagram, so `make nixie` is expected to pass trivially.
 
 ## Validation and acceptance
 
 Acceptance items, each a behaviour a person can observe:
 
-- `AC-partition`. `cargo nextest run --test conformance classify compare`
-  passes. The table has a row for each of the four answers and each of the
-  seven harness failures. The scenario "A missing oracle runtime is
-  inconclusive, not a rejection" passes on a machine without Java.
-- `AC-control`. The scenario "An exclusive upper bound is exposed at the
-  boundary witness" passes, and the committed snapshot shows one semantic
-  discrepancy for `dim-width-range-720` and none for the reference model.
-- `AC-syntax`. The recorded corpus contains at least one accepted and one
-  rejected source for each of: exact, range, each comparison, and `visible`;
-  the partition test passes.
+- `AC-partition`. `cargo nextest run --test conformance classify java` passes
+  on a machine without Java. The completeness test shows every answer and every
+  harness failure produced by a committed row. The stub-launcher tests show
+  `oracle_timeout` with the child reaped, `oracle_crash`, `protocol_violation`,
+  and `oracle_unavailable`. The scenario "A missing oracle runtime is
+  inconclusive, not a rejection" passes.
+- `AC-control`. The scenarios "An exclusive upper bound is exposed at the
+  boundary witnesses" and "A candidate that accepts everything is exposed"
+  pass. The committed snapshot shows a semantic discrepancy for
+  `dim-width-range-720` under the exclusive-upper mutant and none for the
+  reference candidate.
+- `AC-syntax`. Every `core` form (exact, between, each comparison, `~`,
+  `visible`) has an accepted case, and every rejection class listed in `EP-M3`
+  has a case whose recorded answer is `rejected`; the partition test passes.
+  Quirk cases are reported, not counted.
 - `AC-structure`. Each accepted `core` source has a recorded normalized
-  structure stating kind and, for ranges, bounds with precision and
-  inclusivity; a snapshot shows the structure for `width 240 to 720 px`.
-- `AC-pin`. `make oracle-build` fails if any resolved jar differs from, is
-  missing from, or is extra to `tools/galen-oracle/SHA256SUMS` (demonstrated by
-  temporarily appending a byte to one copied jar). `make oracle-verify` passes
-  on the recorded runtime and reports `pin_mismatch` when the manifest is
-  altered in memory.
+  structure equal to its author's prediction; a snapshot shows the structure for
+  `width 240 to 720 px` with both bounds inclusive and unit `css_px`.
+- `AC-observation`. One observation type is consumed by both the Java
+  subprocess adapter and the candidates (shown by the types in
+  `Interfaces and dependencies`), and editing an observation in a copy of the
+  corpus breaks the seal (scenario 5).
+- `AC-pin`. A committed test that appends a byte to a jar in a temporary copy
+  of the class path, and one that adds an extra jar, each yield `pin_mismatch`.
+  `make oracle-verify` passes on a JDK of feature release 21 and reports
+  `pin_mismatch` when the manifest is altered in memory.
+- `AC-seal`. `make test` fails with a broken-seal error after any case file or
+  expected file is edited by hand, demonstrated on a temporary copy by a
+  committed test, and once on the real corpus with the transcript recorded and
+  the edit reverted.
 - `AC-provenance`. Every case has an origin and licence; the integrity test
   rejects a case without them; `PROVENANCE.md` lists each upstream-derived case
   with repository, commit, path, and changes made.
-- Live verification. `make oracle-verify` reports every case's live answer
-  equal to its recorded answer, and the timeout and crash tests report
-  `oracle_timeout` and `oracle_crash`.
+- `AC-live`. `make oracle-verify` reports every case's live answer equal to
+  its recorded answer and leaves `git status` clean. With one expected answer
+  altered by hand and the seal updated to match, it fails naming that case and
+  does not rewrite the file.
 
 Red-Green-Refactor evidence is recorded per milestone in `Artefacts and notes`:
 the red command and its failure, the green run, and the gate run after
@@ -1193,9 +1503,9 @@ refactoring.
 Quality criteria:
 
 - Tests: `make test` passes without Java; `tests/stub.rs` is gone; no test is
-  ignored except the live-oracle tests, each with a reason string.
+  ignored except the `live::` and `record::` tests, each with a reason string.
 - Verification: every obligation in `Methods per obligation` is discharged
-  and its negative control recorded.
+  and its non-vacuity evidence recorded.
 - Lint and types: `make lint` and `make typecheck` pass with no new lint
   suppression.
 - Formatting and prose: `make check-fmt`, `make markdownlint`, and
@@ -1203,16 +1513,28 @@ Quality criteria:
 - Performance: no threshold. The recorded tier should add only seconds to
   `make test`; a live batch should finish well inside its 60-second deadline.
 - Security: no network use at oracle run time; old dependencies confined to
-  `target/`; `make audit` still passes for Rust dependencies.
+  `target/`; Maven run with a cleared environment; `make audit` still passes
+  for Rust dependencies.
 
-Host-only and owner-only checks, separate from ordinary gates:
+Host-only checks, separate from ordinary gates: `make oracle-build`,
+`make oracle-record`, and `make oracle-verify` need a JDK of feature release
+21, Maven, and, on first run, network access to Maven Central. Hosted CI does
+not run them.
 
-- `make oracle-build`, `make oracle-record`, and `make oracle-verify` need
-  JDK 21, Maven, and, on first run, network access to Maven Central. They are
-  not run by hosted CI.
-- Only the owner can: approve this plan; accept decisions D1, D2, D5, D6, and
-  D7; accept the proposed decision record; and approve any runtime change if
-  `EP-M0` fails on JDK 21.
+Owner-only decisions and actions:
+
+- Approve this plan.
+- Accept or change decisions D1 (artefact), D2 (runtime), D5 (no proof now),
+  D6 (no hosted live job), D7 (decision record), D8 (quirk disposition), and D9
+  (what counts as rejection).
+- Review the first `tools/galen-oracle/SHA256SUMS` when `EP-M2` produces it.
+- Approve any runtime change if `EP-M0` fails on JDK 21.
+- Accept the proposed decision record after `EP-M5`.
+- Optionally archive `target/galen-oracle/lib/` outside the repository as a
+  hedge against Maven Central availability.
+
+No command must be run by the owner for implementation to proceed; the JDK and
+Maven the owner installed are sufficient.
 
 At each milestone boundary the conformance check from `Milestones and plateaus`
 is recorded in `Progress`. An unapproved design departure sets the status to
@@ -1221,16 +1543,21 @@ is recorded in `Progress`. An unapproved design departure sets the status to
 ## Idempotence and recovery
 
 Every step can be repeated. `make oracle-build` rebuilds into
-`target/galen-oracle/` and re-checks checksums. `make oracle-record` is
-deterministic: a second run must leave the working tree unchanged, and a
-difference is itself a finding (non-deterministic oracle output) to record and
-resolve before committing. Maven's download cache under `~/.m2` is shared and
-is not deleted; the checksum comparison protects against a stale entry.
+`target/galen-oracle/`. `make oracle-record` is deterministic: a second run
+must leave the working tree unchanged, and a difference is itself a finding to
+record and resolve before committing. Maven's download cache under `~/.m2` is
+shared and is not deleted; the class-path digest protects against a stale
+entry. Run directories under `target/galen-oracle/run/` are removed after a
+successful run and kept after a failure for diagnosis; `make clean` removes
+them.
 
 Nothing destructive is planned. The only deletion is `tests/stub.rs`,
 recoverable with `git revert`. The corpus is recovered with
 `git checkout -- tests/conformance/corpus`. Build output is removed with
-`rm -rf target/galen-oracle target/galen-oracle-probe`.
+`rm -rf target/galen-oracle target/galen-oracle-probe`. If a Java process is
+ever left running, it belongs to this work only if its command line names
+`target/galen-oracle`; only such a process may be ended, and other agents'
+processes are left alone.
 
 If a milestone is abandoned part-way, revert its commits; each milestone is
 committed separately so the previous plateau is one revert away. If disk space
@@ -1259,8 +1586,13 @@ Root pom: Java source and target 1.8, Selenium 3.14.0, Rhino 1.7.7.2,
 Jackson 2.9.7, Apache License 2.0; no NOTICE file upstream.
 ```
 
-Implementation evidence (probe transcript, red and green runs, negative
-controls, checksum creation, live verification) is appended here by milestone.
+Design review outcome (2026-12-08): three independent reviews returned
+"revise", "proceed with conditions", and "proceed with conditions". Every
+finding rated as a design flaw was accepted and applied; see D11 to D18.
+
+Implementation evidence (probe transcript, red and green runs, the seeded
+fault, checksum creation, determinism checks, live verification) is appended
+here by milestone.
 
 ## Interfaces and dependencies
 
@@ -1275,60 +1607,79 @@ with caret requirements at the versions current on 2026-12-08:
 - `proptest = "1.12.0"`: the classifier and witness properties.
 - `serde = "1.0.229"` (with `derive`) and `serde_json = "1.0.157"`: corpus and
   protocol records.
-- `thiserror = "2.0.21"`: the harness-failure and corpus-error enums.
-- `camino = "1.2.6"` and `cap-std = "4.0.3"`: corpus file access.
-- `tempfile = "3.27.0"`: the child's empty working and home directories.
+- `thiserror = "2.0.21"`: the failure and corpus-error enums.
+- `camino = "1.2.6"` and `cap-std = "4.0.3"`: corpus and build-directory file
+  access.
+- `tempfile = "3.27.0"`: temporary directories for stub launchers and tampered
+  copies.
 - `wait-timeout = "0.2.1"`: a deadline on the child process.
-- `sha2 = "0.10"` (exact patch chosen at implementation): case source hashes.
+- `sha2 = "0.10"` (exact patch chosen at implementation): the seal, query
+  digests, and class-path verification.
 
 No `[dependencies]` entry is added; the library still depends on nothing.
 
 Maven: `com.galenframework:galen-core:2.4.4` and its transitive closure, fixed
 by `tools/galen-oracle/SHA256SUMS`. JSON handling in the adapter uses the
-Jackson version Galen already brings. Tools: JDK 21 and Maven 3.9 on the host,
-for the live tier only.
+Jackson version Galen already brings. Tools: a JDK of feature release 21 and
+Maven 3.9 on the host, for the live tier only. `cargo-insta` is optional and is
+not installed by this plan.
 
-The shapes below must exist at the end of `EP-M3`. They are private to the test
+The shapes below must exist at the end of `EP-M4`. They are private to the test
 binary; names may be refined, but the distinctions may not be collapsed.
 
 ```rust
-/// What the pinned oracle said about one query.
-pub(crate) enum OracleAnswer {
+pub(crate) enum SyntaxAnswer {
     Accepted(NormalizedStructure),
     Rejected(Diagnostic),
-    Passed,
-    Failed(Vec<String>),
 }
 
-/// Why the harness has no answer. Never evidence about the input.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum HarnessFailure {
-    #[error("the oracle is unavailable: {0}")]
-    OracleUnavailable(String),
-    #[error("the oracle exceeded its deadline")]
-    OracleTimeout,
-    #[error("the oracle ended abnormally: {0}")]
-    OracleCrash(String),
-    #[error("the oracle response is malformed: {0}")]
-    ProtocolViolation(String),
+pub(crate) enum ValidationAnswer {
+    Passed,
+    Failed { reason: FailureReason, messages: Vec<String> },
+    Rejected(Diagnostic),
+}
+
+pub(crate) enum OracleAnswer {
+    Syntax(SyntaxAnswer),
+    Validation(ValidationAnswer),
+}
+
+/// Why one case has no answer. Never evidence about the input.
+#[derive(Debug, Clone, thiserror::Error)]
+pub(crate) enum CaseFailure {
     #[error("the oracle raised a non-syntax exception: {0}")]
     OracleException(String),
     #[error("the page double does not model: {0}")]
     UnsupportedOperation(String),
+    #[error("the oracle response is malformed: {0}")]
+    ProtocolViolation(String),
+}
+
+/// Why a whole batch has no answers. Never evidence about the input.
+#[derive(Debug, Clone, thiserror::Error)]
+pub(crate) enum BatchFailure {
+    #[error("the oracle is unavailable: {0}")]
+    OracleUnavailable(String),
+    #[error("the oracle exceeded its deadline")]
+    OracleTimeout,
+    #[error("the oracle ended abnormally: {detail}")]
+    OracleCrash { in_progress: Option<CaseId>, detail: String },
     #[error("the oracle identity differs from the corpus manifest: {0}")]
     PinMismatch(String),
 }
 
-pub(crate) type Exchange = Result<OracleAnswer, HarnessFailure>;
+/// One answer or case failure for every requested case, by construction.
+pub(crate) struct BatchAnswers { /* keyed by CaseId; total over the request */ }
 
-/// Driven port: obtain the oracle's answers for a batch of queries.
+/// Driven port: obtain the oracle's answers for a batch of identified queries.
 pub(crate) trait Oracle {
-    fn answer(&self, queries: &[Query]) -> Vec<(CaseId, Exchange)>;
+    fn answer(&self, batch: &Batch) -> Result<BatchAnswers, BatchFailure>;
 }
 
-/// Driven port: a candidate's verdict for one validation query.
+/// Driven port: what a candidate implementation says.
 pub(crate) trait Candidate {
-    fn evaluate(&self, query: &ValidationQuery) -> CandidateAnswer;
+    fn recognize(&self, query: &SyntaxQuery) -> SyntaxAnswer;
+    fn evaluate(&self, query: &ValidationQuery) -> ValidationAnswer;
 }
 
 pub(crate) enum Comparison {
@@ -1340,31 +1691,49 @@ pub(crate) enum Comparison {
 /// Pure: what the child process did, before any interpretation.
 pub(crate) struct ProcessOutcome {
     pub(crate) status: ExitKind,
-    pub(crate) stdout: Vec<u8>,
+    pub(crate) response: Vec<u8>,
+    pub(crate) stderr_tail: String,
     pub(crate) is_deadline_exceeded: bool,
-    pub(crate) is_output_truncated: bool,
+    pub(crate) is_response_truncated: bool,
 }
 
-pub(crate) fn classify(outcome: &ProcessOutcome, queries: &[Query]) -> Vec<(CaseId, Exchange)>;
-pub(crate) fn compare(exchange: &Exchange, candidate: &CandidateAnswer) -> Comparison;
+pub(crate) fn classify(outcome: &ProcessOutcome, batch: &Batch) -> Result<BatchAnswers, BatchFailure>;
+pub(crate) fn check_identity(header: &Header, manifest: &Manifest) -> Result<(), BatchFailure>;
 ```
 
-Reuse policy: the conformance test binary owns these types. The recorded and
-Java adapters are the only implementations of `Oracle`; the reference model and
-its mutants are the only implementations of `Candidate` until 1.1.2 adds one
-backed by the production evaluator. Nothing outside `tests/conformance/` may
-parse expected files or re-implement classification; a second consumer means
-promoting the harness under the abstraction policy in `AGENTS.md`, not copying
-it. A repository sweep found no existing equivalent to reuse: the tree contains
-only the `greet()` stub.
+`HarnessFailure` is the sum of `CaseFailure` and `BatchFailure`. A `Batch` is a
+list of queries each carrying its `CaseId`, with unique identifiers enforced at
+construction.
 
-The adapter protocol and the corpus files carry a format version
-(`gallus.oracle/1`). The version identifies how to interpret a record; it is
-not a promise to read older formats, and a change to it rewrites the corpus in
-the same commit.
+Reuse policy: the conformance test binary owns these types. The recorded and
+Java adapters are the only implementations of `Oracle`; the prediction-backed
+candidates are the only implementations of `Candidate` until 1.1.2 adds one
+backed by the production parser and evaluator. Nothing outside
+`tests/conformance/` may parse expected files or re-implement classification; a
+second consumer means promoting the harness under the abstraction policy in
+`AGENTS.md`, not copying it. A repository sweep found no existing equivalent to
+reuse: the tree contains only the `greet()` stub.
+
+The adapter protocol and the corpus files carry separate format versions
+(`gallus.oracle-protocol/1` and `gallus.oracle-corpus/1`). A version identifies
+how to interpret a record; it is not a promise to read older formats, and a
+change to it rewrites the corpus in the same commit. The normalized range
+fields deliberately mirror the illustrative `gallus.ir/1` range in
+`docs/gallus-design.md` §6 so that 1.1.2 can project its IR onto them.
 
 ## Revision note
 
-- 2026-12-08: Initial draft from reconnaissance at `dde1d47`. An expert design
-  review is in progress and its findings are not yet reflected. No
-  implementation has started; all milestones remain.
+- 2026-12-08: Initial draft from reconnaissance at `dde1d47`.
+- 2026-12-08: Revised after an expert design review by three independent
+  reviewers. The candidate port gained syntax recognition and is now fed by
+  hand-authored predictions, making it independent of the oracle. The oracle
+  port's result became total over the requested cases. A recorder-written seal
+  replaced hand-typed hashes. The subprocess boundary now uses files, not
+  pipes, with class-path verification at every launch. Runtime identity is
+  enforced at feature-release level only. Recording and verification became
+  separate entry points. The mutant-detection obligation was restated per
+  witness class. The feasibility probe was widened. One milestone was split in
+  two and the code and data budgets were re-based. A consolidated out-of-scope
+  list, worked record examples, and an improved proof sketch for 1.1.2 were
+  added, and the users' guide edit was dropped. No implementation has started;
+  all milestones remain.
