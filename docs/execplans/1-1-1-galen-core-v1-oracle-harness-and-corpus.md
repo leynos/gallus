@@ -696,7 +696,7 @@ the real Galen build in the live tier, not assumed.
   `tests/conformance/acceptance.rs`; `tests/conformance/live.rs`. Evidence:
   `make test` and `make oracle-verify`. Non-vacuity: the live tier fails if the
   adapter's echoed pin, runtime, or configuration differs from the manifest, so
-  a stale or mis-configured oracle cannot satisfy it.
+  a stale or misconfigured oracle cannot satisfy it.
 - Obligation: `L-control-detected`.
   Method: a behavioural scenario and a named test comparing the recorded
   answers with the reference model and with each mutant. Artefact:
