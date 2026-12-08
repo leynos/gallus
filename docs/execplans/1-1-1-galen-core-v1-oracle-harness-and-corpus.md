@@ -5,7 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (expert design review applied; awaiting owner approval)
+Status: DRAFT (decisions D1, D2, D5, D6, D8, and D9 accepted; awaiting owner
+approval of the plan and of D7)
 
 Branch: `1-1-1-galen-core-v1-oracle-harness-and-corpus`
 
@@ -280,8 +281,9 @@ another.
 - [x] (2026-12-08) Expert design review held (three independent reviewers) and
   its accepted findings applied; see decisions D11 to D18 and the
   `Revision note`.
-- [ ] Plan approved by the owner, including decisions D1, D2, D5, D6, D7, D8,
-  and D9.
+- [x] (2026-12-08) Owner accepted decisions D1, D2, D5, D6, D8, and D9.
+- [ ] Plan approved by the owner for implementation, and decision D7 (the
+  proposed decision record) accepted or changed.
 - [ ] `EP-M0` feasibility probe: pinned Galen answers the central witnesses on
   the recorded JDK under isolated configuration.
 - [ ] `EP-M1` pure comparison core and negative controls pass without Java.
@@ -346,8 +348,8 @@ another.
   decade-old Maven plugins, and a build that upstream only ran on JDK 8, all to
   reproduce a jar that already exists with a published checksum. This clarifies
   `docs/gallus-design.md` §7.1, which names only the commit; `EP-M5` records it
-  there and in the decision record. Needs owner acceptance. Date/Author:
-  2026-12-08, planning agent.
+  there and in the decision record. Accepted by the owner on 2026-12-08.
+  Date/Author: 2026-12-08, planning agent.
 - D2. Decision: record OpenJDK feature release 21 as the oracle runtime and
   compile the adapter with `--release 17`. Enforce the feature release only.
   Rationale: JDK 21 is the oldest release on the host platform, a long-term
@@ -356,8 +358,8 @@ another.
   and exclude contributors on another vendor's build. JDK 27 is the first
   contingency. A Java 8 container was considered as the pinned runtime and
   rejected for a solo-maintained project as heavier than the risk warrants; it
-  stays the documented fallback. Needs owner acceptance. Date/Author:
-  2026-12-08, planning agent; revised after review.
+  stays the documented fallback. Accepted by the owner on 2026-12-08.
+  Date/Author: 2026-12-08, planning agent; revised after review.
 - D3. Decision: two tiers. The *recorded* tier replays committed oracle
   answers and runs in ordinary gates without Java. The *live* tier asks the
   pinned Galen build and runs only through `make oracle-verify` and
@@ -382,16 +384,16 @@ another.
   property; improved proof statements are recorded for 1.1.2. Rationale: see
   `Formal verification decision`. In short, no stable, production pure kernel
   exists to prove anything about; the only evaluator here is a test-only model
-  that 1.1.2 deletes; and the property that carries risk is empirical. Needs
-  owner acceptance, since the brief asks for Verus wherever contractual logic
-  warrants it. Date/Author: 2026-12-08, planning agent; review concurred.
+  that 1.1.2 deletes; and the property that carries risk is empirical. Accepted
+  by the owner on 2026-12-08. Date/Author: 2026-12-08, planning agent; review
+  concurred.
 - D6. Decision: no hosted CI job runs the live oracle in this task.
   Rationale: it would need JDK and Maven provisioning, a dependency cache,
   network access to Maven Central, and updates to the workflow contract checks,
   which is a separate reviewable change. The seal (D13) lets hosted CI catch
   most staleness without Java. Recommended follow-up: add the hosted job before
-  roadmap 1.3.2 publishes a live conformance matrix. Needs owner acceptance.
-  Date/Author: 2026-12-08, planning agent.
+  roadmap 1.3.2 publishes a live conformance matrix. Accepted by the owner on
+  2026-12-08. Date/Author: 2026-12-08, planning agent.
 - D7. Decision: record the oracle contract as a proposed decision record,
   `docs/adrs/adr-0001-galen-oracle-harness.md`. Rationale:
   `docs/gallus-design.md` §13 names the Galen compatibility contract as a
@@ -405,17 +407,16 @@ another.
   prediction, excluded from agreement counts and reported separately).
   Rationale: profile admission is a product decision tied to the parser in
   1.1.2 and 1.2.1. Recording quirks now is cheap and stops a parser being
-  written against the illustrative grammar alone. Needs owner acceptance,
-  because it shapes what counts as conformance evidence. Date/Author:
-  2026-12-08, planning agent.
+  written against the illustrative grammar alone. Accepted by the owner on
+  2026-12-08. Date/Author: 2026-12-08, planning agent.
 - D9. Decision: only an upstream `SyntaxException` counts as *rejection*. Any
   other exception from Galen is the harness failure `oracle_exception`, and the
   case is quarantined with a written reason. Rationale: Galen throws
   `IllegalArgumentException` and `NullPointerException` on some inputs.
   Treating every exception as "Galen said no" would turn harness bugs and
   upstream crashes into negative syntax evidence, which `docs/gallus-design.md`
-  §7.2 forbids. Needs owner acceptance, for the same reason as D8. Date/Author:
-  2026-12-08, planning agent.
+  §7.2 forbids. Accepted by the owner on 2026-12-08. Date/Author: 2026-12-08,
+  planning agent.
 - D10. Decision: the adapter answers a whole batch in one Java process, and
   the harness never keeps a process alive between test functions. Rationale: a
   process per case would cost about a second each. A shared long-lived process
@@ -1524,9 +1525,9 @@ not run them.
 Owner-only decisions and actions:
 
 - Approve this plan.
-- Accept or change decisions D1 (artefact), D2 (runtime), D5 (no proof now),
-  D6 (no hosted live job), D7 (decision record), D8 (quirk disposition), and D9
-  (what counts as rejection).
+- Accept or change decision D7 (decision record). Decisions D1 (artefact),
+  D2 (runtime), D5 (no proof now), D6 (no hosted live job), D8 (quirk
+  disposition), and D9 (what counts as rejection) were accepted on 2026-12-08.
 - Review the first `tools/galen-oracle/SHA256SUMS` when `EP-M2` produces it.
 - Approve any runtime change if `EP-M0` fails on JDK 21.
 - Accept the proposed decision record after `EP-M5`.
@@ -1737,3 +1738,6 @@ fields deliberately mirror the illustrative `gallus.ir/1` range in
   list, worked record examples, and an improved proof sketch for 1.1.2 were
   added, and the users' guide edit was dropped. No implementation has started;
   all milestones remain.
+- 2026-12-08: Recorded the owner's acceptance of decisions D1, D2, D5, D6, D8,
+  and D9. Decision D7 and approval to begin implementation remain open. No
+  scope, obligation, or milestone changed.
