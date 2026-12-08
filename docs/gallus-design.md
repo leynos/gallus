@@ -3,10 +3,15 @@
 Taking the swagger out of fragile CSS
 
 Status: draft v0.1; proposed architecture, not implemented functionality.
-Revision: 2026-12-06. Audience: library implementers, maintainers, and
-reviewers. Companions:
-[terms of reference](terms-of-reference.md), [domain context](context.md), and
-[GIST roadmap](roadmap.md).
+Scope: the Python library experience and its Rust core for declaring layout
+contracts, exploring viewport cases, and retaining reproducible
+counterexamples. Revision: 2026-12-06. Audience: library implementers,
+maintainers, and reviewers. Precedence: the
+[terms of reference](terms-of-reference.md) govern requirements and success
+criteria; the [domain context](context.md) fixes vocabulary; accepted
+architectural decision records take precedence over this draft where they
+conflict. Companions: the [GIST roadmap](roadmap.md) sequences delivery and
+does not override this design.
 
 ## Contents
 
@@ -715,9 +720,11 @@ Likewise, a real click can scroll or mutate a page, so it is not a pure
 observation probe.
 
 “No horizontal overflow above 768 CSS pixels” is a guarded predicate over the
-case's observed layout width. The extension slice must represent that guard
-explicitly and report skipped assertions separately. It must not infer the
-condition from a test name or hide an empty assertion set as a successful run.
+case's observed layout width. The guard is strictly greater than 768 CSS
+pixels: 768 itself and narrower widths are skipped, and every skipped assertion
+is reported separately. The extension slice must represent that guard
+explicitly. It must not infer the condition from a test name or hide an empty
+assertion set as a successful run.
 
 ## 11. Budgets, failures, and artefacts
 

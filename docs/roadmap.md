@@ -345,13 +345,14 @@ treating skipped checks as passes.
     establish boundary behaviour; unsupported fragment or coordinate-space
     capabilities return explicit inconclusive results.
 - [ ] 5.1.2. Implement `no_horizontal_overflow(...)` and an explicit observed
-  layout-width guard for the “at least 768 CSS pixels” case.
+  layout-width guard for the “above 768 CSS pixels” case.
   - Requires 5.1.1. See
     [design §§10–11](gallus-design.md#10-predicate-semantics).
   - Success: scroll/client metrics and tolerance determine the verdict;
     hidden scrollbars cannot conceal overflowing content. Guard boundaries
-    distinguish selected and skipped assertions, and an empty selection
-    follows the declared `no_assertions` policy.
+    distinguish selected and skipped assertions at 767, 768, and 769 CSS
+    pixels, and an empty selection follows the declared `no_assertions`
+    policy.
 
 ### 5.2. Report sampled pointer reachability honestly
 

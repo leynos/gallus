@@ -1,6 +1,7 @@
 # Gallus documentation foundation – execution record
 
-Status: documentation preparation complete; publication recorded by the pull
+Status: documentation complete and locally validated at reviewed head
+`fb5a055d0bc0213831a85d6164aab7fbfe5bd730`; publication is recorded by the pull
 request carrying this file. This record authorizes no runtime implementation.
 Date: 2026-12-06. Audience: maintainers reviewing the documentation change.
 
@@ -71,27 +72,39 @@ unavailable checks as limitations rather than inventing successful runs.
   pull request, as `AGENTS.md` requires. Stack the documentation change on it.
 - Use tables for component ownership and lifecycle transitions. The new design
   introduces no Mermaid diagram; repository-wide diagram validation still ran.
+- Omit mandatory breakpoint combinations that violate a declared constraint,
+  report each omission in the run report and manifest, and require every valid
+  mandatory probe to run (design §8.1).
+- Remove the redundant `package.homepage` Cargo metadata key so Cargo's
+  `redundant_homepage` manifest lint does not warn.
 
 ## Verification record
 
-| Check                                                                                     | Result and scope                                                                                                                                          |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make help`                                                                               | Passed; README contributor entrypoint exists.                                                                                                             |
-| `mdtablefix` 0.6.1 with the Makefile's wrap, renumber, breaks, ellipsis, and fences flags | Passed across the Markdown selection; checked after formatting.                                                                                           |
-| `make markdownlint` with `markdownlint-cli2` 0.24.2                                       | Passed, including the pinned spelling gate; generated `typos.toml` without editing it by hand.                                                            |
-| `make nixie` using the documented `merman-cli` renderer                                   | Passed across the repository; the initial Node renderer attempt timed out on an existing style-guide diagram.                                             |
-| `make test-workflow-contracts`                                                            | Passed with the repository's pinned shared checker.                                                                                                       |
-| Python and JSON examples                                                                  | Syntax parsing passed; the proposed Gallus API does not exist yet, so these were not runtime tests.                                                       |
-| Local links, heading anchors, footnotes, and roadmap dependencies                         | Passed; all task IDs resolve and all 29 tasks remain unchecked.                                                                                           |
-| Documented PEG fragment                                                                   | `peg` 0.1.19 generated a C recognizer, which compiled and passed five positive and six negative recognition cases. This does not claim Galen conformance. |
-| `git diff --check`                                                                        | Passed.                                                                                                                                                   |
-| `make fmt`, `make check-fmt`, `make lint`, `make test`, and `make test-ui`                | Unavailable locally: required Rust/build and lint tools are absent. The Markdown formatter ran independently; the full Rust checks did not pass locally.  |
+| Check                                                                                     | Result and scope                                                                                                                                           |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make help`                                                                               | Passed; README contributor entrypoint exists.                                                                                                              |
+| `mdtablefix` 0.6.1 with the Makefile's wrap, renumber, breaks, ellipsis, and fences flags | Passed across the Markdown selection at the reviewed head; 17 files unchanged.                                                                             |
+| `make markdownlint` with `markdownlint-cli2` 0.23.2                                       | Passed: 17 files linted with 0 issues, including the pinned spelling gate; the generated `typos.toml` was unchanged.                                       |
+| `make nixie` using the documented `merman-cli` renderer                                   | Passed across the repository; the initial Node renderer attempt timed out on an existing style-guide diagram.                                              |
+| `make test-workflow-contracts`                                                            | Passed with the repository's pinned shared checker.                                                                                                        |
+| Python and JSON examples                                                                  | Syntax parsing passed; the proposed Gallus API does not exist yet, so these were not runtime tests.                                                        |
+| Local links, heading anchors, footnotes, and roadmap dependencies                         | Passed; all task IDs resolve and all 29 tasks remain unchecked.                                                                                            |
+| Documented PEG fragment                                                                   | `peg` 0.1.19 generated a C recognizer, which compiled and passed five positive and six negative recognition cases. This does not claim Galen conformance.  |
+| `git diff --check`                                                                        | Passed.                                                                                                                                                    |
+| `make check-fmt` at `fb5a055`                                                             | Passed: `cargo fmt --all -- --check` clean; the Markdown formatter reported 17 files unchanged.                                                            |
+| `make lint` at `fb5a055`                                                                  | Passed: `cargo doc`, Clippy with warnings denied, and Whitaker completed. The only notice is Whitaker's older-toolchain `unstable.embed-metadata` warning. |
+| `make typecheck` at `fb5a055`                                                             | Passed.                                                                                                                                                    |
+| `make test` at `fb5a055`                                                                  | Passed: nextest ran one test (one passed); doctests ran zero tests with zero failures.                                                                     |
+| `make test-ui` at `fb5a055`                                                               | Passed as an intentional no-op: no `tests/compile_*.rs` targets exist.                                                                                     |
+| Hosted `make check-fmt` on `3968a7d`                                                      | Failed on Markdown formatter drift in `docs/terms-of-reference.md` and `docs/gallus-design.md`; commit `0f0d4a7` applied the pinned formatter output.      |
 
 Table 1: Validation evidence and its practical boundaries.
 
 The design's V1–V7 obligations remain future implementation work. The
 documentation checks above do not discharge them. GitHub check results belong
 to the published branch revision and should be read alongside this record.
+Hosted CI on `fb5a055` passed, including `make check-fmt`, after the formatter
+repair; the earlier hosted failure belongs to `3968a7d`.
 
 ## Handoff and recovery
 
