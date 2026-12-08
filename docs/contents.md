@@ -3,7 +3,21 @@
 [Documentation contents](contents.md) is the index for the generated project's
 documentation set.
 
+## Product direction and design
+
+- [Terms of reference](terms-of-reference.md) defines Gallus's users, goals,
+  scope, success criteria, constraints, and open questions.
+- [Domain context](context.md) defines the shared language for contracts,
+  viewport cases, conformance, shrinking, and browser ownership.
+- [Technical design](gallus-design.md) specifies the proposed Python library,
+  Galen syntax and semantic oracle, typed IR, and browser execution model.
+- [GIST roadmap](roadmap.md) sequences usable vertical slices with hypotheses,
+  acceptance criteria, and dependencies.
+
 ## Project guides
+
+- [Documentation execution record](execplans/documentation-foundation.md)
+  records the initial documentation scope, decisions, and validation limits.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.
