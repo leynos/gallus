@@ -122,10 +122,11 @@ shrinking, reproducibility checks, and later pool comparisons.
   generation with separately accounted mandatory probes.
   - Requires 1.3.2. See
     [design §§8.1–8.2](gallus-design.md#81-domain-aware-generation).
-  - Success: generated cases satisfy their constraints; each in-domain
+  - Success: generated cases satisfy their constraints; each valid in-domain
     breakpoint neighbour runs at minimum, midpoint, and maximum height and
-    every declared DPR after deduplication. Oversized mandatory schedules and
-    exhausted rejection filters fail explicitly.
+    every declared DPR after deduplication, while combinations excluded by a
+    constraint are omitted, reported, and never executed. Oversized mandatory
+    schedules and exhausted rejection filters fail explicitly.
 - [ ] 2.1.2. Execute `pool.verify(...)` with bounded indexed admission and
   deterministic failure selection.
   - Requires 2.1.1. See
@@ -133,7 +134,8 @@ shrinking, reproducibility checks, and later pool comparisons.
     and [§11.2](gallus-design.md#112-result-algebra).
   - Success: completion-order changes do not change the selected lowest-index
     confirmed failure; earlier errors remain errors, and the report separates
-    generated cases, mandatory probes, completed work, and partial coverage.
+    generated cases, mandatory probes, omitted mandatory probes, completed
+    work, and partial coverage.
 
 ### 2.2. Preserve the defect while reducing the case
 

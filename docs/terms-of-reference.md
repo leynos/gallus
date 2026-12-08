@@ -84,8 +84,7 @@ engineers writing and maintaining tests for df12 web applications.
 
 _Table 2: Stakeholder concerns and the evidence that answers them._
 
-The initial scope does not target people seeking a no-code visual design
-editor.
+The initial scope does not target people seeking a no-code visual design editor.
 
 ### 4.1. Internal validation targets
 
@@ -230,11 +229,11 @@ the selected versions and their evidence.
 
 ## 9. Open questions
 
-| ID  | Question and gate                                                                                                                 | Resolution criterion                                                                                   | Decision route                                                                  |
-| --- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Q1  | Which Python versions, operating systems, and browser builds form the first release matrix? Gates distribution claims.            | Successful build, import, real-page check, and replay for every advertised combination.                | Maintainers propose the matrix from evidence; project requester resolves scope. |
-| Q2  | Which dynamic Galen constructs justify their implementation cost? Gates expansion beyond the initial declarative profile.         | Representative specifications and oracle cases establish the benefit and required execution semantics. | Review a profile expansion in the design and roadmap.                           |
-| Q3  | What time, memory, and cleanup budgets make the pool worthwhile? Gates performance claims and default tuning.                     | Measure equivalent workloads, establish baselines, and choose explicit targets.                        | Maintainer experiment; requester prioritizes the trade-off.                     |
+| ID  | Question and gate                                                                                                         | Resolution criterion                                                                                   | Decision route                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Q1  | Which Python versions, operating systems, and browser builds form the first release matrix? Gates distribution claims.    | Successful build, import, real-page check, and replay for every advertised combination.                | Maintainers propose the matrix from evidence; project requester resolves scope. |
+| Q2  | Which dynamic Galen constructs justify their implementation cost? Gates expansion beyond the initial declarative profile. | Representative specifications and oracle cases establish the benefit and required execution semantics. | Review a profile expansion in the design and roadmap.                           |
+| Q3  | What time, memory, and cleanup budgets make the pool worthwhile? Gates performance claims and default tuning.             | Measure equivalent workloads, establish baselines, and choose explicit targets.                        | Maintainer experiment; requester prioritizes the trade-off.                     |
 
 _Table 8: Unresolved decisions and the work they actually gate._
 

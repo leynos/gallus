@@ -187,11 +187,12 @@ generator version, seed, case order, and actual evaluated cases. A seed alone
 is not a durable replay format.
 
 `check` returns a `CaseResult`; `verify` returns a `RunReport` with case
-counts, coverage information, any counterexample, and shrink termination reason.
-`assert_passed()` raises `LayoutViolation`, `InconclusiveCheck`, or `RunError`
-according to §11. It is a no-op only when every required check passed and no
-mandatory work remains. A run containing both a violation and an infrastructure
-error retains both; its aggregate status is `error` with the violation attached.
+counts, coverage information, omitted mandatory combinations, any
+counterexample, and shrink termination reason. `assert_passed()` raises
+`LayoutViolation`, `InconclusiveCheck`, or `RunError` according to §11. It is a
+no-op only when every required check passed and no mandatory work remains. A
+run containing both a violation and an infrastructure error retains both; its
+aggregate status is `error` with the violation attached.
 
 After inspecting a failed report, a separate follow-up test can replay its case:
 
@@ -474,10 +475,19 @@ valid; rejection filtering is a bounded fallback with an exhaustion diagnostic.
 
 For each declared width breakpoint `b`, the mandatory schedule uses `b - 1`,
 `b`, and `b + 1` within the width domain, at the minimum, midpoint, and maximum
-height and each declared DPR. Deduplicate those cases and report the resulting
-count. Explicit capacity limits reject an oversized mandatory schedule rather
-than silently sampling it away. Extra random cases supplement this finite
-schedule; neither schedule establishes that all CSS breakpoints were found.
+height and each declared DPR. Evaluate each mandated combination against the
+declared constraints before execution. An invalid combination never runs: it is
+omitted from the schedule and recorded in the `RunReport` and manifest with its
+originating breakpoint, width, height, and DPR. Omission is reported, never
+treated as a satisfied probe; a breakpoint whose combinations are all omitted
+produces an explicit diagnostic. Every valid mandatory combination remains
+required. A constraint that excludes only some combinations does not make the
+domain impossible; the domain is rejected before execution only when no value
+satisfies it. Deduplicate the surviving cases and report the valid and omitted
+counts separately. Explicit capacity limits reject an oversized valid mandatory
+schedule rather than silently sampling it away. Extra random cases supplement
+this finite schedule; neither schedule establishes that all CSS breakpoints
+were found.
 
 CSS dimensions and DPR are independent axes. DPR changes do not stand in for
 desktop page zoom, pinch zoom, text scaling, mobile emulation, or
@@ -776,13 +786,13 @@ search stopped under its ordering, not that a global minimum was proved.
 ### 11.3. Replay and evidence
 
 `RunReport.write(path)` writes a bounded JSON manifest, contract/source hashes,
-the selected concrete case, ordered scenario actions, observations, failure
-signature, shrink trace, and optional screenshots. Record browser/adapter
-builds, OS, font/environment fingerprint, actual viewport/DPR,
-fixture/application identity, readiness/reset policies, strategy versions,
-budgets, and termination reasons. Include referenced fixture restoration
-instructions; never embed live handles or claim that a URL captures application
-state.
+the selected concrete case, ordered scenario actions, observations, omitted
+mandatory combinations and their exclusion reasons, failure signature, shrink
+trace, and optional screenshots. Record browser/adapter builds, OS,
+font/environment fingerprint, actual viewport/DPR, fixture/application
+identity, readiness/reset policies, strategy versions, budgets, and termination
+reasons. Include referenced fixture restoration instructions; never embed live
+handles or claim that a URL captures application state.
 
 Write evidence to temporary files and publish the manifest only after required
 files succeed. A partial write returns a typed persistence error and identifies
@@ -878,12 +888,13 @@ question.
 Durable decision-record candidates are the Galen compatibility/profile
 contract, agent-browser process adapter, and fixture isolation policy. They
 remain draft design decisions here; maintainers can record accepted decisions
-in architecture decision records without duplicating this entire document.
-Vibe Coder, Wildside, and df12-www provide internal application workloads for
-exercising delivered capabilities (see [ToR §4.1](terms-of-reference.md#41-internal-validation-targets)).
-Use them alongside controlled fixtures as appropriate. External recruitment
-does not gate implementation, and application use does not substitute for
-conformance evidence.
+in architecture decision records without duplicating this entire document. Vibe
+Coder, Wildside, and df12-www provide internal application workloads for
+exercising delivered capabilities (see
+[ToR §4.1](terms-of-reference.md#41-internal-validation-targets)). Use them
+alongside controlled fixtures as appropriate. External recruitment does not
+gate implementation, and application use does not substitute for conformance
+evidence.
 
 This draft is ready to inform the first bounded implementation plan. No
 installed `execplans` skill was available during documentation authoring, so a
