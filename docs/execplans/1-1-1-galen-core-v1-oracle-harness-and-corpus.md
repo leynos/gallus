@@ -119,6 +119,9 @@ says to delete it once real tests exist, is removed.
   the environment.
 - Dependencies use caret requirements only. The authorized additions are
   listed in `Interfaces and dependencies`; anything else needs escalation.
+- The corpus directory `tests/conformance/corpus/` is excluded from CodeScene
+  analysis (owner requirement, decision D19). It is not excluded from
+  CodeRabbit review: corpus changes are reviewed like any other change.
 - `typos.toml` is generated and must not be edited by hand. Narrow spelling
   exceptions go in `typos.local.toml`.
 - `docs/execplans/documentation-foundation.md` is a completed historical plan
@@ -144,8 +147,8 @@ Each changed path belongs to exactly one category by this whole-file rule:
 - Test data: hand-authored case files under
   `tests/conformance/corpus/galen-core-v1/cases/`.
 - Configuration: `Cargo.toml`, `.config/nextest.toml`,
-  `tools/galen-oracle/pom.xml`, `tools/galen-oracle/settings.xml`,
-  `.gitignore`, and `typos.local.toml`.
+  `tools/galen-oracle/pom.xml`, `tools/galen-oracle/settings.xml`, `.gitignore`,
+  `typos.local.toml`, and any CodeScene configuration under `.codescene/`.
 - Documentation: everything under `docs/` except `docs/execplans/`, plus
   `README.md`, the corpus `README.md`, and provenance notices.
 - Generated and excluded from all budgets: `Cargo.lock`,
@@ -473,6 +476,17 @@ another.
   Rationale: no behaviour a library consumer can observe changes, and the guide
   currently describes a project template. Contributor-facing material goes in
   the developers' guide. Date/Author: 2026-12-08, design review.
+
+- D19. Decision: exclude the corpus directory from CodeScene, and leave it in
+  CodeRabbit review. Rationale: owner requirement. The corpus is test data and
+  oracle-written records, not code whose health should be scored or trended;
+  counting it would distort hotspot and change-coupling results every time it
+  is re-recorded. CodeRabbit review stays on because a changed case or answer
+  is exactly what a reviewer should see. The repository has no CodeScene
+  configuration file today, and whole-path exclusion may be a project setting
+  that only the owner can change, so `EP-M2` confirms the mechanism against
+  CodeScene's current documentation before choosing it. Date/Author:
+  2026-12-08, owner.
 
 ## Outcomes & retrospective
 
@@ -1150,6 +1164,15 @@ that writes expected files and the seal, and `live.rs` with ignored tests named
 `binary(conformance) & test(/^(live|record)::/)` in a group with one thread. Add
 `*.snap.new` to `.gitignore`.
 
+Exclude the corpus from CodeScene in the same commit that first adds it
+(decision D19). First confirm, from CodeScene's current documentation, how a
+path is excluded from analysis. If a repository file can do it, add that file
+for `tests/conformance/corpus/**`. If exclusion is only a project setting, give
+the owner the exact pattern to enter and record that the setting was applied. A
+rule set in `.codescene/code-health-rules.json` that merely zeroes rule weights
+for the path is not sufficient by itself, because it leaves the files in
+hotspot and trend analysis. Add no CodeRabbit path filter.
+
 Create the corpus skeleton under `tests/conformance/corpus/galen-core-v1/` with
 the six central width witnesses, `visible` in its three states, and the syntax
 cases `width 240 to 720 px` (accepted) and `width 240 to 720 px trailing`. A
@@ -1337,10 +1360,10 @@ Run the full gates plus `make markdownlint` and `make nixie`. Tick roadmap
 - `EP-M2`. Outcome: the pinned oracle can be built, asked, and recorded; the
   central witnesses are committed and sealed. Requirements: `REQ-pin`,
   `REQ-observations`, `REQ-partition`. Evidence: `AC-pin`, `AC-partition`,
-  `AC-observation`. Conformance: Java absent from `make test`; corpus format
-  introduced and versioned (a persisted format, approved by this plan and
-  recorded in the decision record); no trust boundary beyond a local child
-  process. Recovery: `rm -rf target/galen-oracle` and rerun
+  `AC-observation`, `AC-codescene`. Conformance: Java absent from `make test`;
+  corpus format introduced and versioned (a persisted format, approved by this
+  plan and recorded in the decision record); no trust boundary beyond a local
+  child process. Recovery: `rm -rf target/galen-oracle` and rerun
   `make oracle-build`; discard a bad recording with
   `git checkout -- tests/conformance/corpus`. Remaining: corpus breadth.
   Compatibility: none.
@@ -1489,6 +1512,11 @@ Acceptance items, each a behaviour a person can observe:
   expected file is edited by hand, demonstrated on a temporary copy by a
   committed test, and once on the real corpus with the transcript recorded and
   the edit reverted.
+- `AC-codescene`. The corpus path is excluded from CodeScene: either the
+  committed configuration names `tests/conformance/corpus/**`, or the owner has
+  confirmed the project setting, and the first CodeScene analysis after the
+  corpus lands reports no corpus file. No CodeRabbit configuration excludes the
+  corpus.
 - `AC-provenance`. Every case has an origin and licence; the integrity test
   rejects a case without them; `PROVENANCE.md` lists each upstream-derived case
   with repository, commit, path, and changes made.
@@ -1528,6 +1556,8 @@ Owner-only decisions and actions:
 - Accept or change decision D7 (decision record). Decisions D1 (artefact),
   D2 (runtime), D5 (no proof now), D6 (no hosted live job), D8 (quirk
   disposition), and D9 (what counts as rejection) were accepted on 2026-12-08.
+- Apply the CodeScene project exclusion for `tests/conformance/corpus/**` if
+  `EP-M2` finds it cannot be set from a repository file.
 - Review the first `tools/galen-oracle/SHA256SUMS` when `EP-M2` produces it.
 - Approve any runtime change if `EP-M0` fails on JDK 21.
 - Accept the proposed decision record after `EP-M5`.
@@ -1741,3 +1771,7 @@ fields deliberately mirror the illustrative `gallus.ir/1` range in
 - 2026-12-08: Recorded the owner's acceptance of decisions D1, D2, D5, D6, D8,
   and D9. Decision D7 and approval to begin implementation remain open. No
   scope, obligation, or milestone changed.
+- 2026-12-08: Added the owner's requirement that the corpus be excluded from
+  CodeScene and kept in CodeRabbit review (decision D19), with a step in
+  `EP-M2`, the acceptance item `AC-codescene`, and an owner action if the
+  exclusion is a project setting. No other scope changed.
