@@ -267,7 +267,9 @@ impl JavaOracle {
         if let Some(parsed_header) = &header {
             self.expectation.check_header(parsed_header)?;
         }
-        run.remove();
+        if !answers.has_failures() {
+            run.remove();
+        }
         Ok((answers, header))
     }
 }

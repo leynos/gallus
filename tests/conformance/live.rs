@@ -12,10 +12,23 @@ use camino::Utf8PathBuf;
 
 use crate::{
     corpus::{Corpus, default_corpus_root},
-    domain::{Batch, BatchAnswers, BatchFailure, CaseId, Oracle},
+    domain::{
+        Area,
+        Batch,
+        BatchAnswers,
+        BatchEntry,
+        BatchFailure,
+        CaseFailure,
+        CaseId,
+        CaseOutcome,
+        Observation,
+        Oracle,
+        Query,
+        ValidationQuery,
+    },
     java::{JavaInstallation, JavaOracle},
     record,
-    test_support::required,
+    test_support::{required, required_option},
 };
 
 fn repository_root() -> Utf8PathBuf { Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")) }
@@ -73,6 +86,37 @@ fn reverse_order_matches() {
             case.id
         );
     }
+}
+
+/// A special-object lookup without an independent observation is unsupported.
+#[test]
+#[ignore = "asks the live pinned oracle; run via make oracle-verify"]
+fn special_object_lookup_is_unsupported() {
+    let (corpus, _batch) = required(load_resources());
+    let query = Query::Validation(ValidationQuery {
+        spec: "inside viewport".to_owned(),
+        object: "object".to_owned(),
+        observation: Observation::displayed(Area {
+            left: 0,
+            top: 0,
+            width: 720,
+            height: 100,
+        }),
+    });
+    let id = CaseId::new("special-object");
+    let batch = required(Batch::new(vec![BatchEntry {
+        id: id.clone(),
+        query,
+    }]));
+    let answers = required(required(live_oracle(&corpus)).answer(&batch));
+    let outcome = required_option(answers.get(&id), "the special-object answer");
+    assert!(
+        matches!(
+            outcome,
+            CaseOutcome::Failed(CaseFailure::UnsupportedOperation { .. })
+        ),
+        "a special-object lookup must be unsupported, got {outcome:?}"
+    );
 }
 
 /// A one-millisecond parent deadline is reported as `oracle_timeout`.

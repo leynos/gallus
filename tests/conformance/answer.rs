@@ -194,6 +194,14 @@ impl BatchAnswers {
     #[must_use]
     pub(crate) fn get(&self, id: &CaseId) -> Option<&CaseOutcome> { self.outcomes.get(id) }
 
+    /// Reports whether any case outcome is a harness or oracle failure.
+    #[must_use]
+    pub(crate) fn has_failures(&self) -> bool {
+        self.outcomes
+            .values()
+            .any(|outcome| matches!(outcome, CaseOutcome::Failed(_)))
+    }
+
     /// Iterates over the outcomes keyed by case identifier.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&CaseId, &CaseOutcome)> {
         self.outcomes.iter()

@@ -64,7 +64,8 @@ public final class Observations {
 
         @Override
         public PageElement getSpecialObject(String objectName) {
-            return element;
+            throw new Unsupported(
+                    "special object " + objectName + " has no independent observation");
         }
 
         @Override

@@ -5,10 +5,8 @@
 //! seal is a second, independent barrier: a hand edit without re-sealing must
 //! fail even before the semantic checks run.
 
-use std::error::Error;
-
 use camino::Utf8PathBuf;
-use rstest::rstest;
+use rstest::{fixture, rstest};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -20,8 +18,10 @@ use crate::{
         edit_cases,
         edit_expected,
         find_case,
+        read_json,
         required,
         reseal,
+        write_json,
     },
 };
 
@@ -57,11 +57,12 @@ fn first_record(records: &[Value]) -> Value {
     record
 }
 
-fn copy_corpus() -> Result<(TempDir, Utf8PathBuf), Box<dyn Error>> {
-    let temp = TempDir::new()?;
-    let target = Utf8PathBuf::try_from(temp.path().join("corpus"))?;
-    copy_corpus_to(&target)?;
-    Ok((temp, target))
+#[fixture]
+fn copy_corpus() -> (TempDir, Utf8PathBuf) {
+    let temp = required(TempDir::new());
+    let target = required(Utf8PathBuf::try_from(temp.path().join("corpus")));
+    required(copy_corpus_to(&target));
+    (temp, target)
 }
 
 fn expect_error(root: &camino::Utf8Path) -> CorpusError {
@@ -71,47 +72,52 @@ fn expect_error(root: &camino::Utf8Path) -> CorpusError {
     }
 }
 
-#[test]
-fn a_case_edited_without_resealing_breaks_the_seal() {
-    let (_temp, root) = required(copy_corpus());
-    required(edit_cases(&root, "dimension-syntax.json", |cases| {
-        let case = find_case(cases, "dim-width-between");
-        object_mut(case).insert(
-            "tags".to_owned(),
-            Value::Array(vec![Value::String("edited".to_owned())]),
-        );
-    }));
+/// Which corpus file a seal test edits.
+#[derive(Debug, Clone, Copy)]
+enum SealEdit {
+    CaseFile,
+    ExpectedFile,
+}
+
+#[rstest]
+#[case::case_file(SealEdit::CaseFile, "cases/dimension-syntax.json")]
+#[case::expected_file(SealEdit::ExpectedFile, "expected/dimension-syntax.json")]
+fn an_edit_without_resealing_breaks_the_seal(
+    copy_corpus: (TempDir, Utf8PathBuf),
+    #[case] edit: SealEdit,
+    #[case] expected_path: &str,
+) {
+    let (_temp, root) = copy_corpus;
+    match edit {
+        SealEdit::CaseFile => required(edit_cases(&root, "dimension-syntax.json", |cases| {
+            let case = find_case(cases, "dim-width-between");
+            object_mut(case).insert(
+                "tags".to_owned(),
+                Value::Array(vec![Value::String("edited".to_owned())]),
+            );
+        })),
+        SealEdit::ExpectedFile => {
+            required(edit_expected(&root, "dimension-syntax.json", |records| {
+                records.pop();
+            }));
+        }
+    }
     match expect_error(&root) {
         CorpusError::BrokenSeal { path, .. } => {
             assert_eq!(
-                path, "cases/dimension-syntax.json",
-                "the broken seal should name the edited case file"
+                path, expected_path,
+                "the broken seal should name the edited file"
             );
         }
         other => panic!("expected broken seal, got {other:?}"),
     }
 }
 
-#[test]
-fn an_expected_file_edited_without_resealing_breaks_the_seal() {
-    let (_temp, root) = required(copy_corpus());
-    required(edit_expected(&root, "dimension-syntax.json", |records| {
-        records.pop();
-    }));
-    match expect_error(&root) {
-        CorpusError::BrokenSeal { path, .. } => {
-            assert_eq!(
-                path, "expected/dimension-syntax.json",
-                "the broken seal should name the edited expected file"
-            );
-        }
-        other => panic!("expected broken seal, got {other:?}"),
-    }
-}
-
-#[test]
-fn an_observation_changed_after_recording_breaks_the_query_digest() {
-    let (_temp, root) = required(copy_corpus());
+#[rstest]
+fn an_observation_changed_after_recording_breaks_the_query_digest(
+    copy_corpus: (TempDir, Utf8PathBuf),
+) {
+    let (_temp, root) = copy_corpus;
     required(edit_cases(&root, "dimension-semantics.json", |cases| {
         let case = find_case(cases, "dim-width-range-720");
         observation_area_mut(case).insert("width".to_owned(), Value::from(721));
@@ -129,6 +135,23 @@ fn an_observation_changed_after_recording_breaks_the_query_digest() {
     }
 }
 
+#[rstest]
+fn an_unknown_profile_is_rejected(copy_corpus: (TempDir, Utf8PathBuf)) {
+    let (_temp, root) = copy_corpus;
+    let manifest_path = root.join("manifest.json");
+    let mut manifest = required(read_json(&manifest_path));
+    object_mut(&mut manifest).insert(
+        "profile".to_owned(),
+        Value::String("other-profile".to_owned()),
+    );
+    required(write_json(&manifest_path, &manifest));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::ProfileMismatch { .. }),
+        "a corpus declared for another profile should be rejected"
+    );
+}
+
 /// One case-level integrity rule broken by a test.
 #[derive(Debug, Clone, Copy)]
 enum Tamper {
@@ -143,8 +166,8 @@ enum Tamper {
 #[case::missing_licence(Tamper::MissingLicence)]
 #[case::empty_origin(Tamper::EmptyOrigin)]
 #[case::missing_prediction(Tamper::MissingPrediction)]
-fn a_case_rule_violation_is_rejected(#[case] tamper: Tamper) {
-    let (_temp, root) = required(copy_corpus());
+fn a_case_rule_violation_is_rejected(copy_corpus: (TempDir, Utf8PathBuf), #[case] tamper: Tamper) {
+    let (_temp, root) = copy_corpus;
     required(edit_cases(&root, "dimension-syntax.json", |cases| {
         apply_tamper(cases, tamper);
     }));
@@ -185,9 +208,9 @@ fn assert_case_rule_error(tamper: Tamper, error: &CorpusError) {
     assert!(matched, "unexpected error for {tamper:?}: {error:?}");
 }
 
-#[test]
-fn a_missing_expected_record_is_rejected() {
-    let (_temp, root) = required(copy_corpus());
+#[rstest]
+fn a_missing_expected_record_is_rejected(copy_corpus: (TempDir, Utf8PathBuf)) {
+    let (_temp, root) = copy_corpus;
     required(edit_expected(&root, "dimension-syntax.json", |records| {
         records.retain(|record| case_id(record) != "dim-width-between");
     }));
@@ -198,9 +221,9 @@ fn a_missing_expected_record_is_rejected() {
     );
 }
 
-#[test]
-fn an_orphan_expected_record_is_rejected() {
-    let (_temp, root) = required(copy_corpus());
+#[rstest]
+fn an_orphan_expected_record_is_rejected(copy_corpus: (TempDir, Utf8PathBuf)) {
+    let (_temp, root) = copy_corpus;
     required(edit_expected(&root, "dimension-syntax.json", |records| {
         let mut orphan = first_record(records);
         object_mut(&mut orphan).insert("id".to_owned(), Value::String("orphan-case".to_owned()));

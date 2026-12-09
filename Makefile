@@ -46,10 +46,9 @@ TEST_CMD := $(if $(shell RUSTUP_AUTO_INSTALL=0 $(CARGO) nextest --version 2>/dev
 # recorder is a separate, explicitly selected entry point. nextest selects the
 # ignored `live::` and `record::` tests by name, and the cargo-test fallback
 # spells the same selectors as test-name arguments.
-ORACLE_RECORD_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(=record::write_expected)',$(CARGO) test --test conformance -- --ignored record::write_expected)
-ORACLE_VERIFY_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(/^live::/)',$(CARGO) test --test conformance -- --ignored --test-threads=1 live::)
+ORACLE_RECORD_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(=record::write_expected)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored record::write_expected)
+ORACLE_VERIFY_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(/^live::/)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored --test-threads=1 live::)
 GALEN_ORACLE_DIR ?= tools/galen-oracle
-GALEN_ORACLE_BUILD ?= target/galen-oracle
 JAVA ?= java
 MVN ?= mvn
 # `cargo test` has no profiles. Under nextest, the `ui` profile carries the
@@ -219,19 +218,18 @@ oracle-build: ## Build the pinned Galen oracle adapter (development only)
 	  echo "Java is required to run the oracle; install a JDK of feature release 21" >&2; \
 	  exit 1; \
 	fi; \
-	mkdir -p $(GALEN_ORACLE_BUILD)/run; \
-	printf '{"java":"%s","build_dir":"%s"}\n' "$$java_path" "$(abspath $(GALEN_ORACLE_BUILD))" \
-	  > $(GALEN_ORACLE_BUILD)/installation.json
+	printf '{"java":"%s","build_dir":"%s"}\n' "$$java_path" "$(abspath target/galen-oracle)" \
+	  > target/galen-oracle/installation.json
 
 oracle-record: oracle-build check-build-tools ## Record oracle answers into the corpus
 oracle-record: export RUSTFLAGS := $(DEV_RUST_FLAGS)
 oracle-record:
-	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_RECORD_TEST) $(BUILD_JOBS)
+	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_RECORD_TEST)
 
 oracle-verify: oracle-build check-build-tools ## Verify the corpus against the live oracle
 oracle-verify: export RUSTFLAGS := $(DEV_RUST_FLAGS)
 oracle-verify:
-	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_VERIFY_TEST) $(BUILD_JOBS)
+	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_VERIFY_TEST)
 
 typecheck: check-build-tools ## Type-check without building
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check $(CARGO_FLAGS)

@@ -18,7 +18,7 @@ pub(crate) use crate::corpus_check::CorpusError;
 use crate::{
     corpus_check::{validate_cases, validate_expected},
     domain::{Batch, BatchEntry, CaseId, CaseOutcome, Disposition, Prediction, Query},
-    manifest::{CORPUS_FORMAT, Manifest},
+    manifest::{CORPUS_FORMAT, Manifest, PROFILE},
 };
 
 /// Returns the default corpus root for this checkout.
@@ -158,6 +158,12 @@ impl Corpus {
             return Err(CorpusError::FormatMismatch {
                 found: manifest.format,
                 expected: CORPUS_FORMAT.to_owned(),
+            });
+        }
+        if manifest.profile != PROFILE {
+            return Err(CorpusError::ProfileMismatch {
+                found: manifest.profile,
+                expected: PROFILE.to_owned(),
             });
         }
         verify_pin(&manifest)?;

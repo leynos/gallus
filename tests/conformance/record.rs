@@ -8,7 +8,7 @@
 
 use std::{collections::BTreeMap, error::Error};
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use cap_std::{ambient_authority, fs::Dir};
 
 use crate::{
@@ -44,6 +44,7 @@ fn record_all() -> Result<(), Box<dyn Error>> {
     })?;
     let dir = Dir::open_ambient_dir(corpus_root.as_std_path(), ambient_authority())?;
     dir.create_dir_all("expected")?;
+    remove_stale_expected(&dir, &case_set)?;
     write_expected_files(&dir, &case_set, &answers)?;
     let seal = seal_corpus(&dir, &case_set)?;
     let manifest = Manifest {
@@ -69,6 +70,29 @@ fn batch_for(cases: &[crate::corpus::Case]) -> Result<Batch, BatchFailure> {
         })
         .collect();
     Batch::new(entries).map_err(|error| BatchFailure::PinMismatch(error.to_string()))
+}
+
+fn remove_stale_expected(dir: &Dir, case_set: &CaseSet) -> Result<(), Box<dyn Error>> {
+    let expected = dir.open_dir("expected")?;
+    for raw_entry in expected.entries()? {
+        let entry = raw_entry?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "an expected file name is not UTF-8",
+            )
+        })?;
+        let is_json = Utf8Path::new(&name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+        if !is_json {
+            continue;
+        }
+        if !case_set.case_files.iter().any(|file| file == &name) {
+            dir.remove_file(format!("expected/{name}"))?;
+        }
+    }
+    Ok(())
 }
 
 fn write_expected_files(

@@ -6,7 +6,7 @@
 //! and kept after a failure for diagnosis.
 
 use std::{
-    io::Read as _,
+    io::{Read as _, Seek as _},
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -116,10 +116,24 @@ impl RunDir {
     }
 
     pub(crate) fn read_stderr_tail(&self) -> Result<String, BatchFailure> {
-        let Ok(file) = self.dir.open("stderr.log") else {
+        let Ok(mut file) = self.dir.open("stderr.log") else {
             return Ok(String::new());
         };
-        let mut limited = file.take(u64::try_from(STDERR_WINDOW).unwrap_or(u64::MAX));
+        let length = file
+            .metadata()
+            .map_err(|error| BatchFailure::OracleCrash {
+                in_progress: None,
+                detail: format!("cannot stat standard error: {error}"),
+            })?
+            .len();
+        let window = u64::try_from(STDERR_WINDOW).unwrap_or(u64::MAX);
+        let start = length.saturating_sub(window);
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(|error| BatchFailure::OracleCrash {
+                in_progress: None,
+                detail: format!("cannot seek standard error: {error}"),
+            })?;
+        let mut limited = file.take(window);
         let mut bytes = Vec::new();
         limited
             .read_to_end(&mut bytes)

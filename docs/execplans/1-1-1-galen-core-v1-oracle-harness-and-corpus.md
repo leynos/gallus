@@ -1308,14 +1308,15 @@ launch it hashes every jar in the class path and the tracked adapter sources
 and compares them, in both directions, with `tools/galen-oracle/SHA256SUMS` and
 the manifest; a difference is `pin_mismatch`, and a missing directory or
 program is `oracle_unavailable`. It creates a fresh run directory under
-`target/galen-oracle/run/`, clears the child's environment, and passes explicit
-flags for encoding (UTF-8), language and country (`en`, `GB`), time zone (UTC),
-headless mode, an empty `user.home`, and the Galen properties. It redirects the
-child's standard output and error to files in the run directory, waits with a
-deadline (default 60 seconds), kills and reaps the child on expiry, reads at
-most a fixed number of response bytes (default 4 MiB), and hands the outcome to
-the classifier. It then checks the header against the manifest. A bounded tail
-of the standard error file is quoted in `oracle_crash`.
+`target/galen-oracle/run-<pid>-<serial>/`, clears the child's environment, and
+passes explicit flags for encoding (UTF-8), language and country (`en`, `GB`),
+time zone (UTC), headless mode, an empty `user.home`, and the Galen properties.
+It redirects the child's standard output and error to files in the run
+directory, waits with a deadline (default 60 seconds), kills and reaps the
+child on expiry, reads at most a fixed number of response bytes (default 4
+MiB), and hands the outcome to the classifier. It then checks the header
+against the manifest. A bounded tail of the standard error file is quoted in
+`oracle_crash`.
 
 Add `record.rs` with one ignored test, `record::write_expected`, the only code
 that writes expected files and the seal, and `live.rs` with ignored tests named
@@ -1355,6 +1356,7 @@ case file entry looks like this:
     }
   },
   "prediction": {
+    "kind": "validation",
     "witness": "at_upper",
     "structure": {
       "kind": "width",
@@ -1737,9 +1739,9 @@ Every step can be repeated. `make oracle-build` rebuilds into
 must leave the working tree unchanged, and a difference is itself a finding to
 record and resolve before committing. Maven's download cache under `~/.m2` is
 shared and is not deleted; the class-path digest protects against a stale
-entry. Run directories under `target/galen-oracle/run/` are removed after a
-successful run and kept after a failure for diagnosis; `make clean` removes
-them.
+entry. Run directories under `target/galen-oracle/run-<pid>-<serial>/` are
+removed after a successful run and kept after a failure for diagnosis;
+`make clean` removes them.
 
 Nothing destructive is planned. The only deletion is `tests/stub.rs`,
 recoverable with `git revert`. The corpus is recovered with

@@ -113,7 +113,10 @@ width range `width 240 to 720 px` contains all seven classes.
 3. Run `make test` and `make oracle-verify`.
 4. If the prediction and the oracle disagree, record the disagreement in the
    ExecPlan and correct the prediction, or reclassify the case as a quirk with
-   a reason. Never edit the expected file.
+   a reason. A quirk carries no prediction. Never edit the expected file.
+5. Run `make oracle-record`, `make test`, and `make oracle-verify` again after
+   changing a prediction or a disposition, so the seal and the recorded answers
+   match the case.
 
 ## Provenance
 

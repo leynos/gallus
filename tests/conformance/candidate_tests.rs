@@ -3,7 +3,7 @@
 //! The reference candidate follows the authors' predictions; the negative
 //! controls flip a bound, accept everything, or apply both bound mutations.
 
-use rstest::rstest;
+use rstest::{fixture, rstest};
 
 use crate::{
     candidate::{Candidate, CandidateMode, PredictionCandidate, Predictions},
@@ -49,7 +49,8 @@ fn validation_query(width: i64) -> Query {
     })
 }
 
-fn reference_predictions() -> Predictions {
+#[fixture]
+fn predictions() -> Predictions {
     let accepted = syntax_query("width 240 to 720 px");
     let rejected = syntax_query("width 100");
     let at_upper = validation_query(720);
@@ -84,9 +85,8 @@ fn reference_predictions() -> Predictions {
     Predictions::from_pairs(pairs)
 }
 
-#[test]
-fn reference_candidate_returns_predictions() {
-    let predictions = reference_predictions();
+#[rstest]
+fn reference_candidate_returns_predictions(predictions: Predictions) {
     assert_eq!(
         predictions.len(),
         4,
@@ -131,8 +131,9 @@ fn reference_candidate_returns_predictions() {
 fn exclusive_bound_candidates_fail_at_the_mutated_bounds(
     #[case] mode: CandidateMode,
     #[case] failing_widths: &[i64],
+    predictions: Predictions,
 ) {
-    let candidate = PredictionCandidate::new(reference_predictions(), mode);
+    let candidate = PredictionCandidate::new(predictions, mode);
     for width in failing_widths {
         let query = ValidationQuery {
             spec: "width 240 to 720 px".to_owned(),
@@ -155,10 +156,9 @@ fn exclusive_bound_candidates_fail_at_the_mutated_bounds(
     }
 }
 
-#[test]
-fn accept_everything_candidate_accepts_a_predicted_rejection() {
-    let candidate =
-        PredictionCandidate::new(reference_predictions(), CandidateMode::AcceptEverything);
+#[rstest]
+fn accept_everything_candidate_accepts_a_predicted_rejection(predictions: Predictions) {
+    let candidate = PredictionCandidate::new(predictions, CandidateMode::AcceptEverything);
     let answer = candidate.recognize(&SyntaxQuery {
         mode: crate::domain::SyntaxMode::Line,
         source: "width 100".to_owned(),
@@ -169,10 +169,9 @@ fn accept_everything_candidate_accepts_a_predicted_rejection() {
     );
 }
 
-#[test]
-fn flipped_candidate_changes_the_upper_inclusive_flag() {
-    let candidate =
-        PredictionCandidate::new(reference_predictions(), CandidateMode::FlipUpperInclusive);
+#[rstest]
+fn flipped_candidate_changes_the_upper_inclusive_flag(predictions: Predictions) {
+    let candidate = PredictionCandidate::new(predictions, CandidateMode::FlipUpperInclusive);
     let answer = candidate.recognize(&SyntaxQuery {
         mode: crate::domain::SyntaxMode::Line,
         source: "width 240 to 720 px".to_owned(),

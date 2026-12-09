@@ -50,6 +50,14 @@ pub(crate) enum CorpusError {
         /// The format required.
         expected: String,
     },
+    /// The manifest names a different compatibility profile.
+    #[error("corpus profile is {found}, expected {expected}")]
+    ProfileMismatch {
+        /// The profile found.
+        found: String,
+        /// The profile required.
+        expected: String,
+    },
     /// The committed pin no longer matches the repository.
     #[error("the corpus pin does not match the repository: {detail}")]
     PinMismatch {

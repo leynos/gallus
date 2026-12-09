@@ -122,24 +122,27 @@ fn a_sleeping_child_times_out_and_is_reaped() {
     let temp = required_context(TempDir::new(), "cannot create temp dir");
     let root = utf8(temp.path());
     let pid_file = root.join("child.pid");
-    let sleeping = stub(&format!("echo $$ > \"{pid_file}\"\n/bin/sleep 30"));
+    let sleeping = stub(&format!("echo $$ > \"{pid_file}\"\nexec /bin/sleep 30"));
     let result = oracle(&sleeping, Duration::from_secs(2)).answer(&batch());
     assert_eq!(
         result,
         Err(BatchFailure::OracleTimeout),
         "the parent deadline must produce oracle_timeout"
     );
-    let root_dir = open_dir(&root, "cannot open the pid directory");
-    let pid_text = required_context(
-        root_dir.read_to_string("child.pid"),
-        "the stub should have recorded its pid",
-    );
-    let pid = required_context(pid_text.trim().parse::<u32>(), "the pid should be numeric");
-    let proc_dir = open_dir(Utf8Path::new("/proc"), "cannot open /proc");
-    assert!(
-        !proc_dir.exists(pid.to_string()),
-        "the timed-out child should have been killed and reaped"
-    );
+    #[cfg(target_os = "linux")]
+    {
+        let root_dir = open_dir(&root, "cannot open the pid directory");
+        let pid_text = required_context(
+            root_dir.read_to_string("child.pid"),
+            "the stub should have recorded its pid",
+        );
+        let pid = required_context(pid_text.trim().parse::<u32>(), "the pid should be numeric");
+        let proc_dir = open_dir(Utf8Path::new("/proc"), "cannot open /proc");
+        assert!(
+            !proc_dir.exists(pid.to_string()),
+            "the timed-out child should have been killed and reaped"
+        );
+    }
 }
 
 #[test]
@@ -359,7 +362,7 @@ fn every_launch_failure_variant_is_reachable() {
     let crash = oracle(&crashing, Duration::from_secs(10)).answer(&batch());
     observed.insert(failure_variant(&crash));
 
-    let sleeping = stub("/bin/sleep 30");
+    let sleeping = stub("exec /bin/sleep 30");
     let timeout = oracle(&sleeping, Duration::from_secs(2)).answer(&batch());
     observed.insert(failure_variant(&timeout));
 
