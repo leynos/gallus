@@ -274,6 +274,19 @@ impl<'a> ResponseReader<'a> {
     const fn is_done(&self) -> bool { self.is_done }
 
     fn finish(self) -> BatchAnswers {
+        let missing = self
+            .batch
+            .entries()
+            .iter()
+            .find(|entry| !self.answers.contains_key(&entry.id));
+        if let Some(entry) = missing {
+            return BatchAnswers::fail_all(
+                self.batch,
+                &CaseFailure::ProtocolViolation {
+                    detail: format!("the response has no answer for case {}", entry.id),
+                },
+            );
+        }
         BatchAnswers::build(self.batch, |entry| {
             self.answers.get(&entry.id).cloned().unwrap_or_else(|| {
                 CaseOutcome::Failed(CaseFailure::ProtocolViolation {

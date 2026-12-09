@@ -582,7 +582,7 @@ another.
 
 Implementation status (2026-12-09): complete locally; pull-request delivery is
 the only remaining step in this record. The harness, Java adapter, pin
-verification, 64-case corpus, acceptance evidence, behavioural scenarios, and
+verification, 65-case corpus, acceptance evidence, behavioural scenarios, and
 documentation are implemented. The recorded tier replays every answer without
 Java, the live tier re-asks every case with no drift, recording is
 deterministic, and the full eleven-gate commit suite passes on the final tree.
@@ -593,9 +593,9 @@ Filters". The roadmap checkbox stays unticked until that is confirmed.
 ### Result against the purpose
 
 The harness now answers all three questions the plan set. The recorded tier
-replays 64 committed answers without Java; the reference candidate built from
+replays 65 committed answers without Java; the reference candidate built from
 the authors' predictions agrees with every one, and every required partition
-has an eligible case. The live tier re-asks all 64 questions of the pinned
+has an eligible case. The live tier re-asks all 65 questions of the pinned
 Galen 2.4.4 build on OpenJDK 21 and reports no drift. The negative controls
 have exact footprints: the exclusive-upper mutant disagrees only where an
 inclusive upper bound is met (including `dim-width-range-720`), the
@@ -627,6 +627,22 @@ one observation is caught by the seal even before the semantic checks.
 - Seal: a temporary edit of `dim-width-range-720`'s observation made the
   recorded tier fail with `BrokenSeal` naming `cases/dimension-semantics.json`;
   the edit was reverted.
+- Assessment remediation (2026-12-09): the classifier now fails every requested
+  case when any answer is missing; the recorder refuses a non-quarantined case
+  failure; a core line-mode `visible` syntax case brings the corpus to 65 cases
+  (26 line-mode syntax: 22 core and 4 quirk; 35 validation; 4 page-structure),
+  giving 59 comparable cases and a 16/16 structural denominator; and the
+  witness property now draws ordered 32-bit pairs and checks the
+  exclusive-lower as well as the exclusive-upper mutant. On this tree
+  `make test` ran 94 tests (94 passed, 8 skipped), `make oracle-verify` passed
+  7/7, and an altered live answer for `syntax-visible-line` with a matching
+  updated seal made `live::verify_recorded` fail naming that case; the recorded
+  answer was then restored.
+- Red/green evidence is recorded where it occurred: the classifier's
+  missing-symbol first run, the seeded classifier fault, the broken-seal
+  demonstration, and the recorded-tier failure after the adapter digest change.
+  The earlier milestone narrative did not preserve every red command verbatim;
+  that is a documentation limit, not an unverified claim.
 - Seeded classifier fault: mapping a non-zero exit to a rejected answer made
   the exit-status test fail on the exit-137 and signalled rows; the fault was
   reverted.
@@ -1836,8 +1852,9 @@ generated from that directory, sorted by file name. The reviewed
 `c74839260840a66b0aaaa16749e907b18f8b886a00a05836a90b8023fac589a2`; its SHA-1,
 `ad44db6b2278cea05795e3470d4a699db9d2914c`, equals the checksum Maven Central
 publishes beside the artefact and that `--strict-checksums` verified during
-resolution. The full corpus is 64 cases: 25 syntax (21 core, 4 quirk), 35
-validation (33 modelled, 2 unmodelled), and 4 page-structure cases.
+resolution. The corpus then held 64 cases: 25 line-mode syntax (21 core, 4
+quirk), 35 validation (33 modelled, 2 unmodelled), and 4 page-structure cases.
+The assessment remediation below adds one line-mode `visible` case.
 
 ### Implementation evidence (2026-12-09)
 
@@ -1861,6 +1878,22 @@ validation (33 modelled, 2 unmodelled), and 4 page-structure cases.
   `BrokenSeal { path: "cases/dimension-semantics.json", recorded: "03fd6467…",
   actual: "9aec49fa…" }`.
   The edit was reverted with `git checkout --`.
+- Assessment remediation (2026-12-09): the classifier now fails every requested
+  case when any answer is missing; the recorder refuses a non-quarantined case
+  failure; a core line-mode `visible` syntax case brings the corpus to 65 cases
+  (26 line-mode syntax: 22 core and 4 quirk; 35 validation; 4 page-structure),
+  giving 59 comparable cases and a 16/16 structural denominator; and the
+  witness property now draws ordered 32-bit pairs and checks the
+  exclusive-lower as well as the exclusive-upper mutant. On this tree
+  `make test` ran 94 tests (94 passed, 8 skipped), `make oracle-verify` passed
+  7/7, and an altered live answer for `syntax-visible-line` with a matching
+  updated seal made `live::verify_recorded` fail naming that case; the recorded
+  answer was then restored.
+- Red/green evidence is recorded where it occurred: the classifier's
+  missing-symbol first run, the seeded classifier fault, the broken-seal
+  demonstration, and the recorded-tier failure after the adapter digest change.
+  The earlier milestone narrative did not preserve every red command verbatim;
+  that is a documentation limit, not an unverified claim.
 - Seeded classifier fault: mapping a non-zero exit to a rejected answer made
   `classify_tests::a_non_zero_exit_never_yields_an_answer` fail on the exit-137
   and signalled rows with

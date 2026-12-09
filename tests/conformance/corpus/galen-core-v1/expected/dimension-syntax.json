@@ -440,5 +440,15 @@
       },
       "kind": "rejected"
     }
+  },
+  {
+    "id": "syntax-visible-line",
+    "query_sha256": "46ac398bcebe5f50fdecd941e1c6dde9d690815587326edf1d65f77393e669c1",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "visible"
+      }
+    }
   }
 ]

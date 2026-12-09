@@ -207,20 +207,15 @@ fn a_missing_answer_is_a_protocol_violation() {
     .join("\n");
     let answers = classify(&outcome(response), &batch())
         .unwrap_or_else(|error| panic!("a missing case answer is a case failure: {error}"));
-    assert!(
-        matches!(
-            answers.get(&crate::domain::CaseId::new("validation")),
-            Some(CaseOutcome::Failed(CaseFailure::ProtocolViolation { .. }))
-        ),
-        "the unanswered case must be a protocol violation"
-    );
-    assert!(
-        matches!(
-            answers.get(&crate::domain::CaseId::new("syntax")),
-            Some(CaseOutcome::Answered(_))
-        ),
-        "the answered case should retain its answer"
-    );
+    for id in ["syntax", "validation"] {
+        assert!(
+            matches!(
+                answers.get(&crate::domain::CaseId::new(id)),
+                Some(CaseOutcome::Failed(CaseFailure::ProtocolViolation { .. }))
+            ),
+            "an incomplete response must give case {id} no answer"
+        );
+    }
 }
 
 #[test]

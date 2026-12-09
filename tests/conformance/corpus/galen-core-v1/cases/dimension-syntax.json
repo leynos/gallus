@@ -219,5 +219,14 @@
     "origin": {"kind": "synthetic"},
     "licence": "ISC",
     "query": {"kind": "syntax", "mode": "line", "source": "visible 123"}
+  },
+  {
+    "id": "syntax-visible-line",
+    "disposition": "core",
+    "tags": ["dimension", "syntax"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "visible"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "visible"}}
   }
 ]

@@ -143,21 +143,33 @@ fn assert_mutants_coincide(structure: &NormalizedStructure, point: i64) {
     }
 }
 
+fn ordered_bounds() -> impl Strategy<Value = (i32, i32)> {
+    (any::<i32>(), any::<i32>()).prop_map(|(left, right)| {
+        if left <= right {
+            (left, right)
+        } else {
+            (right, left)
+        }
+    })
+}
+
 proptest! {
     #[test]
-    fn generated_ranges_obey_the_witness_lemma(lower in any::<i32>(), span in 0_i32..=i32::MAX) {
-        let lower_i64 = i64::from(lower);
-        let upper = lower_i64 + i64::from(span);
-        let structure = between(Bounds::new(lower_i64, upper));
-        let pattern: Vec<bool> = [lower_i64 - 1, lower_i64, upper, upper + 1]
+    fn generated_ranges_obey_the_witness_lemma((lower_i32, upper_i32) in ordered_bounds()) {
+        let lower = i64::from(lower_i32);
+        let upper = i64::from(upper_i32);
+        let structure = between(Bounds::new(lower, upper));
+        let pattern: Vec<bool> = [lower - 1, lower, upper, upper + 1]
             .iter()
             .map(|width| passes(&structure, *width, Inclusivity::AsWritten).unwrap_or(false))
             .collect();
         prop_assert_eq!(pattern, vec![false, true, true, false], "the witness pattern should be fail, pass, pass, fail");
-        for witness in [lower_i64 - 1, lower_i64, upper, upper + 1] {
+        for witness in [lower - 1, lower, upper, upper + 1] {
             let reference = passes(&structure, witness, Inclusivity::AsWritten).unwrap_or(false);
-            let mutant = passes(&structure, witness, Inclusivity::ExclusiveUpper).unwrap_or(true);
-            prop_assert_eq!(reference != mutant, witness == upper, "the exclusive-upper footprint should be exact");
+            let upper_mutant = passes(&structure, witness, Inclusivity::ExclusiveUpper).unwrap_or(true);
+            let lower_mutant = passes(&structure, witness, Inclusivity::ExclusiveLower).unwrap_or(true);
+            prop_assert_eq!(reference != upper_mutant, witness == upper, "the exclusive-upper footprint should be exact");
+            prop_assert_eq!(reference != lower_mutant, witness == lower, "the exclusive-lower footprint should be exact");
         }
     }
 }

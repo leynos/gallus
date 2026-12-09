@@ -13,7 +13,7 @@ use cap_std::{ambient_authority, fs::Dir};
 
 use crate::{
     corpus::{CaseSet, ExpectedRecord, default_corpus_root},
-    domain::{Batch, BatchEntry, BatchFailure, CaseId, outcome_value},
+    domain::{Batch, BatchEntry, BatchFailure, CaseId, CaseOutcome, outcome_value},
     java::JavaOracle,
     manifest::{CORPUS_FORMAT, Manifest, OraclePin, PROFILE, RuntimeInfo, sha256_hex},
     pin,
@@ -36,6 +36,7 @@ fn record_all() -> Result<(), Box<dyn Error>> {
     let oracle = JavaOracle::from_build_dir(&repository, &build_dir, expectation.clone())?;
     let batch = batch_for(&case_set.cases)?;
     let (answers, recorded_header) = oracle.answer_with_header(&batch)?;
+    ensure_recordable(&case_set, &answers)?;
     let header = recorded_header.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -58,6 +59,29 @@ fn record_all() -> Result<(), Box<dyn Error>> {
         "manifest.json",
         format!("{}\n", serde_json::to_string_pretty(&manifest)?),
     )?;
+    Ok(())
+}
+
+/// Refuses to record a case failure that is not explicitly quarantined.
+fn ensure_recordable(
+    case_set: &CaseSet,
+    answers: &crate::domain::BatchAnswers,
+) -> Result<(), Box<dyn Error>> {
+    for case in &case_set.cases {
+        let outcome = answers
+            .get(&case.id)
+            .ok_or_else(|| missing_answer(&case.id))?;
+        if case.quarantine.is_none() && matches!(outcome, CaseOutcome::Failed(_)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "case {} failed unexpectedly while recording: {outcome:?}",
+                    case.id
+                ),
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -142,3 +166,48 @@ fn read_file(dir: &Dir, path: &str) -> Result<Vec<u8>, Box<dyn Error>> { Ok(dir.
 /// Reports the build directory the recorder expects.
 #[must_use]
 pub(crate) fn build_directory() -> Utf8PathBuf { repository_root().join("target/galen-oracle") }
+
+#[cfg(test)]
+mod tests {
+    //! Recording validation tests.
+
+    use super::{batch_for, ensure_recordable};
+    use crate::{
+        corpus::{CaseSet, default_corpus_root},
+        domain::{BatchAnswers, CaseFailure},
+        test_support::required,
+    };
+
+    fn failed_answers(case_set: &CaseSet) -> BatchAnswers {
+        let batch = required(batch_for(&case_set.cases));
+        BatchAnswers::fail_all(
+            &batch,
+            &CaseFailure::ProtocolViolation {
+                detail: "malformed response".to_owned(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_non_quarantined_case_failure_blocks_recording() {
+        let case_set = required(CaseSet::load(&default_corpus_root()));
+        let answers = failed_answers(&case_set);
+        assert!(
+            ensure_recordable(&case_set, &answers).is_err(),
+            "an unquarantined case failure must stop recording"
+        );
+    }
+
+    #[test]
+    fn a_quarantined_case_failure_is_recordable() {
+        let mut case_set = required(CaseSet::load(&default_corpus_root()));
+        for case in &mut case_set.cases {
+            case.quarantine = Some("malformed response under test".to_owned());
+        }
+        let answers = failed_answers(&case_set);
+        assert!(
+            ensure_recordable(&case_set, &answers).is_ok(),
+            "quarantined failures may be recorded"
+        );
+    }
+}
