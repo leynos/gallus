@@ -49,7 +49,7 @@ jobs:
       - name: Format
         run: make check-fmt
       - name: Markdown lint
-        uses: DavidAnson/markdownlint-cli2-action@2df9e28eb87988518ef3880c34edad45d65b1668
+        uses: DavidAnson/markdownlint-cli2-action@43213749550a578ed5491917c9f25d5f19fcb12d
         with:
           globs: |
             **/*.md
