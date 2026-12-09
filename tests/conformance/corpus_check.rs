@@ -130,33 +130,70 @@ pub(crate) fn validate_cases(cases: &[Case]) -> Result<(), CorpusError> {
         if !seen.insert(case.id.clone()) {
             return Err(CorpusError::DuplicateCase(case.id.clone()));
         }
-        if !origin_is_present(&case.origin) {
-            return Err(CorpusError::MissingOrigin(case.id.clone()));
-        }
-        if case.licence.trim().is_empty() {
-            return Err(CorpusError::MissingLicence(case.id.clone()));
-        }
-        if case
-            .tags
-            .iter()
-            .any(|tag| tag.trim().is_empty() || tag.contains(' '))
-        {
-            return Err(CorpusError::InvalidTag(case.id.clone()));
-        }
-        validate_prediction(case)?;
-        if let Query::Validation(query) = &case.query
-            && !query.observation.is_consistent()
-        {
-            return Err(CorpusError::InvalidObservation(case.id.clone()));
-        }
-        if case.modelling == Modelling::Unmodelled
-            && case.query.answer_kind() != AnswerKind::Validation
-        {
-            return Err(CorpusError::InvalidModelling(case.id.clone()));
-        }
-        if matches!(case.quarantine.as_deref(), Some(reason) if reason.trim().is_empty()) {
-            return Err(CorpusError::MissingQuarantineReason(case.id.clone()));
-        }
+        validate_case(case)?;
+    }
+    Ok(())
+}
+
+fn validate_case(case: &Case) -> Result<(), CorpusError> {
+    validate_origin(case)?;
+    validate_licence(case)?;
+    validate_tags(case)?;
+    validate_prediction(case)?;
+    validate_observation(case)?;
+    validate_modelling(case)?;
+    validate_quarantine_field(case)?;
+    Ok(())
+}
+
+fn validate_origin(case: &Case) -> Result<(), CorpusError> {
+    if origin_is_present(&case.origin) {
+        Ok(())
+    } else {
+        Err(CorpusError::MissingOrigin(case.id.clone()))
+    }
+}
+
+fn validate_licence(case: &Case) -> Result<(), CorpusError> {
+    if case.licence.trim().is_empty() {
+        Err(CorpusError::MissingLicence(case.id.clone()))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_tags(case: &Case) -> Result<(), CorpusError> {
+    let has_invalid_tag = case
+        .tags
+        .iter()
+        .any(|tag| tag.trim().is_empty() || tag.contains(' '));
+    if has_invalid_tag {
+        Err(CorpusError::InvalidTag(case.id.clone()))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_observation(case: &Case) -> Result<(), CorpusError> {
+    if let Query::Validation(query) = &case.query
+        && !query.observation.is_consistent()
+    {
+        return Err(CorpusError::InvalidObservation(case.id.clone()));
+    }
+    Ok(())
+}
+
+fn validate_modelling(case: &Case) -> Result<(), CorpusError> {
+    if case.modelling == Modelling::Unmodelled && case.query.answer_kind() != AnswerKind::Validation
+    {
+        return Err(CorpusError::InvalidModelling(case.id.clone()));
+    }
+    Ok(())
+}
+
+fn validate_quarantine_field(case: &Case) -> Result<(), CorpusError> {
+    if matches!(case.quarantine.as_deref(), Some(reason) if reason.trim().is_empty()) {
+        return Err(CorpusError::MissingQuarantineReason(case.id.clone()));
     }
     Ok(())
 }
@@ -206,44 +243,64 @@ pub(crate) fn validate_expected(
     cases: &[Case],
     expected: &[ExpectedRecord],
 ) -> Result<BTreeMap<CaseId, CaseOutcome>, CorpusError> {
-    let mut by_id: BTreeMap<&CaseId, &Case> = BTreeMap::new();
-    for case in cases {
-        by_id.insert(&case.id, case);
-    }
+    let by_id: BTreeMap<&CaseId, &Case> = cases.iter().map(|case| (&case.id, case)).collect();
     let mut seen = BTreeSet::new();
     let mut answers = BTreeMap::new();
     for record in expected {
-        if !seen.insert(record.id.clone()) {
-            return Err(CorpusError::DuplicateCase(record.id.clone()));
-        }
-        let case = by_id
-            .get(&record.id)
-            .ok_or_else(|| CorpusError::OrphanExpected(record.id.clone()))?;
-        let canonical = case
-            .query
-            .canonical_bytes()
-            .map_err(|error| CorpusError::Json {
-                path: record.id.to_string(),
-                message: error.to_string(),
-            })?;
-        if sha256_hex(&canonical) != record.query_sha256 {
-            return Err(CorpusError::QueryDigestMismatch(record.id.clone()));
-        }
-        let outcome = parse_answer(&record.answer, case.query.answer_kind()).map_err(|detail| {
-            CorpusError::InvalidAnswer {
-                id: record.id.clone(),
-                detail,
-            }
-        })?;
-        validate_quarantine(case, &outcome)?;
+        let outcome = validate_record(record, &by_id, &mut seen)?;
         answers.insert(record.id.clone(), outcome);
     }
-    for case in cases {
-        if !seen.contains(&case.id) {
-            return Err(CorpusError::MissingExpected(case.id.clone()));
-        }
-    }
+    check_every_case_expected(cases, &seen)?;
     Ok(answers)
+}
+
+fn validate_record(
+    record: &ExpectedRecord,
+    by_id: &BTreeMap<&CaseId, &Case>,
+    seen: &mut BTreeSet<CaseId>,
+) -> Result<CaseOutcome, CorpusError> {
+    if !seen.insert(record.id.clone()) {
+        return Err(CorpusError::DuplicateCase(record.id.clone()));
+    }
+    let case = by_id
+        .get(&record.id)
+        .ok_or_else(|| CorpusError::OrphanExpected(record.id.clone()))?;
+    check_query_digest(case, record)?;
+    parse_outcome(case, record)
+}
+
+fn check_query_digest(case: &Case, record: &ExpectedRecord) -> Result<(), CorpusError> {
+    let canonical = case
+        .query
+        .canonical_bytes()
+        .map_err(|error| CorpusError::Json {
+            path: record.id.to_string(),
+            message: error.to_string(),
+        })?;
+    if sha256_hex(&canonical) != record.query_sha256 {
+        return Err(CorpusError::QueryDigestMismatch(record.id.clone()));
+    }
+    Ok(())
+}
+
+fn parse_outcome(case: &Case, record: &ExpectedRecord) -> Result<CaseOutcome, CorpusError> {
+    let outcome = parse_answer(&record.answer, case.query.answer_kind()).map_err(|detail| {
+        CorpusError::InvalidAnswer {
+            id: record.id.clone(),
+            detail,
+        }
+    })?;
+    validate_quarantine(case, &outcome)?;
+    Ok(outcome)
+}
+
+fn check_every_case_expected(cases: &[Case], seen: &BTreeSet<CaseId>) -> Result<(), CorpusError> {
+    cases
+        .iter()
+        .find(|case| !seen.contains(&case.id))
+        .map_or(Ok(()), |case| {
+            Err(CorpusError::MissingExpected(case.id.clone()))
+        })
 }
 
 fn validate_quarantine(case: &Case, outcome: &CaseOutcome) -> Result<(), CorpusError> {

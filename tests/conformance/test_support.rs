@@ -114,10 +114,7 @@ pub(crate) fn edit_cases(
     file: &str,
     edit: impl FnOnce(&mut Vec<Value>),
 ) -> Result<(), Box<dyn Error>> {
-    let path = root.join("cases").join(file);
-    let mut cases = array_at(&path)?;
-    edit(&mut cases);
-    write_json(&path, &Value::Array(cases))
+    edit_array(root, "cases", file, edit)
 }
 
 /// Edits one expected file in a corpus copy.
@@ -126,10 +123,19 @@ pub(crate) fn edit_expected(
     file: &str,
     edit: impl FnOnce(&mut Vec<Value>),
 ) -> Result<(), Box<dyn Error>> {
-    let path = root.join("expected").join(file);
-    let mut records = array_at(&path)?;
-    edit(&mut records);
-    write_json(&path, &Value::Array(records))
+    edit_array(root, "expected", file, edit)
+}
+
+fn edit_array(
+    root: &Utf8Path,
+    subdir: &str,
+    file: &str,
+    edit: impl FnOnce(&mut Vec<Value>),
+) -> Result<(), Box<dyn Error>> {
+    let path = root.join(subdir).join(file);
+    let mut values = array_at(&path)?;
+    edit(&mut values);
+    write_json(&path, &Value::Array(values))
 }
 
 fn array_at(path: &Utf8Path) -> Result<Vec<Value>, Box<dyn Error>> {

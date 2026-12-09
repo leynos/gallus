@@ -85,12 +85,18 @@ public final class Validator {
         if (joined.contains("is not visible on page")) {
             return "not_visible";
         }
-        if (joined.contains("which is not in range of")
-                || joined.contains("it should be")
-                || joined.contains("instead of")) {
+        if (isRangeMismatch(joined)) {
             return "out_of_range";
         }
         return "other";
+    }
+
+    private static boolean isRangeMismatch(String joined) {
+        return joined.contains("which is not in range of") || isPlacementMismatch(joined);
+    }
+
+    private static boolean isPlacementMismatch(String joined) {
+        return joined.contains("it should be") || joined.contains("instead of");
     }
 
     private static String required(String value, String field) {

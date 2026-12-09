@@ -3,6 +3,8 @@
 //! The reference candidate follows the authors' predictions; the negative
 //! controls flip a bound, accept everything, or apply both bound mutations.
 
+use rstest::rstest;
+
 use crate::{
     candidate::{Candidate, CandidateMode, PredictionCandidate, Predictions},
     domain::{
@@ -123,28 +125,34 @@ fn reference_candidate_returns_predictions() {
     );
 }
 
-#[test]
-fn exclusive_upper_candidate_fails_the_at_upper_witness() {
-    let candidate =
-        PredictionCandidate::new(reference_predictions(), CandidateMode::ExclusiveUpper);
-    let query = ValidationQuery {
-        spec: "width 240 to 720 px".to_owned(),
-        object: "object".to_owned(),
-        observation: Observation::displayed(Area {
-            left: 0,
-            top: 0,
-            width: 720,
-            height: 100,
-        }),
-    };
-    assert_eq!(
-        candidate.evaluate(&query),
-        ValidationAnswer::Failed {
-            reason: crate::domain::FailureReason::OutOfRange,
-            messages: Vec::new()
-        },
-        "the exclusive-upper mutant should fail exactly at the upper bound"
-    );
+#[rstest]
+#[case::exclusive_upper(CandidateMode::ExclusiveUpper, &[720])]
+#[case::exclusive_both(CandidateMode::ExclusiveBoth, &[240, 720])]
+fn exclusive_bound_candidates_fail_at_the_mutated_bounds(
+    #[case] mode: CandidateMode,
+    #[case] failing_widths: &[i64],
+) {
+    let candidate = PredictionCandidate::new(reference_predictions(), mode);
+    for width in failing_widths {
+        let query = ValidationQuery {
+            spec: "width 240 to 720 px".to_owned(),
+            object: "object".to_owned(),
+            observation: Observation::displayed(Area {
+                left: 0,
+                top: 0,
+                width: *width,
+                height: 100,
+            }),
+        };
+        assert_eq!(
+            candidate.evaluate(&query),
+            ValidationAnswer::Failed {
+                reason: crate::domain::FailureReason::OutOfRange,
+                messages: Vec::new()
+            },
+            "the {mode:?} mutant should fail at width {width}"
+        );
+    }
 }
 
 #[test]
@@ -159,31 +167,6 @@ fn accept_everything_candidate_accepts_a_predicted_rejection() {
         matches!(answer, crate::domain::SyntaxAnswer::Accepted { .. }),
         "the accept-everything candidate must accept a rejected source"
     );
-}
-
-#[test]
-fn exclusive_both_candidate_fails_at_either_bound() {
-    let candidate = PredictionCandidate::new(reference_predictions(), CandidateMode::ExclusiveBoth);
-    for width in [240, 720] {
-        let query = ValidationQuery {
-            spec: "width 240 to 720 px".to_owned(),
-            object: "object".to_owned(),
-            observation: Observation::displayed(Area {
-                left: 0,
-                top: 0,
-                width,
-                height: 100,
-            }),
-        };
-        assert_eq!(
-            candidate.evaluate(&query),
-            ValidationAnswer::Failed {
-                reason: crate::domain::FailureReason::OutOfRange,
-                messages: Vec::new()
-            },
-            "the both-mutant should fail at width {width}"
-        );
-    }
 }
 
 #[test]

@@ -34,6 +34,8 @@ mod java_tests;
 mod live;
 mod manifest;
 mod model;
+#[cfg(test)]
+mod model_tests;
 mod pin;
 mod query;
 mod record;
@@ -42,5 +44,8 @@ mod report;
 #[cfg(test)]
 mod report_tests;
 mod run_dir;
+mod seal;
 mod structure;
 mod test_support;
+#[cfg(test)]
+mod witness_tests;

@@ -18,7 +18,7 @@ pub(crate) use crate::corpus_check::CorpusError;
 use crate::{
     corpus_check::{validate_cases, validate_expected},
     domain::{Batch, BatchEntry, CaseId, CaseOutcome, Disposition, Prediction, Query},
-    manifest::{CORPUS_FORMAT, Manifest, sha256_hex},
+    manifest::{CORPUS_FORMAT, Manifest},
 };
 
 /// Returns the default corpus root for this checkout.
@@ -168,7 +168,7 @@ impl Corpus {
                 detail: format!("cases {case_files:?}, expected {expected_files:?}"),
             });
         }
-        let contents = read_sealed(&dir, &case_files, &manifest)?;
+        let contents = crate::seal::read_sealed(&dir, &case_files, &manifest)?;
         let mut cases = Vec::new();
         let mut expected = Vec::new();
         for file in &case_files {
@@ -299,78 +299,6 @@ fn json_files(dir: &Dir, subdir: &str) -> Result<Vec<String>, CorpusError> {
     }
     names.sort();
     Ok(names)
-}
-
-fn read_sealed(
-    dir: &Dir,
-    case_files: &[String],
-    manifest: &Manifest,
-) -> Result<BTreeMap<String, String>, CorpusError> {
-    let contents = read_sealed_contents(dir, case_files, manifest)?;
-    check_seal_matches_manifest(&contents, manifest)?;
-    Ok(contents)
-}
-
-fn read_sealed_contents(
-    dir: &Dir,
-    case_files: &[String],
-    manifest: &Manifest,
-) -> Result<BTreeMap<String, String>, CorpusError> {
-    let mut contents = BTreeMap::new();
-    for file in case_files {
-        for prefix in ["cases", "expected"] {
-            let (path, text) = read_sealed_file(dir, manifest, prefix, file)?;
-            contents.insert(path, text);
-        }
-    }
-    Ok(contents)
-}
-
-fn read_sealed_file(
-    dir: &Dir,
-    manifest: &Manifest,
-    prefix: &str,
-    file: &str,
-) -> Result<(String, String), CorpusError> {
-    let path = format!("{prefix}/{file}");
-    let bytes = dir.read(&path).map_err(|source| CorpusError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let actual = sha256_hex(&bytes);
-    let recorded = manifest
-        .seal
-        .get(&path)
-        .ok_or_else(|| CorpusError::MissingSealEntry(path.clone()))?;
-    if recorded != &actual {
-        return Err(CorpusError::BrokenSeal {
-            path: path.clone(),
-            recorded: recorded.clone(),
-            actual,
-        });
-    }
-    let text = String::from_utf8(bytes).map_err(|error| CorpusError::Json {
-        path: path.clone(),
-        message: format!("not UTF-8: {error}"),
-    })?;
-    Ok((path, text))
-}
-
-fn check_seal_matches_manifest(
-    contents: &BTreeMap<String, String>,
-    manifest: &Manifest,
-) -> Result<(), CorpusError> {
-    for path in contents.keys() {
-        if !manifest.seal.contains_key(path) {
-            return Err(CorpusError::UnexpectedSealEntry(path.clone()));
-        }
-    }
-    for path in manifest.seal.keys() {
-        if !contents.contains_key(path) {
-            return Err(CorpusError::UnexpectedSealEntry(path.clone()));
-        }
-    }
-    Ok(())
 }
 
 fn read_json<T: DeserializeOwned>(dir: &Dir, path: &str) -> Result<T, CorpusError> {

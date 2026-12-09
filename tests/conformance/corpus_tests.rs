@@ -8,6 +8,7 @@
 use std::error::Error;
 
 use camino::Utf8PathBuf;
+use rstest::rstest;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -128,18 +129,60 @@ fn an_observation_changed_after_recording_breaks_the_query_digest() {
     }
 }
 
-#[test]
-fn a_duplicate_identifier_is_rejected() {
+/// One case-level integrity rule broken by a test.
+#[derive(Debug, Clone, Copy)]
+enum Tamper {
+    DuplicateIdentifier,
+    MissingLicence,
+    EmptyOrigin,
+    MissingPrediction,
+}
+
+#[rstest]
+#[case::duplicate_identifier(Tamper::DuplicateIdentifier)]
+#[case::missing_licence(Tamper::MissingLicence)]
+#[case::empty_origin(Tamper::EmptyOrigin)]
+#[case::missing_prediction(Tamper::MissingPrediction)]
+fn a_case_rule_violation_is_rejected(#[case] tamper: Tamper) {
     let (_temp, root) = required(copy_corpus());
     required(edit_cases(&root, "dimension-syntax.json", |cases| {
-        let duplicate = find_case(cases, "dim-width-between").clone();
-        cases.push(duplicate);
+        apply_tamper(cases, tamper);
     }));
     required(reseal(&root));
-    assert!(
-        matches!(expect_error(&root), CorpusError::DuplicateCase(_)),
-        "a duplicate identifier should be named"
+    let error = expect_error(&root);
+    assert_case_rule_error(tamper, &error);
+}
+
+fn apply_tamper(cases: &mut Vec<Value>, tamper: Tamper) {
+    match tamper {
+        Tamper::DuplicateIdentifier => {
+            let duplicate = find_case(cases, "dim-width-between").clone();
+            cases.push(duplicate);
+        }
+        Tamper::MissingLicence => {
+            let case = find_case(cases, "dim-width-between");
+            object_mut(case).insert("licence".to_owned(), Value::String(String::new()));
+        }
+        Tamper::EmptyOrigin => {
+            let case = find_case(cases, "dim-upstream-width-exact");
+            origin_mut(case).insert("changes".to_owned(), Value::String(String::new()));
+        }
+        Tamper::MissingPrediction => {
+            let case = find_case(cases, "dim-width-between");
+            object_mut(case).remove("prediction");
+        }
+    }
+}
+
+fn assert_case_rule_error(tamper: Tamper, error: &CorpusError) {
+    let matched = matches!(
+        (tamper, error),
+        (Tamper::DuplicateIdentifier, CorpusError::DuplicateCase(_))
+            | (Tamper::MissingLicence, CorpusError::MissingLicence(_))
+            | (Tamper::EmptyOrigin, CorpusError::MissingOrigin(_))
+            | (Tamper::MissingPrediction, CorpusError::MissingPrediction(_))
     );
+    assert!(matched, "unexpected error for {tamper:?}: {error:?}");
 }
 
 #[test]
@@ -167,47 +210,5 @@ fn an_orphan_expected_record_is_rejected() {
     assert!(
         matches!(expect_error(&root), CorpusError::OrphanExpected(_)),
         "an orphan expected record should be named"
-    );
-}
-
-#[test]
-fn a_case_without_a_licence_is_rejected() {
-    let (_temp, root) = required(copy_corpus());
-    required(edit_cases(&root, "dimension-syntax.json", |cases| {
-        let case = find_case(cases, "dim-width-between");
-        object_mut(case).insert("licence".to_owned(), Value::String(String::new()));
-    }));
-    required(reseal(&root));
-    assert!(
-        matches!(expect_error(&root), CorpusError::MissingLicence(_)),
-        "a missing licence should be named"
-    );
-}
-
-#[test]
-fn an_upstream_case_without_a_meaningful_origin_is_rejected() {
-    let (_temp, root) = required(copy_corpus());
-    required(edit_cases(&root, "dimension-syntax.json", |cases| {
-        let case = find_case(cases, "dim-upstream-width-exact");
-        origin_mut(case).insert("changes".to_owned(), Value::String(String::new()));
-    }));
-    required(reseal(&root));
-    assert!(
-        matches!(expect_error(&root), CorpusError::MissingOrigin(_)),
-        "an empty origin statement should be named"
-    );
-}
-
-#[test]
-fn a_core_case_without_a_prediction_is_rejected() {
-    let (_temp, root) = required(copy_corpus());
-    required(edit_cases(&root, "dimension-syntax.json", |cases| {
-        let case = find_case(cases, "dim-width-between");
-        object_mut(case).remove("prediction");
-    }));
-    required(reseal(&root));
-    assert!(
-        matches!(expect_error(&root), CorpusError::MissingPrediction(_)),
-        "a core case without a prediction should be named"
     );
 }

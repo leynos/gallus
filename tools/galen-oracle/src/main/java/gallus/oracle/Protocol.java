@@ -5,12 +5,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedWriter;
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** Wire request and JSON Lines response for the oracle adapter. */
@@ -61,6 +64,11 @@ public final class Protocol {
         public long height;
     }
 
+    /** The enforced and informational runtime identity written in the header. */
+    public record RuntimeInfo(int javaFeature, String javaVersion, String javaVendor,
+                              Locale locale, ZoneId timeZone, Charset encoding) {
+    }
+
     /** Reads a request document. */
     public static Request read(Path path) throws IOException {
         byte[] bytes = Files.readAllBytes(path);
@@ -76,20 +84,19 @@ public final class Protocol {
             this.out = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
         }
 
-        public void header(Map<String, String> properties, String javaVersion,
-                           String javaVendor, int javaFeature, String locale,
-                           String timeZone, String encoding) throws IOException {
+        public void header(Map<String, String> properties, RuntimeInfo runtime)
+                throws IOException {
             Map<String, Object> header = new LinkedHashMap<>();
             header.put("type", "header");
             header.put("protocol", VERSION);
             header.put("galen_version", GALEN_VERSION);
-            header.put("java_feature", javaFeature);
-            header.put("java_version", javaVersion);
-            header.put("java_vendor", javaVendor);
+            header.put("java_feature", runtime.javaFeature());
+            header.put("java_version", runtime.javaVersion());
+            header.put("java_vendor", runtime.javaVendor());
             header.put("properties", properties);
-            header.put("locale", locale);
-            header.put("time_zone", timeZone);
-            header.put("encoding", encoding);
+            header.put("locale", runtime.locale().toString());
+            header.put("time_zone", runtime.timeZone().getId());
+            header.put("encoding", runtime.encoding().name());
             header.put("section_filter", "");
             line(header);
         }

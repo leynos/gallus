@@ -51,32 +51,30 @@ public final class Normalizer {
     }
 
     private static String form(Range range, String originalText) {
-        if (originalText != null) {
-            String[] parts = originalText.trim().split("\\s+", 2);
-            if (parts.length > 1 && parts[1].startsWith("~")) {
-                return "approximate";
-            }
+        if (isApproximate(originalText)) {
+            return "approximate";
         }
-        Range.RangeType type = range.getRangeType();
-        if (type == Range.RangeType.EXACT) {
-            return "exact";
+        return formName(range.getRangeType());
+    }
+
+    private static String formName(Range.RangeType type) {
+        return switch (type) {
+            case EXACT -> "exact";
+            case BETWEEN -> "between";
+            case GREATER_THAN -> "greater_than";
+            case GREATER_THAN_OR_EQUALS -> "greater_than_or_equals";
+            case LESS_THAN -> "less_than";
+            case LESS_THAN_OR_EQUALS -> "less_than_or_equals";
+            default -> throw new Observations.Unsupported("unknown range type: " + type);
+        };
+    }
+
+    private static boolean isApproximate(String originalText) {
+        if (originalText == null) {
+            return false;
         }
-        if (type == Range.RangeType.BETWEEN) {
-            return "between";
-        }
-        if (type == Range.RangeType.GREATER_THAN) {
-            return "greater_than";
-        }
-        if (type == Range.RangeType.GREATER_THAN_OR_EQUALS) {
-            return "greater_than_or_equals";
-        }
-        if (type == Range.RangeType.LESS_THAN) {
-            return "less_than";
-        }
-        if (type == Range.RangeType.LESS_THAN_OR_EQUALS) {
-            return "less_than_or_equals";
-        }
-        throw new Observations.Unsupported("unknown range type: " + type);
+        String[] parts = originalText.trim().split("\\s+", 2);
+        return parts.length > 1 && parts[1].startsWith("~");
     }
 
     private static boolean lowerInclusive(Range range) {
@@ -122,8 +120,7 @@ public final class Normalizer {
         if (locator == null) {
             throw new Observations.Unsupported("object " + name + " has no locator");
         }
-        if (locator.getCorrections() != null || locator.getParent() != null
-                || locator.getIndex() != 0) {
+        if (hasPositioning(locator) || hasIndex(locator)) {
             throw new Observations.Unsupported(
                     "locator corrections, parents, and indexes are not modelled");
         }
@@ -133,23 +130,41 @@ public final class Normalizer {
                 "locator_value", locator.getLocatorValue());
     }
 
+    private static boolean hasPositioning(Locator locator) {
+        return locator.getCorrections() != null || locator.getParent() != null;
+    }
+
+    private static boolean hasIndex(Locator locator) {
+        return locator.getIndex() != 0;
+    }
+
     private static Map<String, Object> section(PageSection section) {
-        List<Map<String, Object>> objects = new ArrayList<>();
-        if (section.getObjects() != null) {
-            for (ObjectSpecs objectSpecs : section.getObjects()) {
-                objects.add(object(objectSpecs));
-            }
-        }
-        List<Map<String, Object>> nested = new ArrayList<>();
-        if (section.getSections() != null) {
-            for (PageSection child : section.getSections()) {
-                nested.add(section(child));
-            }
-        }
+        List<Map<String, Object>> objects = sectionObjects(section.getObjects());
+        List<Map<String, Object>> nested = nestedSections(section.getSections());
         return Protocol.object(
                 "name", section.getName() == null ? "" : section.getName(),
                 "objects", objects,
                 "sections", nested);
+    }
+
+    private static List<Map<String, Object>> sectionObjects(List<ObjectSpecs> objectSpecs) {
+        List<Map<String, Object>> objects = new ArrayList<>();
+        if (objectSpecs != null) {
+            for (ObjectSpecs specs : objectSpecs) {
+                objects.add(object(specs));
+            }
+        }
+        return objects;
+    }
+
+    private static List<Map<String, Object>> nestedSections(List<PageSection> children) {
+        List<Map<String, Object>> nested = new ArrayList<>();
+        if (children != null) {
+            for (PageSection child : children) {
+                nested.add(section(child));
+            }
+        }
+        return nested;
     }
 
     private static Map<String, Object> object(ObjectSpecs objectSpecs) {

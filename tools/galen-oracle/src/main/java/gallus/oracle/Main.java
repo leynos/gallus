@@ -45,10 +45,13 @@ public final class Main {
         }
         startWatchdog(request.deadlineMillis);
         try (Protocol.Writer writer = new Protocol.Writer(responsePath)) {
-            writer.header(effectiveProperties(), System.getProperty("java.version"),
-                    System.getProperty("java.vendor"), Runtime.version().feature(),
-                    Locale.getDefault().toString(), TimeZone.getDefault().getID(),
-                    Charset.defaultCharset().name());
+            writer.header(effectiveProperties(), new Protocol.RuntimeInfo(
+                    Runtime.version().feature(),
+                    System.getProperty("java.version"),
+                    System.getProperty("java.vendor"),
+                    Locale.getDefault(),
+                    TimeZone.getDefault().toZoneId(),
+                    Charset.defaultCharset()));
             for (Protocol.Entry entry : request.queries) {
                 writer.started(entry.id);
                 writer.answer(entry.id, answer(entry.query));
