@@ -1,0 +1,38 @@
+[
+  {
+    "id": "page-minimal",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #object\n\n= Main section =\n    object:\n        visible\n        width 240 to 720 px\n"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "page", "objects": [{"name": "object", "locator_type": "css", "locator_value": "#object"}], "sections": [{"name": "Main section", "objects": [{"name": "object", "specs": [{"kind": "visible"}, {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}]}], "sections": []}]}}
+  },
+  {
+    "id": "page-broken-indentation",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #object\n\n= Main section =\n    object:\n        visible\n      width 240 px\n"},
+    "prediction": {"kind": "syntax_rejected", "line": 7}
+  },
+  {
+    "id": "page-upstream-syntax-error",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/resources/speclang2/syntax-error.gspec", "changes": "Reproduced verbatim as the page source string; the diagnostic line is recorded from this repository's oracle run."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "page", "source": "\n@objects\n    header      #header\n\n\n\n= Main section =\n    header :\n        width 100"},
+    "prediction": {"kind": "syntax_rejected", "line": 9}
+  },
+  {
+    "id": "page-unknown-predicate",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #object\n\n= Main section =\n    object:\n        sparkle\n"},
+    "prediction": {"kind": "syntax_rejected", "line": 6}
+  }
+]

@@ -32,3 +32,15 @@ slow-timeout = { period = "600s", terminate-after = 2, grace-period = "10s" }
 
 [test-groups.nested-cargo]
 max-threads = 1
+
+# The live oracle tier launches the pinned Java build. It is serialized with
+# the recorder because both use the same class path and run directory, and
+# because a single live process per run keeps diagnosis clear. The filter
+# matches the ignored `live::` and `record::` test names; ordinary runs do not
+# select them at all.
+[[profile.default.overrides]]
+filter = 'binary(conformance) & test(/^(live|record)::/)'
+test-group = 'oracle-live'
+
+[test-groups.oracle-live]
+max-threads = 1

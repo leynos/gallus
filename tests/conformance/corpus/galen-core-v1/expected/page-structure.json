@@ -1,0 +1,83 @@
+[
+  {
+    "id": "page-minimal",
+    "query_sha256": "d4bbb1e4c05593dbb1992ef4d0052877588526d3b9d13019d924152bf67f18ec",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "page",
+        "objects": [
+          {
+            "locator_type": "css",
+            "locator_value": "#object",
+            "name": "object"
+          }
+        ],
+        "sections": [
+          {
+            "name": "Main section",
+            "objects": [
+              {
+                "name": "object",
+                "specs": [
+                  {
+                    "kind": "visible"
+                  },
+                  {
+                    "form": "between",
+                    "kind": "width",
+                    "lower": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "240"
+                    },
+                    "unit": "css_px",
+                    "upper": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "720"
+                    }
+                  }
+                ]
+              }
+            ],
+            "sections": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "page-broken-indentation",
+    "query_sha256": "cc425c474cd9ce993fb03b9f94f16127405e02c588dec452d29be841028a3428",
+    "answer": {
+      "diagnostic": {
+        "line": 7,
+        "message": "Inconsistent indentation\n    in inline.gspec:7"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "page-upstream-syntax-error",
+    "query_sha256": "7bd4714ef405a9fd5fbc67f972877e8eb363dfe8e41a1e2d4479edfadae3d40b",
+    "answer": {
+      "diagnostic": {
+        "line": 9,
+        "message": "Expecting \"px\", \"to\" or \"%\", got \"\"\n    in inline.gspec:9"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "page-unknown-predicate",
+    "query_sha256": "e5803c97623d5b903f31475edc5e7b69c782c1a0a028e452c026aedc09f78c5d",
+    "answer": {
+      "diagnostic": {
+        "line": 6,
+        "message": "Unknown spec: sparkle\n    in inline.gspec:6"
+      },
+      "kind": "rejected"
+    }
+  }
+]

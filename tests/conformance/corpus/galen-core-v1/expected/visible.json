@@ -1,0 +1,31 @@
+[
+  {
+    "id": "visible-present",
+    "query_sha256": "545a98f85bbd048b5df0579b955ead0173382b340dff634265e9ffd70bf651f5",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "visible-absent",
+    "query_sha256": "cca95518beb251bf7238ccb2dde7cdeb125ee63f6983f092bf4b446f62dd0d18",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is absent on page"
+      ],
+      "reason": "absent"
+    }
+  },
+  {
+    "id": "visible-hidden",
+    "query_sha256": "0e89f0bfe467928afd46a87ec4a53ac905d4fa01cdc6fd61cecd2b348ba33ca1",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is not visible on page"
+      ],
+      "reason": "not_visible"
+    }
+  }
+]

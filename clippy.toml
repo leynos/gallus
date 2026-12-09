@@ -6,6 +6,40 @@ excessive-nesting-threshold = 4        # default is off
 
 allow-expect-in-tests = true
 
+# Proper nouns and established abbreviations used in the harness documentation.
+# `..` keeps Clippy's built-in list as well.
+doc-valid-idents = [
+  "Galen",
+  "Galen's",
+  "Java",
+  "JavaScript",
+  "JSON",
+  "JVM",
+  "JDK",
+  "Maven",
+  "Rhino",
+  "Selenium",
+  "WebDriver",
+  "CSS",
+  "DOM",
+  "HTML",
+  "API",
+  "CLI",
+  "IR",
+  "URL",
+  "URI",
+  "UTF",
+  "UTC",
+  "en-GB",
+  "SHA",
+  "SHA-256",
+  "SHA256SUMS",
+  "GNU",
+  "Linux",
+  "Unix",
+  "..",
+]
+
 disallowed-methods = [
   { path = "std::env::var", reason = "inject an environment reader" },
   { path = "std::env::var_os", reason = "inject an environment reader" },

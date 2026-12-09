@@ -1,0 +1,292 @@
+[
+  {
+    "id": "dim-width-range-239",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 239, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-240",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 240, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-720",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 720, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-721",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 721, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "above_upper", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-absent",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": false, "displayed": false, "area": null}},
+    "prediction": {"kind": "validation", "witness": "absent", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-hidden",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": false, "area": {"left": 0, "top": 0, "width": 360, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "not_displayed", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-360",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240 to 720 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 360, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-39",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 39}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-40",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 40}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-60",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 60}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-80",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 80}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-81",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 81}}},
+    "prediction": {"kind": "validation", "witness": "above_upper", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-absent",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": false, "displayed": false, "area": null}},
+    "prediction": {"kind": "validation", "witness": "absent", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-range-hidden",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "height 40 to 80 px", "object": "object", "observation": {"present": true, "displayed": false, "area": {"left": 0, "top": 0, "width": 300, "height": 60}}},
+    "prediction": {"kind": "validation", "witness": "not_displayed", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-ge-99",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width >= 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 99, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "width", "form": "greater_than_or_equals", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": true}, "upper": null}}
+  },
+  {
+    "id": "dim-ge-100",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width >= 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 100, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "width", "form": "greater_than_or_equals", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": true}, "upper": null}}
+  },
+  {
+    "id": "dim-le-100",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width <= 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 100, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "width", "form": "less_than_or_equals", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-le-101",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width <= 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 101, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "above_upper", "structure": {"kind": "width", "form": "less_than_or_equals", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-exact-239",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 239, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-exact-240",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 240, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-exact-240-upper",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 240, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-exact-241",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 241, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "above_upper", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-approx-97",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width ~ 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 97, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "width", "form": "approximate", "unit": "css_px", "lower": {"value": "98", "precision": 0, "inclusive": true}, "upper": {"value": "102", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-approx-98",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width ~ 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 98, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "width", "form": "approximate", "unit": "css_px", "lower": {"value": "98", "precision": 0, "inclusive": true}, "upper": {"value": "102", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-approx-102",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width ~ 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 102, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "width", "form": "approximate", "unit": "css_px", "lower": {"value": "98", "precision": 0, "inclusive": true}, "upper": {"value": "102", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-approx-103",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width ~ 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 103, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "above_upper", "structure": {"kind": "width", "form": "approximate", "unit": "css_px", "lower": {"value": "98", "precision": 0, "inclusive": true}, "upper": {"value": "102", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-gt-100",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width > 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 100, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_lower", "structure": {"kind": "width", "form": "greater_than", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": false}, "upper": null}}
+  },
+  {
+    "id": "dim-gt-101",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width > 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 101, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "width", "form": "greater_than", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": false}, "upper": null}}
+  },
+  {
+    "id": "dim-lt-99",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width < 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 99, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "width", "form": "less_than", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": false}}}
+  },
+  {
+    "id": "dim-lt-100",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width < 100 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 100, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "at_upper", "structure": {"kind": "width", "form": "less_than", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": false}}}
+  },
+  {
+    "id": "dim-decimal-240",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240.5 to 720.5 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 240, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "below_lower", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240.5", "precision": 1, "inclusive": true}, "upper": {"value": "720.5", "precision": 1, "inclusive": true}}},
+    "modelling": "unmodelled"
+  },
+  {
+    "id": "dim-decimal-241",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "width 240.5 to 720.5 px", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 241, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240.5", "precision": 1, "inclusive": true}, "upper": {"value": "720.5", "precision": 1, "inclusive": true}}},
+    "modelling": "unmodelled"
+  }
+]

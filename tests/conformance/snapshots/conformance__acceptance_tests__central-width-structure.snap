@@ -1,0 +1,19 @@
+---
+source: tests/conformance/acceptance_tests.rs
+expression: "serde_json::to_string_pretty(prediction)?"
+---
+{
+  "kind": "width",
+  "form": "between",
+  "unit": "css_px",
+  "lower": {
+    "value": "240",
+    "precision": 0,
+    "inclusive": true
+  },
+  "upper": {
+    "value": "720",
+    "precision": 0,
+    "inclusive": true
+  }
+}

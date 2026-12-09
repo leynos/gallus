@@ -27,9 +27,10 @@ compact and omits build output such as `target/`.
 │       ├── mutation-testing.yml
 
 ├── docs/
+│   ├── adrs/
+│   │   └── adr-0001-galen-oracle-harness.md
 │   ├── contents.md
 │   ├── developers-guide.md
-
 │   ├── repository-layout.md
 │   ├── users-guide.md
 │   └── ...
@@ -38,12 +39,20 @@ compact and omits build output such as `target/`.
 │   ├── check-build-tools.sh
 │   └── install-build-tools.sh
 ├── src/
-
 │   └── lib.rs
-
 ├── tests/
-│   └── stub.rs
+│   ├── conformance/
+│   │   ├── corpus/galen-core-v1/
+│   │   ├── main.rs
+│   │   └── ...
+│   └── features/
+│       └── oracle_harness.feature
 ├── tools/
+│   ├── galen-oracle/
+│   │   ├── SHA256SUMS
+│   │   ├── pom.xml
+│   │   ├── settings.xml
+│   │   └── src/main/java/
 │   └── mold/
 │       ├── SHA256SUMS
 │       └── VERSION
@@ -85,6 +94,8 @@ compact and omits build output such as `target/`.
 
 - `docs/`: Holds long-lived reference documentation, guides, style rules, and
   design material.
+- `docs/adrs/`: Holds Architecture Decision Records, named
+  `adr-nnnn-title-slug.md`.
 - `docs/contents.md`: Indexes the documentation set and should be updated when
   documentation files are added, renamed, or removed.
 - `docs/users-guide.md`: Explains how to use the generated project and its
@@ -102,10 +113,15 @@ compact and omits build output such as `target/`.
   by the Make targets.
 - `tests/`: Holds integration and behavioural tests that exercise public
   behaviour.
-- `tests/stub.rs`: Keeps the generated test directory valid until real tests
-  replace it.
-- `tools/mold/`: Pins the `mold` release version and the checksums the
-  installer verifies.
+- `tests/conformance/`: Holds the `galen-core-v1` oracle harness as one
+  integration-test binary, plus its committed corpus. The corpus source is test
+  data and oracle-written records; `expected/` and the manifest seal are
+  written only by `make oracle-record`.
+- `tests/features/`: Holds Gherkin feature files bound to step definitions by
+  `rstest-bdd`.
+- `tools/galen-oracle/`: Holds the development-only Java adapter, its Maven
+  build and settings, and the checksums of every resolved jar. Nothing here is
+  a runtime dependency of the library.
 - `.yamllint.yml`: Extends the shared estate configuration with local ignores
   only.
 - `.yamllint-estate.yml`: Shared strict yamllint base, copied from the estate

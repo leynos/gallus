@@ -1,0 +1,294 @@
+[
+  {
+    "id": "dim-width-range-239",
+    "query_sha256": "34c4ab95df9e57716b82169fb8d368e5b0c5146608dafda154a6afd2774bf261",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 239px which is not in range of 240 to 720px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-width-range-240",
+    "query_sha256": "a53ce6890c452b604a74d018d062810fe057a2a2c3c07bb837c4325aa1f40ee3",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-width-range-720",
+    "query_sha256": "4c145efc7723e27c5206eaa43cc79790ffd50807a1a7eb0b6ba6cba87761f753",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-width-range-721",
+    "query_sha256": "8d7c541a452d44c8aad4bc5c6b751a3df0481b47c49e5e53a33ead8a23b46535",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 721px which is not in range of 240 to 720px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-width-range-absent",
+    "query_sha256": "9465c73c67f30aec266262f21101033ed4d7d016289e078e5672e89294caac12",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is absent on page"
+      ],
+      "reason": "absent"
+    }
+  },
+  {
+    "id": "dim-width-range-hidden",
+    "query_sha256": "41058aa94f5b3bf418347c71f5c8ab86813b2314fe4ac1d74470dace1d3d2e5d",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is not visible on page"
+      ],
+      "reason": "not_visible"
+    }
+  },
+  {
+    "id": "dim-width-range-360",
+    "query_sha256": "45980cf3f5a387c5f16920e4aafa432de083e6f170abb45d5ed233c7c2908edd",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-height-range-39",
+    "query_sha256": "adedc2abbe2b2baec082119bcc0e491f6c5df8a638582dc64f54a50745c07b88",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" height is 39px which is not in range of 40 to 80px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-height-range-40",
+    "query_sha256": "132d63f7083ea5cfb71a7739a04b904962875566d143ae7fd01c8b8834735268",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-height-range-60",
+    "query_sha256": "965c9612114e089ecf787bfabe77f1ce3ccf8514dabb5c8010af54ee9343e753",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-height-range-80",
+    "query_sha256": "cb823421dad0ed06ccf869bd713fb9c94a546d155b995206274a12baf8d58b6d",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-height-range-81",
+    "query_sha256": "44a0f23f698fbda9f4448da1f5d2e1a53463ff7de53131a0ccf4acaa294dcc08",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" height is 81px which is not in range of 40 to 80px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-height-range-absent",
+    "query_sha256": "a1924dc062f5a5c72b9f7214775147780afed9cf8e3fbb116b3bccd354678edf",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is absent on page"
+      ],
+      "reason": "absent"
+    }
+  },
+  {
+    "id": "dim-height-range-hidden",
+    "query_sha256": "1a6c12858315b1cd30a861a67e6ad52c70af4ca6a279d3e0d150b9c29eba2f59",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" is not visible on page"
+      ],
+      "reason": "not_visible"
+    }
+  },
+  {
+    "id": "dim-ge-99",
+    "query_sha256": "2213a11ed8a1d0813887ed5a6ed767880344d1ce67d58f2d3ff285753d53bef3",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 99px but it should be greater than or equal to 100px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-ge-100",
+    "query_sha256": "64138cfb0719bf613b608870b7ec29c4bb0f59a5b69a77b9d55ed43d49b0ebe7",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-le-100",
+    "query_sha256": "1515a83286f9b30bcb8dd21c050a9f46cc4ee94e1053f67ac22bb1575a297bcc",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-le-101",
+    "query_sha256": "167178b5ca25369e842aa339d202411e4a3d61f2d8feec46986a859899dfbe23",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 101px but it should be less than or equal to 100px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-exact-239",
+    "query_sha256": "c56e7baed44aeb4427cd5586630c876692d45a8dbfcf99d115db20a603f0291b",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 239px instead of 240px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-exact-240",
+    "query_sha256": "f454a8be60920aa73f3959e9f9285c7815cca1b110945355c99069595f2a0a01",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-exact-240-upper",
+    "query_sha256": "f454a8be60920aa73f3959e9f9285c7815cca1b110945355c99069595f2a0a01",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-exact-241",
+    "query_sha256": "8b816c5cf4bd3972e731330ab6d08e2054bb6c320adfe8099b5f9d649ff11503",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 241px instead of 240px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-approx-97",
+    "query_sha256": "e8614480cab7eba072d14746962e3ce9d329123236708b3f6b577b20217f0706",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 97px which is not in range of 98 to 102px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-approx-98",
+    "query_sha256": "908770123627d78360a7da10c4a9e5eb3d916205d091e7591372f5b99c80d04c",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-approx-102",
+    "query_sha256": "49c8e3febae8bf1956c5249a20d1cf5771503edbf0f4f6b6d3019c1d8f4000ea",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-approx-103",
+    "query_sha256": "0b313c087ae4010c46b1d0d110fbefc2403a14b51ddc9558887ff016f3044903",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 103px which is not in range of 98 to 102px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-gt-100",
+    "query_sha256": "c583b6a964000e9f008477c2fe8a7a7522994e8a7131d388a5c5bf4883dc7e6c",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 100px but it should be greater than 100px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-gt-101",
+    "query_sha256": "b73421f606f42f449f63f98a7122538f0618e0fd1038805c9fdf4e75c9e443d9",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-lt-99",
+    "query_sha256": "4bb1c0c3e287787fa7641b01d04b119626e27099e22706ed1b027c09c125395f",
+    "answer": {
+      "kind": "passed"
+    }
+  },
+  {
+    "id": "dim-lt-100",
+    "query_sha256": "72d789c73aed5bdbb3f1f427fe5833874603f293501e82e1a714483461636214",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 100px but it should be less than 100px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-decimal-240",
+    "query_sha256": "46e1773edc4c904e7c9133b61f0772fa03d0eaa4f829079ee2ab3608f9bd3033",
+    "answer": {
+      "kind": "failed",
+      "messages": [
+        "\"object\" width is 240.0px which is not in range of 240.5 to 720.5px"
+      ],
+      "reason": "out_of_range"
+    }
+  },
+  {
+    "id": "dim-decimal-241",
+    "query_sha256": "c5a186d37781f4a6121cce029dba7412eaf9f9c2558529735999d13776b1f8f9",
+    "answer": {
+      "kind": "passed"
+    }
+  }
+]

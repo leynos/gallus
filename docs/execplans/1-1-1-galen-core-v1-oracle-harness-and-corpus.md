@@ -5,8 +5,10 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (decisions D1, D2, D5, D6, D8, and D9 accepted; awaiting owner
-approval of the plan and of D7)
+Status: APPROVED for implementation (2026-12-08). Decisions D1, D2, D5, D6, D8,
+and D9 were accepted by the owner on 2026-12-08. The plan itself was approved
+on 2026-12-08 by an explicit instruction to begin implementation. Decision D7
+remains a proposed decision record until the owner accepts it.
 
 Branch: `1-1-1-galen-core-v1-oracle-harness-and-corpus`
 
@@ -285,16 +287,28 @@ another.
   its accepted findings applied; see decisions D11 to D18 and the
   `Revision note`.
 - [x] (2026-12-08) Owner accepted decisions D1, D2, D5, D6, D8, and D9.
-- [ ] Plan approved by the owner for implementation, and decision D7 (the
-  proposed decision record) accepted or changed.
-- [ ] `EP-M0` feasibility probe: pinned Galen answers the central witnesses on
-  the recorded JDK under isolated configuration.
-- [ ] `EP-M1` pure comparison core and negative controls pass without Java.
-- [ ] `EP-M2` oracle adapter, pinning, and the six central witnesses recorded.
-- [ ] `EP-M3` seed corpus breadth recorded and sealed.
-- [ ] `EP-M4` recorded replay, live verification, and behavioural acceptance.
+- [x] (2026-12-08) Plan approved by the owner for implementation. Decision D7
+  remains proposed: the ADR will be written with status `Proposed` and awaits
+  the owner's separate acceptance.
+- [x] (2026-12-08) `EP-M0` feasibility probe: pinned Galen answers the central
+  witnesses on the recorded JDK under isolated configuration. Go on JDK 21;
+  identical answers on JDK 27. See `Artefacts and notes`.
+- [x] (2026-12-09) `EP-M1` pure comparison core and negative controls pass
+  without Java. The recorded tier ran 91 tests (91 passed, 7 skipped) and the
+  full eleven-gate commit suite passed on the final tree.
+- [x] (2026-12-09) `EP-M2` oracle adapter, pinning, and the six central
+  witnesses recorded. The adapter and pin verification are complete; recording
+  succeeded twice with identical output, and the final gate suite passed.
+- [x] (2026-12-09) `EP-M3` seed corpus breadth recorded and sealed. All 64
+  cases are authored and recorded; the seal, provenance, reverse-order, and
+  cross-runtime checks pass, and the final gate suite passed.
+- [x] (2026-12-09) `EP-M4` recorded replay, live verification, and behavioural
+  acceptance. The recorded tier and all six live tests pass; the seal and
+  seeded-fault transcripts are recorded, and the final gate suite passed.
 - [ ] `EP-M5` documentation, decision record, and delivery closure; roadmap
-  1.1.1 ticked.
+  1.1.1 ticked. ADR, documentation, and the final gate run are complete. Pull
+  request delivery is pending, and the roadmap checkbox is intentionally
+  withheld until the owner confirms the CodeScene project exclusion.
 
 ## Surprises & discoveries
 
@@ -338,6 +352,82 @@ another.
   can pass while untracked and fail once committed. Evidence: the first draft
   of this plan passed, then failed on a hyphenated word after `git add`.
   Impact: stage new files before running the spelling gate.
+- Observation (`EP-M0`): ambient `galen.config` files do change answers.
+  Evidence: with `galen.range.approximation=5` and
+  `galen.spec.global.visibility=false` planted in the working directory, the
+  probe reported range 98 to 102 for `~ 100`, treated an absent element as
+  width 0, and passed `width` for a present but hidden element. Calling
+  `GalenConfig.setProperty` before parsing overrode both decoy values. Impact:
+  the adapter must set every enforced property explicitly after config load,
+  echo the effective values, and run in a fresh directory with an empty
+  `user.home`; a `galen.config` written into the run directory is a second
+  layer, not the only one.
+- Observation (`EP-M0`): the pinned build runs cleanly on JDK 21 and JDK 27.
+  Evidence: both printed fail, pass, pass, fail for widths 239, 240, 720, 721,
+  produced the absent and not-visible messages, read a whole specification
+  through Rhino, and exited 0 with empty standard error. Impact: D2's runtime
+  choice stands.
+- Observation (`EP-M0`): the resolved closure is 38 jars, about 15 MiB.
+  Evidence: `dependency:copy-dependencies` output; `dependency:tree` shows no
+  version ranges. Impact: the class-path digest and `SHA256SUMS` cover 38 files.
+- Observation: Maven 3.9's trusted-checksum support can verify every resolved
+  artefact, plugins included, through the Resolver post-processor, but it
+  requires a recorded summary file tied to the local-repository layout. Impact:
+  the project keeps pinned plugin versions and verifies only the run-time class
+  path in Rust; the residual plugin risk is stated in the decision record, as
+  D17 anticipated.
+- Observation: CodeScene exclusions are a project setting under
+  "Exclusions & Filters", not a committed repository file; "Exclude content"
+  matches the whole path. Impact: `AC-codescene` needs the owner to enter
+  `tests/conformance/corpus/**` as excluded content, or to confirm an
+  equivalent project-level setting. A `.codescene` rule file cannot satisfy the
+  requirement by itself.
+- Observation: the pinned oracle confirmed the predicted parsing quirks.
+  Evidence: `width > 100` parses without `px`, `width abc100 px` parses as
+  exact 100, `width -10 to 10 px` parses between -10 and 10, and `visible 123`
+  is rejected with "This spec doesn't take any arguments". Impact: these are
+  recorded as the four `quirk` cases.
+- Observation: Galen's original text is needed to distinguish `~ n` from a
+  computed inclusive range. Evidence: `Range` stores `~ 100` as `98 to 102`
+  with type `BETWEEN`, so the adapter inspects the range text after the spec
+  keyword. Impact: the normalized structure keeps the `approximate` form
+  without changing the bounds Galen computed.
+- Observation: inconsistent indentation is rejected, but unusual consistent
+  indentation is accepted. Evidence: a child indented two spaces under a
+  four-space parent was rejected at line 7 ("Inconsistent indentation"), while
+  a uniformly two-space section body was read normally. Impact: the
+  page-structure corpus uses a genuinely inconsistent source for its rejection
+  case.
+- Observation: the implementation exceeds the code-size tolerance. Evidence:
+  about 6,300 lines of Rust including tests, about 730 of Java, and the
+  Makefile and feature file, against a 2,700-line code budget. The estimate
+  assumed thirteen modules; the required tables, property tests, corpus
+  integrity cases, behavioural scenarios, and the Java page double each add
+  real code. The 400-line file rule forced further splitting into `query`,
+  `answer`, `prediction`, `corpus_check`, `run_dir`, `witness`, and separate
+  test modules. Impact: recorded as an exception trigger for owner review, not
+  silently re-based. The test-data budget is respected at about 580 lines.
+- Observation: the oracle answered all 64 planned cases exactly as predicted
+  on the first full probe. Evidence: a Python check built one request from the
+  full scratch corpus, ran the adapter, and compared acceptance, structures,
+  and semantic verdicts: zero mismatches, two unmodelled decimal cases. Impact:
+  predictions were not adjusted to the oracle.
+- Observation: the changed-file budget was crossed by one file at the end.
+  Evidence: 56 non-generated, non-ExecPlan files against a 55-file trigger. The
+  400-line rule forced the comparison tests out of `compare.rs` into
+  `compare_tests.rs` after a Clippy repair pushed the combined file to 409
+  lines. Impact: recorded as an exception trigger for owner review, not
+  silently re-based; the code-budget exception already required that review.
+- Observation: Clippy's pedantic `doc_markdown` treats proper nouns such as
+  `Galen`, `Java`, and `JSON` as code unless they are declared valid
+  identifiers. Impact: `clippy.toml` gained a narrow `doc-valid-idents` list
+  ending in `..`, which extends rather than replaces Clippy's defaults. This
+  configures the lint's own vocabulary; it does not suppress it.
+- Observation: a seal over only case and expected files would not catch a
+  changed adapter or jar list without Java. Impact: the manifest now also
+  records the adapter-source and `SHA256SUMS` digests, and the Java-free corpus
+  loader recomputes both. A change to either without re-recording fails
+  `make test`; the live tier still verifies the jars themselves.
 
 ## Decision log
 
@@ -490,9 +580,78 @@ another.
 
 ## Outcomes & retrospective
 
-Not yet started. At completion this section will compare the result with the
-purpose above, list every discovery reconciled with the documents in
-`Conformance basis`, and record lessons for task 1.1.2.
+Implementation status (2026-12-09): complete locally; pull-request delivery is
+the only remaining step in this record. The harness, Java adapter, pin
+verification, 64-case corpus, acceptance evidence, behavioural scenarios, and
+documentation are implemented. The recorded tier replays every answer without
+Java, the live tier re-asks every case with no drift, recording is
+deterministic, and the full eleven-gate commit suite passes on the final tree.
+`AC-codescene` remains an owner action: CodeScene exclusions are a project
+setting, so `tests/conformance/corpus/**` must be entered under "Exclusions &
+Filters". The roadmap checkbox stays unticked until that is confirmed.
+
+### Result against the purpose
+
+The harness now answers all three questions the plan set. The recorded tier
+replays 64 committed answers without Java; the reference candidate built from
+the authors' predictions agrees with every one, and every required partition
+has an eligible case. The live tier re-asks all 64 questions of the pinned
+Galen 2.4.4 build on OpenJDK 21 and reports no drift. The negative controls
+have exact footprints: the exclusive-upper mutant disagrees only where an
+inclusive upper bound is met (including `dim-width-range-720`), the
+exclusive-lower mutant only at inclusive lower bounds, the accept-everything
+candidate only on rejected sources, and the flipped-flag candidate only on
+accepted dimensions with an upper bound. A seeded classifier fault that maps a
+non-zero exit to a rejection is caught by the exit-status table. A hand edit of
+one observation is caught by the seal even before the semantic checks.
+
+### Evidence
+
+- Final commit-gate run (2026-12-09, HEAD `ec557f8` plus the staged tree):
+  `make check-fmt`, `make lint`, `make typecheck`, `make test`, `make test-ui`,
+  `make test-workflow-contracts`, `make spelling`, `make markdownlint`,
+  `make nixie`, `make audit`, and `make rust-audit` all exited 0. Logs are under
+  `/tmp/*-gallus-1-1-1-galen-core-v1-oracle-harness-and-corpus.out`.
+- `make test` ran 91 tests: 91 passed, 7 skipped (the ignored `live::` and
+  `record::` tests); the all-feature doctest run passed.
+- `make oracle-verify` ran 6 live tests: all passed. They re-asked every case,
+  confirmed reverse-order agreement, reported `oracle_timeout` at a
+  one-millisecond deadline, reported `pin_mismatch` for an in-memory manifest
+  change, and reported `oracle_unavailable` for a missing Java program.
+- `make oracle-record` recorded all 64 cases from the pinned Galen 2.4.4 build
+  on OpenJDK 21.0.13.1 and wrote four expected files plus `manifest.json`. A
+  second run passed and left the corpus unchanged.
+- Cross-runtime: identical 130 response lines on JDK 21 and JDK 27 apart from
+  the informational runtime header fields. Reverse query order: zero
+  differences across the 64 answers.
+- Seal: a temporary edit of `dim-width-range-720`'s observation made the
+  recorded tier fail with `BrokenSeal` naming `cases/dimension-semantics.json`;
+  the edit was reverted.
+- Seeded classifier fault: mapping a non-zero exit to a rejected answer made
+  the exit-status test fail on the exit-137 and signalled rows; the fault was
+  reverted.
+
+### Lessons for task 1.1.2
+
+- Model Galen's fixed-point comparison, not an idealized one: bounds are
+  decimal strings plus precision, and Galen scales a double and truncates
+  toward zero.
+- Reuse the witness catalogue and the `at_upper`/`at_lower` controls; they
+  distinguish a plausible exclusive-bound implementation at a single point.
+- The page double is deliberately narrow. Add a capability to the adapter
+  before adding a feature that needs it, and classify an unsupported operation
+  as a harness outcome, not a rejection.
+- The four recorded quirks are Galen behaviour, not profile promises; do not
+  let a later parser treat them as admitted syntax.
+
+Measured against `dde1d47` (excluding this plan and generated files): 56
+changed files, about 582 lines of hand-authored test data, about 212 lines of
+configuration (including `clippy.toml`), and about 473 lines of documentation.
+The test data, configuration, and documentation budgets are respected. Files
+are one over the 55-file trigger: the 400-line rule forced the comparison tests
+into their own `compare_tests.rs` during lint repair. Code is about 7,726 net
+lines, well above the 2,700-line tolerance. Both exceptions and the
+owner-review note are recorded under `Surprises & discoveries`.
 
 ## Context and orientation
 
@@ -1625,6 +1784,108 @@ Implementation evidence (probe transcript, red and green runs, the seeded
 fault, checksum creation, determinism checks, live verification) is appended
 here by milestone.
 
+### `EP-M0` probe transcript (2026-12-08)
+
+A throwaway Maven project under `target/galen-oracle-probe/` declared
+`com.galenframework:galen-core:2.4.4`, compiled release 17, and constructed a
+page double with one object. It was run from an empty working directory with
+`env -i`, `-Djava.awt.headless=true`, and `-Duser.home` pointing at an empty
+directory.
+
+```plaintext
+JDK 21.0.13.1, clean directories:
+  width-239=FAIL "object" width is 239px which is not in range of 240 to 720px
+  width-240=PASS
+  width-720=PASS
+  width-721=FAIL "object" width is 721px which is not in range of 240 to 720px
+  width-absent=FAIL "object" is absent on page
+  width-hidden=FAIL "object" is not visible on page
+  visible-present=PASS
+  visible-absent=FAIL "object" is absent on page
+  visible-hidden=FAIL "object" is not visible on page
+  approx2-97=FAIL ... range of 98 to 102px; approx2-98=PASS
+  approx5-95=PASS; approx5-94=FAIL ... range of 95 to 105px
+  whole specification: section=Main section; object=object; spec=visible;
+  spec=width 240 to 720 px
+  exit=0, standard error empty
+
+JDK 27.0.1.1, clean directories: byte-for-byte identical answer lines apart
+from java.version, exit=0, standard error empty.
+
+JDK 27 with decoy galen.config in the run directory (approximation 5,
+visibility false) and .galen.config in user.home (approximation 7):
+  range.approximation=5, visibility=false
+  width-absent=FAIL "object" width is 0px which is not in range of 240 to 720px
+  width-hidden=PASS
+  explicit GalenConfig.setProperty reinstated approximation 2 for the later
+  checks. This proved both that ambient configuration changes semantics and
+  that an explicit property write neutralizes it.
+```
+
+Resolved closure: 38 jars, 15 MiB; no version ranges in `dependency:tree`. The
+probe was then deleted from the working tree; nothing from it is tracked.
+
+### Pin creation (2026-12-09)
+
+`make oracle-build` resolved the committed closure into
+`target/galen-oracle/lib/` (38 jars). `tools/galen-oracle/SHA256SUMS` was
+generated from that directory, sorted by file name. The reviewed
+`galen-core-2.4.4.jar` digest is
+`c74839260840a66b0aaaa16749e907b18f8b886a00a05836a90b8023fac589a2`; its SHA-1,
+`ad44db6b2278cea05795e3470d4a699db9d2914c`, equals the checksum Maven Central
+publishes beside the artefact and that `--strict-checksums` verified during
+resolution. The full corpus is 64 cases: 25 syntax (21 core, 4 quirk), 35
+validation (33 modelled, 2 unmodelled), and 4 page-structure cases.
+
+### Implementation evidence (2026-12-09)
+
+- `cargo check --test conformance` passed cleanly after the module splits. The
+  conformance test binary compiles with no warnings under the development flags.
+- `make oracle-record` recorded all 64 cases from the pinned Galen 2.4.4 build
+  on OpenJDK 21.0.13.1 and wrote four expected files plus `manifest.json`. The
+  recorder's one test passed. A second `make oracle-record` passed and left
+  `git status --short tests/conformance/corpus` with no unstaged change, so
+  recording is deterministic.
+- `make test` ran 91 tests: 91 passed, 7 skipped (the ignored `live::` and
+  `record::` tests), and the all-feature doctest run passed. Snapshots for the
+  agreement report, the exclusive-upper report, the central width structure,
+  and the report unit test were reviewed and accepted.
+- `make oracle-verify` ran 6 live tests: all passed. They re-asked every case,
+  confirmed reverse-order agreement, reported `oracle_timeout` at a
+  one-millisecond deadline, reported `pin_mismatch` for an in-memory manifest
+  change, and reported `oracle_unavailable` for a missing Java program.
+- Seed demonstration: a temporary edit of `dim-width-range-720`'s observation
+  to width 721 made the recorded tier fail with
+  `BrokenSeal { path: "cases/dimension-semantics.json", recorded: "03fd6467…",
+  actual: "9aec49fa…" }`.
+  The edit was reverted with `git checkout --`.
+- Seeded classifier fault: mapping a non-zero exit to a rejected answer made
+  `classify_tests::a_non_zero_exit_never_yields_an_answer` fail on the exit-137
+  and signalled rows with
+  `expected oracle_crash, got Ok(BatchAnswers { … Rejected … })`. The fault was
+  reverted; the test and source are intact.
+
+### Determinism checks (2026-12-09)
+
+- Query order: the full 64-case batch was answered in file order and in reverse
+  order through the adapter. The per-identifier answer maps were identical;
+  there were zero differences.
+- Runtime: the same batch was answered by JDK 21.0.13.1 and JDK 27.0.1.1 with
+  the same explicit flags. The 130 response lines were identical apart from the
+  header's informational `java_feature`, `java_version`, and `java_vendor`
+  fields; standard error was empty in both runs.
+
+### Full-corpus prediction probe (2026-12-09)
+
+Before the Rust recorder existed, the planned 64 cases were copied to a scratch
+directory and sent to the rebuilt adapter in one batch. A Python comparison
+checked every accepted syntax structure, every rejection, and every modelled
+semantic verdict against the author's prediction and the integer reference
+model. It reported zero mismatches and two unmodelled decimal cases. The
+adapter header echoed `java_vendor: Red Hat, Inc.`, the enforced properties,
+`en_GB`, `UTC`, and `UTF-8`; standard error was empty. The scratch copy was
+deleted; the committed cases were not adjusted to the oracle.
+
 ## Interfaces and dependencies
 
 Development dependencies to add to `Cargo.toml` under `[dev-dependencies]`,
@@ -1775,3 +2036,6 @@ fields deliberately mirror the illustrative `gallus.ir/1` range in
   CodeScene and kept in CodeRabbit review (decision D19), with a step in
   `EP-M2`, the acceptance item `AC-codescene`, and an owner action if the
   exclusion is a project setting. No other scope changed.
+- 2026-12-09: Implementation complete. Recorded and live evidence, the final
+  eleven-gate run, and the two tolerance exceptions are recorded. No scope
+  changed.

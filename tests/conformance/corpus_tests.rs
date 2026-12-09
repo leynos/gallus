@@ -1,0 +1,213 @@
+//! Integrity tests over small tampered copies of the committed corpus.
+//!
+//! Each test breaks exactly one integrity rule, re-seals the copy where the
+//! rule is not the seal itself, and expects the loader to name that rule. The
+//! seal is a second, independent barrier: a hand edit without re-sealing must
+//! fail even before the semantic checks run.
+
+use std::error::Error;
+
+use camino::Utf8PathBuf;
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::{
+    corpus::{Corpus, CorpusError},
+    test_support::{
+        case_id,
+        copy_corpus_to,
+        edit_cases,
+        edit_expected,
+        find_case,
+        required,
+        reseal,
+    },
+};
+
+fn object_mut(value: &mut Value) -> &mut serde_json::Map<String, Value> {
+    let Some(object) = value.as_object_mut() else {
+        panic!("expected a JSON object");
+    };
+    object
+}
+
+fn observation_area_mut(case: &mut Value) -> &mut serde_json::Map<String, Value> {
+    let Some(area) = case
+        .get_mut("query")
+        .and_then(|query| query.get_mut("observation"))
+        .and_then(|observation| observation.get_mut("area"))
+    else {
+        panic!("observation should have an area");
+    };
+    object_mut(area)
+}
+
+fn origin_mut(case: &mut Value) -> &mut serde_json::Map<String, Value> {
+    let Some(origin) = case.get_mut("origin") else {
+        panic!("case should have an origin");
+    };
+    object_mut(origin)
+}
+
+fn first_record(records: &[Value]) -> Value {
+    let Some(record) = records.first().cloned() else {
+        panic!("expected a non-empty array");
+    };
+    record
+}
+
+fn copy_corpus() -> Result<(TempDir, Utf8PathBuf), Box<dyn Error>> {
+    let temp = TempDir::new()?;
+    let target = Utf8PathBuf::try_from(temp.path().join("corpus"))?;
+    copy_corpus_to(&target)?;
+    Ok((temp, target))
+}
+
+fn expect_error(root: &camino::Utf8Path) -> CorpusError {
+    match Corpus::load(root) {
+        Ok(_) => panic!("the tampered corpus should not load"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn a_case_edited_without_resealing_breaks_the_seal() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+        let case = find_case(cases, "dim-width-between");
+        object_mut(case).insert(
+            "tags".to_owned(),
+            Value::Array(vec![Value::String("edited".to_owned())]),
+        );
+    }));
+    match expect_error(&root) {
+        CorpusError::BrokenSeal { path, .. } => {
+            assert_eq!(
+                path, "cases/dimension-syntax.json",
+                "the broken seal should name the edited case file"
+            );
+        }
+        other => panic!("expected broken seal, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_expected_file_edited_without_resealing_breaks_the_seal() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_expected(&root, "dimension-syntax.json", |records| {
+        records.pop();
+    }));
+    match expect_error(&root) {
+        CorpusError::BrokenSeal { path, .. } => {
+            assert_eq!(
+                path, "expected/dimension-syntax.json",
+                "the broken seal should name the edited expected file"
+            );
+        }
+        other => panic!("expected broken seal, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_observation_changed_after_recording_breaks_the_query_digest() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-semantics.json", |cases| {
+        let case = find_case(cases, "dim-width-range-720");
+        observation_area_mut(case).insert("width".to_owned(), Value::from(721));
+    }));
+    required(reseal(&root));
+    match expect_error(&root) {
+        CorpusError::QueryDigestMismatch(id) => {
+            assert_eq!(
+                id.as_str(),
+                "dim-width-range-720",
+                "the mismatched record should name the changed case"
+            );
+        }
+        other => panic!("expected a query digest mismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_duplicate_identifier_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+        let duplicate = find_case(cases, "dim-width-between").clone();
+        cases.push(duplicate);
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::DuplicateCase(_)),
+        "a duplicate identifier should be named"
+    );
+}
+
+#[test]
+fn a_missing_expected_record_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_expected(&root, "dimension-syntax.json", |records| {
+        records.retain(|record| case_id(record) != "dim-width-between");
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::MissingExpected(_)),
+        "a missing expected record should be named"
+    );
+}
+
+#[test]
+fn an_orphan_expected_record_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_expected(&root, "dimension-syntax.json", |records| {
+        let mut orphan = first_record(records);
+        object_mut(&mut orphan).insert("id".to_owned(), Value::String("orphan-case".to_owned()));
+        records.push(orphan);
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::OrphanExpected(_)),
+        "an orphan expected record should be named"
+    );
+}
+
+#[test]
+fn a_case_without_a_licence_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+        let case = find_case(cases, "dim-width-between");
+        object_mut(case).insert("licence".to_owned(), Value::String(String::new()));
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::MissingLicence(_)),
+        "a missing licence should be named"
+    );
+}
+
+#[test]
+fn an_upstream_case_without_a_meaningful_origin_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+        let case = find_case(cases, "dim-upstream-width-exact");
+        origin_mut(case).insert("changes".to_owned(), Value::String(String::new()));
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::MissingOrigin(_)),
+        "an empty origin statement should be named"
+    );
+}
+
+#[test]
+fn a_core_case_without_a_prediction_is_rejected() {
+    let (_temp, root) = required(copy_corpus());
+    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+        let case = find_case(cases, "dim-width-between");
+        object_mut(case).remove("prediction");
+    }));
+    required(reseal(&root));
+    assert!(
+        matches!(expect_error(&root), CorpusError::MissingPrediction(_)),
+        "a core case without a prediction should be named"
+    );
+}

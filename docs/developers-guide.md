@@ -104,6 +104,77 @@ no test pins the block's text.
 Install `clang`, `lld`, `mold`, `python3`, and `cargo-audit` before running the
 full generated workflow locally on Linux.
 
+## Galen oracle harness
+
+The conformance harness lives in the integration-test binary
+`tests/conformance/`. It compares a candidate implementation with the pinned
+Galen build. The recorded tier replays committed answers and runs inside
+`make test` without Java. The live tier asks the pinned build and runs only
+through `make oracle-verify` or `make oracle-record`. The full rationale is in
+[ADR 0001](adrs/adr-0001-galen-oracle-harness.md).
+
+### Prerequisites
+
+The live tier needs a JDK of feature release 21 and Maven 3.9 on the host, and
+network access to Maven Central on first use. Java and Maven are development
+dependencies: nothing under `src/` uses them, and `make test`, `make lint`,
+`make typecheck`, and `make check-fmt` pass without a JDK. JDK 27 is the first
+contingency if JDK 21 misbehaves; a Java 8 container is the documented
+fallback. A runtime change is a reviewed change to the manifest and this guide.
+
+### Targets
+
+- `make oracle-build` resolves the committed dependency closure, compiles the
+  adapter under `tools/galen-oracle/`, copies every jar into
+  `target/galen-oracle/lib/`, and writes
+  `target/galen-oracle/installation.json`. Maven runs with a cleared
+  environment, committed `settings.xml` as both user and global settings, and
+  `--strict-checksums`.
+- `make oracle-record` asks the pinned build every corpus question and writes
+  `expected/` and the manifest seal. It is the only writer of those files.
+- `make oracle-verify` asks the pinned build every question again and reports
+  any difference from the committed answers. It never writes.
+
+Run `make oracle-verify` after changing any corpus case, the expected files,
+the Java adapter, the pinned artefacts, or the enforced configuration. The seal
+catches most staleness in ordinary gates without Java; the live tier is what
+re-establishes that the recorded answers are still Galen's answers.
+
+### Adding a case
+
+Add the case to `tests/conformance/corpus/galen-core-v1/cases/`, state its
+origin and licence, and write its author's prediction before consulting the
+oracle. Run `make oracle-record`, then `make test` and `make oracle-verify`.
+When a prediction and the oracle disagree, correct the prediction or reclassify
+the case as a quirk with a reason; never edit an expected file or the seal by
+hand. The corpus README records the schema and the witness classes.
+
+### Updating the pin
+
+Changing the Galen pin means changing the artefact coordinates, rebuilding,
+regenerating `tools/galen-oracle/SHA256SUMS` from the reviewed class path,
+re-recording the corpus, and recording the new enforced identity in the
+manifest and the decision record. Treat the first `SHA256SUMS` for a new pin as
+a reviewed step: confirm the published checksum of `galen-core` before trusting
+the generated file.
+
+### Snapshots
+
+The report and the central normalized structure use `insta`. Inspect a generated
+`.snap.new` before accepting it; run `cargo insta review` where `cargo-insta`
+is installed, or rename the file after inspection. Never accept a snapshot
+without confirming that the change is a real contract change.
+
+### Reuse policy
+
+The conformance test binary owns the harness types. The recorded and Java
+adapters are the only implementations of the oracle port; the prediction-backed
+candidates are the only implementations of the candidate port until roadmap
+1.1.2 adds one backed by the production parser and evaluator. Nothing outside
+`tests/conformance/` parses expected files or reimplements classification. A
+second consumer means promoting the harness under the abstraction policy in
+`AGENTS.md`, not copying it.
+
 ## Release workflow
 
 Application projects render `.github/workflows/release.yml`. A tag push matching

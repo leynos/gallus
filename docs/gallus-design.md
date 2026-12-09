@@ -311,7 +311,11 @@ first. Required word spacing avoids accidentally recognizing `width240px`.
 Develop the full recovered grammar alongside positive, negative, and ambiguous
 examples from Galen. Record each mismatch as a minimized corpus case. The PEG
 is an executable syntax reference when its recognizer is available, not an
-invented language specification that overrides Galen's behaviour.
+invented language specification that overrides Galen's behaviour. The
+`galen-core-v1` seed corpus records Galen quirks outside this illustrative
+grammar, such as a missing `px` after `>` and text before the first digit, as
+`quirk` cases. They are reported separately and do not change the grammar or
+the profile.
 
 ### 5.3. Logos, Chumsky, and embedded languages
 
@@ -409,11 +413,16 @@ it does not create an atomic snapshot of arbitrary page JavaScript.
 ### 7.1. Two independent oracle questions
 
 Pin Galen to `6c7dc1f11d097e6aa49c45d6a77ee688741657a4` for the initial
-harness.[^3][^7] Record the Java runtime, dependency lock or resolved
-dependency manifest, configuration, locale, properties, section filters, and
-adapter revision. Update the pin only through a reviewed corpus change. Java is
-a development dependency for oracle execution, not a runtime dependency of the
-normal Python library.
+harness.[^3][^7] The executable form of that pin is
+`com.galenframework:galen-core:2.4.4` from Maven Central: the commit is the
+release plugin's next-iteration step one commit after tag `galen-2.4.4`, and
+the comparison shows only `pom.xml` version fields changed. Record the Java
+runtime, dependency lock or resolved dependency manifest, configuration,
+locale, properties, section filters, and adapter revision. Update the pin only
+through a reviewed corpus change. Java is a development dependency for oracle
+execution, not a runtime dependency of the normal Python library. The harness,
+its two tiers, and the corpus format are recorded in
+[ADR 0001](adrs/adr-0001-galen-oracle-harness.md).
 
 | Oracle                 | Inputs and comparison                                                                                                                                         | Discrepancy it detects                                                                                          |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -450,10 +459,15 @@ Partition by feature and outcome, not just filename. Keep held-out cases that
 implementation agents cannot edit to make their patch pass.
 
 Each corpus record carries source/input hashes, feature tags, environment,
-oracle pin, normalized output, outcome, and provenance. `oracle_timeout`,
-`oracle_crash`, missing dependency, and an unsupported oracle operation are
-inconclusive harness outcomes. They are neither negative syntax examples nor
-proof that Gallus passed. Quarantine unstable inputs with an explanation.
+oracle pin, normalized output, outcome, and provenance. The harness
+distinguishes these inconclusive outcomes: `oracle_unavailable` (no runnable
+Java or oracle build), `oracle_timeout`, `oracle_crash` (the child ended before
+answering), `pin_mismatch` (identity differs from the manifest),
+`oracle_exception` (Galen raised something other than a syntax error),
+`unsupported_operation` (the page double was asked for something it does not
+model), and `protocol_violation` (a response line is not a well-formed answer).
+None is a negative syntax example or proof that Gallus passed. Quarantine
+unstable inputs with an explanation.
 
 An implementation swarm takes one end-to-end feature slice at a time. One agent
 implements the compiler/evaluator path, another generates distinguishing cases,
@@ -838,6 +852,38 @@ missing a code defect. Begin with bounded generated operation sequences, then
 add bounded model checking only if an unresolved concurrency property justifies
 it. Neither a successful test process nor an empty set of eligible fixtures
 discharges an obligation.
+
+### 12.1.1 Carried-forward range proof sketch
+
+The 1.1.1 harness uses a test-only integer model; roadmap 1.1.2 replaces it
+with the production evaluator. The statements below are hypotheses for that
+evaluator's proof obligations, not commitments to a decomposition.
+
+```plaintext
+MODEL   A bound is a pair (value: int, precision: nat) denoting the rational
+        value / 10^precision. A range has optional lower and upper bounds, each
+        inclusive or exclusive.
+REP     The executable bound type refines MODEL: its fields are machine
+        integers, and every operation's result equals the MODEL result
+        provided no intermediate value overflows. No-overflow is an explicit
+        precondition, discharged by a checked constructor.
+SPEC    holds(range, m) == every present bound b satisfies cmp(b, q(m, b)),
+        where q(m, b) is the measurement m scaled by 10^precision(b) and
+        truncated toward zero. Each bound uses its own precision.
+PRE     lo <= hi for a two-bound range; the fate of lo > hi must be decided.
+L-incl  With integer m and precision 0, holds(lo to hi, m) <==>
+        lo <= m && m <= hi.
+L-trunc q is monotone in m, and holds depends on m only through q.
+L-mut   An evaluator differing only by an exclusive upper bound differs from
+        SPEC exactly when q(m, upper) == value(upper).
+L-apx   ~ n with tolerance d equals (n - d) to (n + d), expressed at n's
+        precision.
+```
+
+Galen scales in double-precision floating point before truncating to an `int`,
+so 1.1.2 must first decide from oracle evidence the measurement domain over
+which an exact rational model and Galen's floating computation agree. No
+`assume`, `admit`, or trusted proof body is introduced before that milestone.
 
 Cross-product risks include viewport/DPR, fresh/reset/history modes, presence
 and displayed state, static/dynamic expansion, cancellation phase, and cache

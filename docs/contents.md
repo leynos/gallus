@@ -14,10 +14,18 @@ documentation set.
 - [GIST roadmap](roadmap.md) sequences usable vertical slices with hypotheses,
   acceptance criteria, and dependencies.
 
+## Decision records
+
+- [ADR 0001: Galen oracle harness](adrs/adr-0001-galen-oracle-harness.md)
+  records the pinned oracle, its two tiers, the corpus format, and the outcome
+  classification.
+
 ## Project guides
 
 - [Documentation execution record](execplans/documentation-foundation.md)
   records the initial documentation scope, decisions, and validation limits.
+- [Oracle harness execution plan](execplans/1-1-1-galen-core-v1-oracle-harness-and-corpus.md)
+  records the delivery of the pinned `galen-core-v1` harness and seed corpus.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.
