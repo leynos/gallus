@@ -173,12 +173,16 @@ pub(crate) fn build_directory() -> Utf8PathBuf { repository_root().join("target/
 mod tests {
     //! Recording validation tests.
 
-    use super::{batch_for, ensure_recordable};
+    use camino::Utf8PathBuf;
+    use cap_std::{ambient_authority, fs::Dir};
+    use tempfile::TempDir;
+
+    use super::{batch_for, ensure_recordable, remove_stale_expected};
     use crate::{
         corpus::{CaseSet, default_corpus_root},
         domain::{BatchAnswers, CaseFailure, CaseOutcome, OracleAnswer, SyntaxAnswer},
         structure::NormalizedStructure,
-        test_support::required,
+        test_support::{required, required_context},
     };
 
     fn failed_answers(case_set: &CaseSet) -> BatchAnswers {
@@ -230,6 +234,47 @@ mod tests {
         assert!(
             ensure_recordable(&case_set, &answers).is_ok(),
             "quarantined failures may be recorded"
+        );
+    }
+
+    #[test]
+    fn recording_removes_expected_files_without_a_case_file() {
+        let case_set = required(CaseSet::load(&default_corpus_root()));
+        let temp = required_context(TempDir::new(), "cannot create temp dir");
+        let root = required_context(
+            Utf8PathBuf::try_from(temp.path().to_path_buf()),
+            "temporary path should be UTF-8",
+        );
+        required_context(
+            Dir::create_ambient_dir_all(root.join("expected"), ambient_authority()),
+            "cannot create the expected directory",
+        );
+        let dir = required_context(
+            Dir::open_ambient_dir(&root, ambient_authority()),
+            "cannot open the temporary corpus",
+        );
+        let Some(current) = case_set.case_files.first() else {
+            panic!("the corpus should have a case file");
+        };
+        required_context(
+            dir.write("expected/stale.json", "{}\n"),
+            "cannot write the stale expected file",
+        );
+        required_context(
+            dir.write(format!("expected/{current}"), "{}\n"),
+            "cannot write the current expected file",
+        );
+        required_context(
+            remove_stale_expected(&dir, &case_set),
+            "cannot remove stale expected files",
+        );
+        assert!(
+            !dir.exists("expected/stale.json"),
+            "an expected file without a case file should be removed"
+        );
+        assert!(
+            dir.exists(format!("expected/{current}")),
+            "an expected file with a case file should be kept"
         );
     }
 }

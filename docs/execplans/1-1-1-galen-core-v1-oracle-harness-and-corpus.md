@@ -593,17 +593,18 @@ Filters". The roadmap checkbox stays unticked until that is confirmed.
 ### Result against the purpose
 
 The harness now answers all three questions the plan set. The recorded tier
-replays 65 committed answers without Java; the reference candidate built from
-the authors' predictions agrees with every one, and every required partition
-has an eligible case. The live tier re-asks all 65 questions of the pinned
-Galen 2.4.4 build on OpenJDK 21 and reports no drift. The negative controls
-have exact footprints: the exclusive-upper mutant disagrees only where an
-inclusive upper bound is met (including `dim-width-range-720`), the
-exclusive-lower mutant only at inclusive lower bounds, the accept-everything
-candidate only on rejected sources, and the flipped-flag candidate only on
-accepted dimensions with an upper bound. A seeded classifier fault that maps a
-non-zero exit to a rejection is caught by the exit-status table. A hand edit of
-one observation is caught by the seal even before the semantic checks.
+replays all 65 committed answers without Java; the reference candidate agrees
+with every comparable case (59), while quirks and unmodelled cases are reported
+but not compared, and every required partition has an eligible case. The live
+tier re-asks all 65 questions of the pinned Galen 2.4.4 build on OpenJDK 21 and
+reports no drift. The negative controls have exact footprints: the
+exclusive-upper mutant disagrees only where an inclusive upper bound is met
+(including `dim-width-range-720`), the exclusive-lower mutant only at inclusive
+lower bounds, the accept-everything candidate only on rejected sources, and the
+flipped-flag candidate only on accepted dimensions with an upper bound. A
+seeded classifier fault that maps a non-zero exit to a rejection is caught by
+the exit-status table. A hand edit of one observation is caught by the seal
+even before the semantic checks.
 
 ### Evidence
 
@@ -638,11 +639,11 @@ one observation is caught by the seal even before the semantic checks.
   7/7, and an altered live answer for `syntax-visible-line` with a matching
   updated seal made `live::verify_recorded` fail naming that case; the recorded
   answer was then restored.
-- Red/green evidence is recorded where it occurred: the classifier's
-  missing-symbol first run, the seeded classifier fault, the broken-seal
-  demonstration, and the recorded-tier failure after the adapter digest change.
-  The earlier milestone narrative did not preserve every red command verbatim;
-  that is a documentation limit, not an unverified claim.
+- Red/green evidence: the exact red command output for each milestone was not
+  preserved in this record, so the per-milestone red/green claim is unverified.
+  The later seeded classifier fault, broken-seal demonstration, and
+  recorded-tier failure after the adapter digest change were observed and are
+  recorded above.
 - Seeded classifier fault: mapping a non-zero exit to a rejected answer made
   the exit-status test fail on the exit-137 and signalled rows; the fault was
   reverted.
@@ -1889,11 +1890,11 @@ The assessment remediation below adds one line-mode `visible` case.
   7/7, and an altered live answer for `syntax-visible-line` with a matching
   updated seal made `live::verify_recorded` fail naming that case; the recorded
   answer was then restored.
-- Red/green evidence is recorded where it occurred: the classifier's
-  missing-symbol first run, the seeded classifier fault, the broken-seal
-  demonstration, and the recorded-tier failure after the adapter digest change.
-  The earlier milestone narrative did not preserve every red command verbatim;
-  that is a documentation limit, not an unverified claim.
+- Red/green evidence: the exact red command output for each milestone was not
+  preserved in this record, so the per-milestone red/green claim is unverified.
+  The later seeded classifier fault, broken-seal demonstration, and
+  recorded-tier failure after the adapter digest change were observed and are
+  recorded above.
 - Seeded classifier fault: mapping a non-zero exit to a rejected answer made
   `classify_tests::a_non_zero_exit_never_yields_an_answer` fail on the exit-137
   and signalled rows with

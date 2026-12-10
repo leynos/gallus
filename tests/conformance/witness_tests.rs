@@ -87,6 +87,7 @@ fn first_range<'a>(corpus: &'a Corpus, spec: &str) -> Option<&'a RangeStructure>
     corpus
         .cases
         .iter()
+        .filter(|case| !case.is_excluded())
         .find(|case| match &case.query {
             Query::Validation(query) => query.spec == spec,
             Query::Syntax(_) => false,
@@ -232,5 +233,27 @@ fn removing_the_at_upper_witness_fails_the_partition_check() {
     assert!(
         validate_witnesses(&corpus).is_err(),
         "the witness check must fail when the at-upper witness is removed"
+    );
+}
+
+#[test]
+fn a_quirk_before_core_cases_does_not_skip_the_range_check() {
+    let mut corpus = required(load());
+    corpus
+        .cases
+        .retain(|case| case.id.as_str() != "dim-width-range-720");
+    let Some(template) = corpus.cases.iter().find(|case| {
+        matches!(&case.query, Query::Validation(query) if query.spec == "width 240 to 720 px")
+    }) else {
+        panic!("the corpus should retain a width validation case");
+    };
+    let mut quirk = template.clone();
+    quirk.id = crate::domain::CaseId::new("quirk-before-width-range");
+    quirk.disposition = crate::domain::Disposition::Quirk;
+    quirk.prediction = None;
+    corpus.cases.insert(0, quirk);
+    assert!(
+        validate_witnesses(&corpus).is_err(),
+        "a leading quirk must not hide a missing at-upper witness"
     );
 }
