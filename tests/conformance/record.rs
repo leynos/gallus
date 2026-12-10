@@ -71,13 +71,15 @@ fn ensure_recordable(
         let outcome = answers
             .get(&case.id)
             .ok_or_else(|| missing_answer(&case.id))?;
-        if case.quarantine.is_none() && matches!(outcome, CaseOutcome::Failed(_)) {
+        let is_blocked = match (case.quarantine.is_none(), outcome) {
+            (true, CaseOutcome::Failed(_)) => Some("failed unexpectedly"),
+            (false, CaseOutcome::Answered(_)) => Some("is quarantined but now answers normally"),
+            _ => None,
+        };
+        if let Some(reason) = is_blocked {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!(
-                    "case {} failed unexpectedly while recording: {outcome:?}",
-                    case.id
-                ),
+                format!("case {} {reason} while recording: {outcome:?}", case.id),
             )
             .into());
         }
@@ -174,7 +176,8 @@ mod tests {
     use super::{batch_for, ensure_recordable};
     use crate::{
         corpus::{CaseSet, default_corpus_root},
-        domain::{BatchAnswers, CaseFailure},
+        domain::{BatchAnswers, CaseFailure, CaseOutcome, OracleAnswer, SyntaxAnswer},
+        structure::NormalizedStructure,
         test_support::required,
     };
 
@@ -195,6 +198,25 @@ mod tests {
         assert!(
             ensure_recordable(&case_set, &answers).is_err(),
             "an unquarantined case failure must stop recording"
+        );
+    }
+
+    #[test]
+    fn a_quarantined_case_that_answers_normally_blocks_recording() {
+        let mut case_set = required(CaseSet::load(&default_corpus_root()));
+        let Some(quarantined) = case_set.cases.first_mut() else {
+            panic!("the corpus should have a case");
+        };
+        quarantined.quarantine = Some("under investigation".to_owned());
+        let batch = required(batch_for(&case_set.cases));
+        let answers = BatchAnswers::build(&batch, |_| {
+            CaseOutcome::Answered(OracleAnswer::Syntax(SyntaxAnswer::Accepted {
+                structure: NormalizedStructure::Visible,
+            }))
+        });
+        assert!(
+            ensure_recordable(&case_set, &answers).is_err(),
+            "a quarantined case that answers normally must stop recording"
         );
     }
 
