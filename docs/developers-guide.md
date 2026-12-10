@@ -133,14 +133,18 @@ fallback. A runtime change is a reviewed change to the manifest and this guide.
 - `make oracle-record` asks the pinned build every corpus question and writes
   `expected/` and the manifest seal. It is the only writer of those files.
 - `make oracle-verify` asks the pinned build every question again and reports
-  any difference from the committed answers. It never writes.
+  any difference from the committed answers. It does not write the corpus or
+  expected files; it runs `oracle-build`, which rebuilds `target/galen-oracle/`
+  and rewrites `installation.json`.
 
 The oracle targets accept `JAVA` (default `java`; `make oracle-build` records
-its resolved absolute path) and `MVN` (default `mvn`). Only the default
-`tools/galen-oracle` adapter directory is supported. The ignored live and
-record tests run in the serialized `oracle-live` nextest group. When nextest is
-absent, the `cargo test` fallback selects the same tests by name and passes
-`--test-threads=1` for the live tier.
+its resolved absolute path) and `MVN` (default `mvn`). The selected JDK must be
+JDK 21: `oracle-build` clears `JAVA_HOME`, so the JDK's `bin` directory must
+precede any other Java installation on `PATH` for Maven's compilation. Only the
+default `tools/galen-oracle` adapter directory is supported. The ignored live
+and record tests run in the serialized `oracle-live` nextest group. When
+nextest is absent, the `cargo test` fallback selects the same tests by name and
+passes `--test-threads=1` for the live tier.
 
 Run `make oracle-verify` after changing any corpus case, the expected files,
 the Java adapter, the pinned artefacts, or the enforced configuration. The seal
@@ -158,7 +162,9 @@ hand. The corpus README records the schema and the witness classes.
 
 ### Updating the pin
 
-Changing the Galen pin means changing the artefact coordinates, rebuilding,
+Changing the Galen pin means updating `GALEN_COMMIT`, `GALEN_ARTIFACT`, and
+`GALEN_VERSION` in `tests/conformance/manifest.rs` and `GALEN_VERSION` in
+`tools/galen-oracle/src/main/java/gallus/oracle/Protocol.java`, rebuilding,
 regenerating `tools/galen-oracle/SHA256SUMS` from the reviewed class path,
 re-recording the corpus, and recording the new enforced identity in the
 manifest and the decision record. Treat the first `SHA256SUMS` for a new pin as
