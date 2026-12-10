@@ -8,7 +8,7 @@
     "galen_version": "2.4.4",
     "java_feature": 21,
     "classpath_sha256": "6911f435726b858e67746a87745fcce51e613cdf2718ce3558c416f2a1934cfa",
-    "adapter_sha256": "560c27c99800f2d2d7afe4d135d88be8514f9c1a0202aa2e7be99d3396de249c",
+    "adapter_sha256": "f80208a7f98e182e6b2fa69b75ca8cf894a402f179990e3e64274ff9dbf6f226",
     "sha256sums_sha256": "8111babc76a7e0931839d4b4319c1ce5182e4171fa54ab9a3096ae184984ad34",
     "properties": {
       "galen.range.approximation": "2",
