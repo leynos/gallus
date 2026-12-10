@@ -48,7 +48,6 @@ TEST_CMD := $(if $(shell RUSTUP_AUTO_INSTALL=0 $(CARGO) nextest --version 2>/dev
 # spells the same selectors as test-name arguments.
 ORACLE_RECORD_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(=record::write_expected)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored record::write_expected)
 ORACLE_VERIFY_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(/^live::/)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored --test-threads=1 live::)
-GALEN_ORACLE_DIR ?= tools/galen-oracle
 JAVA ?= java
 MVN ?= mvn
 # `cargo test` has no profiles. Under nextest, the `ui` profile carries the
@@ -209,15 +208,16 @@ lint: check-build-tools lint-yaml lint-actions lint-shell ## Run Clippy with war
 oracle-build: ## Build the pinned Galen oracle adapter (development only)
 	@set -euo pipefail; \
 	env -i PATH="$$PATH" HOME="$$HOME" $(MVN) -q \
-	  -f $(GALEN_ORACLE_DIR)/pom.xml \
-	  -s $(GALEN_ORACLE_DIR)/settings.xml \
-	  -gs $(GALEN_ORACLE_DIR)/settings.xml \
+	  -f tools/galen-oracle/pom.xml \
+	  -s tools/galen-oracle/settings.xml \
+	  -gs tools/galen-oracle/settings.xml \
 	  --strict-checksums clean compile dependency:copy-dependencies; \
-	java_path="$$(command -v $(JAVA))"; \
+	java_path="$$(command -v $(JAVA) 2>/dev/null || true)"; \
 	if [ -z "$$java_path" ]; then \
 	  echo "Java is required to run the oracle; install a JDK of feature release 21" >&2; \
 	  exit 1; \
 	fi; \
+	java_path="$$(realpath "$$java_path")"; \
 	printf '{"java":"%s","build_dir":"%s"}\n' "$$java_path" "$(abspath target/galen-oracle)" \
 	  > target/galen-oracle/installation.json
 

@@ -15,9 +15,10 @@ import java.util.TimeZone;
  * Entry point for one oracle batch.
  *
  * <p>Reads the request, enforces the protocol, writes the header and one answer
- * per query through {@link Protocol.Writer}, and reports failures only through
- * the JSON Lines protocol. A non-zero exit means the harness could not obtain
- * answers at all.
+ * per query through {@link Protocol.Writer}. JSON Lines reports per-query
+ * failures; request-reading and response-writing failures go to standard error
+ * and may exit without a JSON failure record. A non-zero exit means the harness
+ * could not obtain answers at all.
  */
 public final class Main {
 
