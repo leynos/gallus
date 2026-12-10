@@ -37,23 +37,47 @@ fn record_all() -> Result<(), Box<dyn Error>> {
     let oracle = JavaOracle::from_build_dir(&repository, &build_dir, expectation.clone())?;
     let batch = batch_for(&case_set.cases)?;
     let (answers, recorded_header) = oracle.answer_with_header(&batch)?;
-    ensure_recordable(&case_set, &answers)?;
     let header = recorded_header.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "the adapter response had no valid header, so no runtime can be recorded",
         )
     })?;
+    record_answers(
+        &corpus_root,
+        &case_set,
+        &answers,
+        RecordedIdentity {
+            header: &header,
+            expectation,
+        },
+    )
+}
+
+/// The enforced identity and recorded runtime header for one recording.
+struct RecordedIdentity<'a> {
+    header: &'a crate::classify::Header,
+    expectation: OraclePin,
+}
+
+/// Writes expected files and the manifest for an already-obtained batch.
+fn record_answers(
+    corpus_root: &Utf8Path,
+    case_set: &CaseSet,
+    answers: &crate::domain::BatchAnswers,
+    identity: RecordedIdentity<'_>,
+) -> Result<(), Box<dyn Error>> {
+    ensure_recordable(case_set, answers)?;
     let dir = Dir::open_ambient_dir(corpus_root.as_std_path(), ambient_authority())?;
     dir.create_dir_all("expected")?;
-    remove_stale_expected(&dir, &case_set)?;
-    write_expected_files(&dir, &case_set, &answers)?;
-    let seal = seal_corpus(&dir, &case_set)?;
+    remove_stale_expected(&dir, case_set)?;
+    write_expected_files(&dir, case_set, answers)?;
+    let seal = seal_corpus(&dir, case_set)?;
     let manifest = Manifest {
         format: CORPUS_FORMAT.to_owned(),
         profile: PROFILE.to_owned(),
-        oracle: expectation,
-        runtime: RuntimeInfo::from_header(&header),
+        oracle: identity.expectation,
+        runtime: RuntimeInfo::from_header(identity.header),
         seal,
     };
     dir.write(
@@ -178,13 +202,13 @@ mod tests {
     use cap_std::{ambient_authority, fs::Dir};
     use tempfile::TempDir;
 
-    use super::{batch_for, ensure_recordable, remove_stale_expected, write_expected_files};
+    use super::{batch_for, ensure_recordable, record_answers, remove_stale_expected};
     use crate::{
         corpus::{CaseSet, Corpus, default_corpus_root},
         domain::{BatchAnswers, CaseFailure, CaseOutcome, Oracle, OracleAnswer, SyntaxAnswer},
         recorded::RecordedOracle,
         structure::NormalizedStructure,
-        test_support::{copy_corpus_to, required, required_context, reseal},
+        test_support::{copy_corpus_to, required, required_context},
     };
 
     fn failed_answers(case_set: &CaseSet) -> BatchAnswers {
@@ -304,9 +328,28 @@ mod tests {
         let case_set = required(CaseSet::load(&root));
         let batch = required(batch_for(&case_set.cases));
         let answers = required(RecordedOracle::from_corpus(&source).answer(&batch));
-        required(remove_stale_expected(&dir, &case_set));
-        required(write_expected_files(&dir, &case_set, &answers));
-        required(reseal(&root));
+        let pin = source.manifest.oracle.clone();
+        let header = crate::classify::Header {
+            protocol: pin.protocol.clone(),
+            galen_version: pin.galen_version.clone(),
+            java_feature: pin.java_feature,
+            java_version: source.manifest.runtime.version.clone(),
+            java_vendor: source.manifest.runtime.vendor.clone(),
+            properties: pin.properties.clone(),
+            locale: pin.locale.clone(),
+            time_zone: pin.time_zone.clone(),
+            encoding: pin.encoding.clone(),
+            section_filter: pin.section_filter.clone(),
+        };
+        required(record_answers(
+            &root,
+            &case_set,
+            &answers,
+            super::RecordedIdentity {
+                header: &header,
+                expectation: pin,
+            },
+        ));
         let loaded = required(Corpus::load(&root));
         assert!(
             loaded
