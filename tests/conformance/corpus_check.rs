@@ -12,8 +12,9 @@ use thiserror::Error;
 
 use crate::{
     corpus::{Case, ExpectedRecord, Modelling, Origin},
-    domain::{AnswerKind, CaseId, CaseOutcome, Disposition, Prediction, Query, parse_answer},
+    domain::{AnswerKind, CaseId, CaseOutcome, Disposition, Prediction, Query},
     manifest::sha256_hex,
+    wire::parse_answer,
 };
 
 /// Why the corpus could not be loaded or trusted.

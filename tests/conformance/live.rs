@@ -183,11 +183,11 @@ fn answers_are_single_valued() {
         batch.entries().len(),
         "the live oracle should answer every requested case exactly once"
     );
-    let mut seen = std::collections::BTreeSet::<CaseId>::new();
-    for (id, _) in answers.iter() {
-        assert!(
-            seen.insert(id.clone()),
-            "case {id} appeared twice in the live answer set"
-        );
-    }
+    let requested: std::collections::BTreeSet<&CaseId> =
+        batch.entries().iter().map(|entry| &entry.id).collect();
+    let answered: std::collections::BTreeSet<&CaseId> = answers.iter().map(|(id, _)| id).collect();
+    assert_eq!(
+        answered, requested,
+        "the live answer set should match the requested identifiers"
+    );
 }

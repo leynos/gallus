@@ -135,6 +135,12 @@ fallback. A runtime change is a reviewed change to the manifest and this guide.
 - `make oracle-verify` asks the pinned build every question again and reports
   any difference from the committed answers. It never writes.
 
+The oracle targets accept `GALEN_ORACLE_DIR` (default `tools/galen-oracle`),
+`JAVA` (default `java`), and `MVN` (default `mvn`). The ignored live and record
+tests run in the serialized `oracle-live` nextest group. When nextest is
+absent, the `cargo test` fallback selects the same tests by name and passes
+`--test-threads=1` for the live tier.
+
 Run `make oracle-verify` after changing any corpus case, the expected files,
 the Java adapter, the pinned artefacts, or the enforced configuration. The seal
 catches most staleness in ordinary gates without Java; the live tier is what

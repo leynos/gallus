@@ -23,7 +23,6 @@ pub(crate) use crate::{
         ValidationAnswer,
         WitnessClass,
         outcome_value,
-        parse_answer,
     },
     query::{
         AnswerKind,

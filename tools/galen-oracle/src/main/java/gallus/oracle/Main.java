@@ -11,7 +11,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
-/** Entry point for one oracle batch. */
+/**
+ * Entry point for one oracle batch.
+ *
+ * <p>Reads the request, enforces the protocol, writes the header and one answer
+ * per query through {@link Protocol.Writer}, and reports failures only through
+ * the JSON Lines protocol. A non-zero exit means the harness could not obtain
+ * answers at all.
+ */
 public final class Main {
 
     private static final int EXIT_USAGE = 2;

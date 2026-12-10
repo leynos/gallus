@@ -122,6 +122,8 @@ compact and omits build output such as `target/`.
 - `tools/galen-oracle/`: Holds the development-only Java adapter, its Maven
   build and settings, and the checksums of every resolved jar. Nothing here is
   a runtime dependency of the library.
+- `tools/mold/`: Pins the `mold` release version and the checksums the
+  installer verifies.
 - `.yamllint.yml`: Extends the shared estate configuration with local ignores
   only.
 - `.yamllint-estate.yml`: Shared strict yamllint base, copied from the estate

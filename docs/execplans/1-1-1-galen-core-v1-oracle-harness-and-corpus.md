@@ -5,9 +5,10 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: APPROVED for implementation (2026-12-08). Decisions D1, D2, D5, D6, D8,
-and D9 were accepted by the owner on 2026-12-08. The plan itself was approved
-on 2026-12-08 by an explicit instruction to begin implementation. Decision D7
+Status: APPROVED for implementation (2026-12-08); implementation complete and
+in pull-request delivery (2026-12-10). Decisions D1, D2, D5, D6, D8, and D9
+were accepted by the owner on 2026-12-08. The plan itself was approved on
+2026-12-08 by an explicit instruction to begin implementation. Decision D7
 remains a proposed decision record until the owner accepts it.
 
 Branch: `1-1-1-galen-core-v1-oracle-harness-and-corpus`
@@ -639,6 +640,13 @@ even before the semantic checks.
   7/7, and an altered live answer for `syntax-visible-line` with a matching
   updated seal made `live::verify_recorded` fail naming that case; the recorded
   answer was then restored.
+- Pre-merge-check remediation (2026-12-10): the witness range filters excluded
+  cases; the header pin and inconsistent-observation rules have default-tier
+  tests; wire parsing moved to `wire.rs`; the answer-variant and live
+  uniqueness tests were strengthened; Java package and class documentation was
+  added; and the developer guide and repository layout were updated. On this
+  tree `make test` ran 102 tests (102 passed, 8 skipped) and all eleven commit
+  gates pass.
 - Red/green evidence: the exact red command output for each milestone was not
   preserved in this record, so the per-milestone red/green claim is unverified.
   The later seeded classifier fault, broken-seal demonstration, and

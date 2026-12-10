@@ -174,7 +174,7 @@ fn every_classifier_variant_is_reachable() {
         (validation_rejected, crate::domain::AnswerKind::Validation),
     ] {
         assert!(
-            crate::domain::parse_answer(&value, kind).is_ok(),
+            crate::wire::parse_answer(&value, kind).is_ok(),
             "every answer kind should parse"
         );
     }
@@ -184,7 +184,7 @@ fn every_classifier_variant_is_reachable() {
         json!({"kind": "protocol_violation", "detail": "malformed"}),
     ] {
         assert!(
-            crate::domain::parse_answer(&failure, crate::domain::AnswerKind::Syntax).is_ok(),
+            crate::wire::parse_answer(&failure, crate::domain::AnswerKind::Syntax).is_ok(),
             "every case-failure kind should parse"
         );
     }

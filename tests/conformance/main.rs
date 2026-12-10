@@ -47,5 +47,6 @@ mod run_dir;
 mod seal;
 mod structure;
 mod test_support;
+mod wire;
 #[cfg(test)]
 mod witness_tests;

@@ -1,7 +1,5 @@
 //! Witness and availability tests for the reference evaluator.
 
-//! Witness and availability tests for the reference evaluator.
-
 use proptest::prelude::*;
 use rstest::rstest;
 

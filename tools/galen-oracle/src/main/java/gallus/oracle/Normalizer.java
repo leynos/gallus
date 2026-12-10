@@ -17,7 +17,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
-/** Projects Galen's parsed objects into the normalized comparison schema. */
+/**
+ * Projects Galen's parsed objects into the normalized comparison schema.
+ *
+ * <p>{@link Validator} parses questions; this class turns the resulting specs,
+ * ranges, locators, and page sections into the maps {@link Protocol} writes.
+ * Unsupported constructs throw {@link Observations.Unsupported} so the harness
+ * records a harness outcome rather than an answer.
+ */
 public final class Normalizer {
 
     private Normalizer() {

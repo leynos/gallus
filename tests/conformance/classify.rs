@@ -12,14 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::domain::{
-    Batch,
-    BatchAnswers,
-    BatchFailure,
-    CaseFailure,
-    CaseId,
-    CaseOutcome,
-    parse_answer,
+use crate::{
+    domain::{Batch, BatchAnswers, BatchFailure, CaseFailure, CaseId, CaseOutcome},
+    wire::parse_answer,
 };
 
 /// How the child process ended.

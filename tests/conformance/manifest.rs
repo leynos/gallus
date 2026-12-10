@@ -188,3 +188,81 @@ pub(crate) fn aggregate_digest(entries: &[(String, String)]) -> String {
     }
     sha256_hex(input.as_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    //! Header identity tests for the pinned oracle.
+
+    use super::{JAVA_FEATURE_RELEASE, OraclePin};
+    use crate::{classify::Header, domain::BatchFailure};
+
+    fn pin() -> OraclePin {
+        OraclePin::enforced(
+            "class-path".to_owned(),
+            "adapter".to_owned(),
+            "checksums".to_owned(),
+        )
+    }
+
+    fn header(pin: &OraclePin) -> Header {
+        Header {
+            protocol: pin.protocol.clone(),
+            galen_version: pin.galen_version.clone(),
+            java_feature: JAVA_FEATURE_RELEASE,
+            java_version: "21.0.13.1".to_owned(),
+            java_vendor: "Red Hat, Inc.".to_owned(),
+            properties: pin.properties.clone(),
+            locale: pin.locale.clone(),
+            time_zone: pin.time_zone.clone(),
+            encoding: pin.encoding.clone(),
+            section_filter: pin.section_filter.clone(),
+        }
+    }
+
+    #[test]
+    fn a_matching_header_is_accepted() {
+        let pin = pin();
+        assert!(
+            pin.check_header(&header(&pin)).is_ok(),
+            "a header echoing the enforced identity should be accepted"
+        );
+    }
+
+    #[test]
+    fn each_enforced_header_field_is_checked() {
+        let pin = pin();
+        let mut mismatches = Vec::new();
+        let mut protocol = header(&pin);
+        protocol.protocol = "gallus.oracle-protocol/2".to_owned();
+        mismatches.push(("protocol", protocol));
+        let mut galen = header(&pin);
+        galen.galen_version = "2.4.5".to_owned();
+        mismatches.push(("galen version", galen));
+        let mut java = header(&pin);
+        java.java_feature = JAVA_FEATURE_RELEASE + 1;
+        mismatches.push(("Java feature release", java));
+        let mut locale = header(&pin);
+        locale.locale = "en-US".to_owned();
+        mismatches.push(("locale", locale));
+        let mut zone = header(&pin);
+        zone.time_zone = "Europe/London".to_owned();
+        mismatches.push(("time zone", zone));
+        let mut encoding = header(&pin);
+        encoding.encoding = "UTF-16".to_owned();
+        mismatches.push(("encoding", encoding));
+        let mut filter = header(&pin);
+        filter.section_filter = "Main".to_owned();
+        mismatches.push(("section filter", filter));
+        let mut properties = header(&pin);
+        properties
+            .properties
+            .insert("galen.range.approximation".to_owned(), "5".to_owned());
+        mismatches.push(("properties", properties));
+        for (field, header) in mismatches {
+            assert!(
+                matches!(pin.check_header(&header), Err(BatchFailure::PinMismatch(_))),
+                "a {field} mismatch must be a pin mismatch"
+            );
+        }
+    }
+}

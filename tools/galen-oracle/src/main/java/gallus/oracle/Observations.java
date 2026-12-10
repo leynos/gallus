@@ -8,7 +8,15 @@ import com.galenframework.specs.page.Locator;
 import java.awt.image.BufferedImage;
 import java.io.File;
 
-/** Page and element doubles built from one canonical observation. */
+/**
+ * Page and element doubles built from one canonical observation.
+ *
+ * <p>The double models presence, display, and a whole-pixel area for one
+ * object, and throws {@link Unsupported} for lookups it cannot answer honestly
+ * (special objects and unsupported page features). {@link Validator} consumes
+ * it so the pinned build evaluates the declared observation rather than a
+ * browser.
+ */
 public final class Observations {
 
     private Observations() {

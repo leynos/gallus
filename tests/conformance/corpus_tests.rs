@@ -32,6 +32,16 @@ fn object_mut(value: &mut Value) -> &mut serde_json::Map<String, Value> {
     object
 }
 
+fn observation_mut(case: &mut Value) -> &mut serde_json::Map<String, Value> {
+    let Some(observation) = case
+        .get_mut("query")
+        .and_then(|query| query.get_mut("observation"))
+    else {
+        panic!("the case should have an observation");
+    };
+    object_mut(observation)
+}
+
 fn observation_area_mut(case: &mut Value) -> &mut serde_json::Map<String, Value> {
     let Some(area) = case
         .get_mut("query")
@@ -159,6 +169,7 @@ enum Tamper {
     MissingLicence,
     EmptyOrigin,
     MissingPrediction,
+    InconsistentObservation,
 }
 
 #[rstest]
@@ -166,9 +177,14 @@ enum Tamper {
 #[case::missing_licence(Tamper::MissingLicence)]
 #[case::empty_origin(Tamper::EmptyOrigin)]
 #[case::missing_prediction(Tamper::MissingPrediction)]
+#[case::inconsistent_observation(Tamper::InconsistentObservation)]
 fn a_case_rule_violation_is_rejected(copy_corpus: (TempDir, Utf8PathBuf), #[case] tamper: Tamper) {
     let (_temp, root) = copy_corpus;
-    required(edit_cases(&root, "dimension-syntax.json", |cases| {
+    let file = match tamper {
+        Tamper::InconsistentObservation => "visible.json",
+        _ => "dimension-syntax.json",
+    };
+    required(edit_cases(&root, file, |cases| {
         apply_tamper(cases, tamper);
     }));
     required(reseal(&root));
@@ -194,6 +210,10 @@ fn apply_tamper(cases: &mut Vec<Value>, tamper: Tamper) {
             let case = find_case(cases, "dim-width-between");
             object_mut(case).remove("prediction");
         }
+        Tamper::InconsistentObservation => {
+            let case = find_case(cases, "visible-present");
+            observation_mut(case).insert("present".to_owned(), Value::Bool(false));
+        }
     }
 }
 
@@ -204,6 +224,10 @@ fn assert_case_rule_error(tamper: Tamper, error: &CorpusError) {
             | (Tamper::MissingLicence, CorpusError::MissingLicence(_))
             | (Tamper::EmptyOrigin, CorpusError::MissingOrigin(_))
             | (Tamper::MissingPrediction, CorpusError::MissingPrediction(_))
+            | (
+                Tamper::InconsistentObservation,
+                CorpusError::InvalidObservation(_)
+            )
     );
     assert!(matched, "unexpected error for {tamper:?}: {error:?}");
 }

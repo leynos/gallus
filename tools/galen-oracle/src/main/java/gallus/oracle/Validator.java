@@ -17,7 +17,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
-/** Answers syntax and validation queries from the pinned Galen build. */
+/**
+ * Answers syntax and validation queries from the pinned Galen build.
+ *
+ * <p>Parses a specification with Galen's own readers and runs its validators
+ * against the {@link Observations} page double. Normalized structures come from
+ * {@link Normalizer}; failures other than syntax errors are reported as case
+ * failures by {@link Main}.
+ */
 public final class Validator {
 
     private Validator() {

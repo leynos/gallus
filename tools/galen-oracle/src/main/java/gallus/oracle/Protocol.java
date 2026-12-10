@@ -16,7 +16,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Wire request and JSON Lines response for the oracle adapter. */
+/**
+ * Wire request and JSON Lines response for the oracle adapter.
+ *
+ * <p>{@link Main} reads a {@link Request} and writes through {@link Writer};
+ * {@link Validator} and {@link Normalizer} build the answer maps. The Rust
+ * harness parses the same documents in {@code tests/conformance/classify.rs}.
+ */
 public final class Protocol {
 
     public static final String VERSION = "gallus.oracle-protocol/1";
