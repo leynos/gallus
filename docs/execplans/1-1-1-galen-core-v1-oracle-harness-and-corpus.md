@@ -644,9 +644,12 @@ even before the semantic checks.
   cases; the header pin and inconsistent-observation rules have default-tier
   tests; wire parsing moved to `wire.rs`; the answer-variant and live
   uniqueness tests were strengthened; Java package and class documentation was
-  added; and the developer guide and repository layout were updated. On this
-  tree `make test` ran 102 tests (102 passed, 8 skipped) and all eleven commit
-  gates pass.
+  added; and the developer guide and repository layout were updated. The
+  height-range witness regression fails when the exclusion filter is removed
+  (exit 100, naming the missing height at-upper witness), and the rename
+  recording regression loads the resulting corpus and keeps non-JSON expected
+  files. On this tree `make test` ran 103 tests (103 passed, 8 skipped) and all
+  eleven commit gates pass.
 - Red/green evidence: the exact red command output for each milestone was not
   preserved in this record, so the per-milestone red/green claim is unverified.
   The later seeded classifier fault, broken-seal demonstration, and
@@ -1711,9 +1714,10 @@ Acceptance items, each a behaviour a person can observe:
   altered by hand and the seal updated to match, it fails naming that case and
   does not rewrite the file.
 
-Red-Green-Refactor evidence is recorded per milestone in `Artefacts and notes`:
-the red command and its failure, the green run, and the gate run after
-refactoring.
+Red-Green-Refactor evidence was intended to be recorded per milestone in
+`Artefacts and notes`. The exact red commands and failures for each milestone
+were not preserved, so that per-milestone claim is unverified; the seeded
+faults and gate failures recorded elsewhere are the executed evidence.
 
 Quality criteria:
 

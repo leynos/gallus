@@ -95,3 +95,8 @@ fn detail_field(value: &serde_json::Value) -> Result<String, String> {
         .map(str::to_owned)
         .ok_or_else(|| "failure answer has no string detail".to_owned())
 }
+
+/// Serializes a case outcome as one JSON value for a recorded answer.
+pub(crate) fn outcome_value(outcome: &CaseOutcome) -> Result<serde_json::Value, serde_json::Error> {
+    serde_json::to_value(outcome)
+}

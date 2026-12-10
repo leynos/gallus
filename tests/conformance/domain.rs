@@ -22,7 +22,6 @@ pub(crate) use crate::{
         SyntaxAnswer,
         ValidationAnswer,
         WitnessClass,
-        outcome_value,
     },
     query::{
         AnswerKind,

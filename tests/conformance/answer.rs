@@ -281,8 +281,3 @@ impl Prediction {
         }
     }
 }
-
-/// Serializes a case outcome as one JSON value for a recorded answer.
-pub(crate) fn outcome_value(outcome: &CaseOutcome) -> Result<serde_json::Value, serde_json::Error> {
-    serde_json::to_value(outcome)
-}

@@ -13,10 +13,11 @@ use cap_std::{ambient_authority, fs::Dir};
 
 use crate::{
     corpus::{CaseSet, ExpectedRecord, default_corpus_root},
-    domain::{Batch, BatchEntry, BatchFailure, CaseId, CaseOutcome, outcome_value},
+    domain::{Batch, BatchEntry, BatchFailure, CaseId, CaseOutcome},
     java::JavaOracle,
     manifest::{CORPUS_FORMAT, Manifest, OraclePin, PROFILE, RuntimeInfo, sha256_hex},
     pin,
+    wire::outcome_value,
 };
 
 /// Records every case's answer from the pinned Galen build.
@@ -177,12 +178,13 @@ mod tests {
     use cap_std::{ambient_authority, fs::Dir};
     use tempfile::TempDir;
 
-    use super::{batch_for, ensure_recordable, remove_stale_expected};
+    use super::{batch_for, ensure_recordable, remove_stale_expected, write_expected_files};
     use crate::{
-        corpus::{CaseSet, default_corpus_root},
-        domain::{BatchAnswers, CaseFailure, CaseOutcome, OracleAnswer, SyntaxAnswer},
+        corpus::{CaseSet, Corpus, default_corpus_root},
+        domain::{BatchAnswers, CaseFailure, CaseOutcome, Oracle, OracleAnswer, SyntaxAnswer},
+        recorded::RecordedOracle,
         structure::NormalizedStructure,
-        test_support::{required, required_context},
+        test_support::{copy_corpus_to, required, required_context, reseal},
     };
 
     fn failed_answers(case_set: &CaseSet) -> BatchAnswers {
@@ -275,6 +277,55 @@ mod tests {
         assert!(
             dir.exists(format!("expected/{current}")),
             "an expected file with a case file should be kept"
+        );
+    }
+
+    #[test]
+    fn recording_a_renamed_case_keeps_the_expected_set_loadable() {
+        let source = required(Corpus::load(&default_corpus_root()));
+        let temp = required_context(TempDir::new(), "cannot create temp dir");
+        let root = required_context(
+            Utf8PathBuf::try_from(temp.path().to_path_buf()),
+            "temporary path should be UTF-8",
+        );
+        required_context(copy_corpus_to(&root), "cannot copy the corpus");
+        let dir = required_context(
+            Dir::open_ambient_dir(&root, ambient_authority()),
+            "cannot open the copied corpus",
+        );
+        required_context(
+            dir.rename("cases/visible.json", &dir, "cases/visibility.json"),
+            "cannot rename the case file",
+        );
+        required_context(
+            dir.write("expected/notes.txt", "keep me"),
+            "cannot write the non-JSON file",
+        );
+        let case_set = required(CaseSet::load(&root));
+        let batch = required(batch_for(&case_set.cases));
+        let answers = required(RecordedOracle::from_corpus(&source).answer(&batch));
+        required(remove_stale_expected(&dir, &case_set));
+        required(write_expected_files(&dir, &case_set, &answers));
+        required(reseal(&root));
+        let loaded = required(Corpus::load(&root));
+        assert!(
+            loaded
+                .cases
+                .iter()
+                .any(|case| case.id.as_str() == "visible-present"),
+            "the recorded rename should keep every case loadable"
+        );
+        assert!(
+            !dir.exists("expected/visible.json"),
+            "the stale expected file should be removed"
+        );
+        assert!(
+            dir.exists("expected/visibility.json"),
+            "the renamed expected file should be written"
+        );
+        assert!(
+            dir.exists("expected/notes.txt"),
+            "non-JSON files under expected should be kept"
         );
     }
 }
