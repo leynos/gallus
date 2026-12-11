@@ -1,0 +1,36 @@
+{
+  "format": "gallus.oracle-corpus/1",
+  "profile": "galen-core-v1",
+  "oracle": {
+    "galen_commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4",
+    "galen_artifact": "com.galenframework:galen-core:2.4.4",
+    "protocol": "gallus.oracle-protocol/1",
+    "galen_version": "2.4.4",
+    "java_feature": 21,
+    "classpath_sha256": "6911f435726b858e67746a87745fcce51e613cdf2718ce3558c416f2a1934cfa",
+    "adapter_sha256": "f80208a7f98e182e6b2fa69b75ca8cf894a402f179990e3e64274ff9dbf6f226",
+    "sha256sums_sha256": "8111babc76a7e0931839d4b4319c1ce5182e4171fa54ab9a3096ae184984ad34",
+    "properties": {
+      "galen.range.approximation": "2",
+      "galen.spec.global.visibility": "true"
+    },
+    "locale": "en_GB",
+    "time_zone": "UTC",
+    "encoding": "UTF-8",
+    "section_filter": ""
+  },
+  "runtime": {
+    "version": "21.0.13.1",
+    "vendor": "Red Hat, Inc."
+  },
+  "seal": {
+    "cases/dimension-semantics.json": "03fd6467bf71e81e7241fc80206e29d45f03252b4c75ef283d2351afbd7d547a",
+    "cases/dimension-syntax.json": "aad68b1f6e49fc43334b3a9728afbb2d883c44682ad445752fb4378d20189dec",
+    "cases/page-structure.json": "c377e5b9c212e4eaaf076f1979cec16cd2a81378852f00340234f2ea03731ca4",
+    "cases/visible.json": "d7cb263f1cf5d897c7874b4bdae226cb33dbd49241b078025b5177f9be335c8b",
+    "expected/dimension-semantics.json": "ae16bedfa1c3c01688e79f99fe704574093b443eb40a9c80bac7cf34208ab13f",
+    "expected/dimension-syntax.json": "d085e1cc64bc8130284b2fd4376455a2f9ae2bb44484427f4e4f609d7d0ddf3a",
+    "expected/page-structure.json": "dfc99afcde030e9f5f6379bae550d7898d20238e7d0efc3cc4c7da1b002c32f5",
+    "expected/visible.json": "b445b8c9bba98859636954f3d2fa5de7072b33910effce6284cb67db8f276229"
+  }
+}

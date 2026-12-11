@@ -1,0 +1,18 @@
+---
+source: tests/conformance/report_tests.rs
+expression: report.render()
+---
+Conformance report
+  cases: comparable 5, inconclusive 0
+  recognition: 5 of 5
+  rejection: 1 of 1
+  structural: 1 of 1
+  semantic: 3 of 3
+  partition accepted syntax: 1
+  partition rejected syntax: 1
+  partition structure: 1
+  partition passing semantics: 2
+  partition failing semantics: 1
+  partition visible: 1
+  quirk: 0; unmodelled: 0; quarantined: 0
+  no discrepancies

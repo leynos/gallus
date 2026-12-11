@@ -1,0 +1,232 @@
+[
+  {
+    "id": "dim-width-between",
+    "disposition": "core",
+    "tags": ["dimension", "width", "between"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 240 to 720 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-reject-trailing",
+    "disposition": "core",
+    "tags": ["dimension", "width", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 240 to 720 px trailing"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-width-exact",
+    "disposition": "core",
+    "tags": ["dimension", "width", "exact"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 240px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-exact-spaced",
+    "disposition": "core",
+    "tags": ["dimension", "height", "exact"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "height 40 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "height", "form": "exact", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "40", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-height-between",
+    "disposition": "core",
+    "tags": ["dimension", "height", "between"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "height 40 to 80 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "40", "precision": 0, "inclusive": true}, "upper": {"value": "80", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-gt",
+    "disposition": "core",
+    "tags": ["dimension", "width", "greater_than"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width > 100 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "greater_than", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": false}, "upper": null}}
+  },
+  {
+    "id": "dim-width-lt",
+    "disposition": "core",
+    "tags": ["dimension", "width", "less_than"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width < 100 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "less_than", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": false}}}
+  },
+  {
+    "id": "dim-width-ge",
+    "disposition": "core",
+    "tags": ["dimension", "width", "greater_than_or_equals"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width >= 100 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "greater_than_or_equals", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": true}, "upper": null}}
+  },
+  {
+    "id": "dim-width-le",
+    "disposition": "core",
+    "tags": ["dimension", "width", "less_than_or_equals"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width <= 100 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "less_than_or_equals", "unit": "css_px", "lower": null, "upper": {"value": "100", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-approx",
+    "disposition": "core",
+    "tags": ["dimension", "width", "approximate"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width ~ 100 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "approximate", "unit": "css_px", "lower": {"value": "98", "precision": 0, "inclusive": true}, "upper": {"value": "102", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-decimal",
+    "disposition": "core",
+    "tags": ["dimension", "width", "decimal"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 240.5 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240.5", "precision": 1, "inclusive": true}, "upper": {"value": "240.5", "precision": 1, "inclusive": true}}}
+  },
+  {
+    "id": "dim-upstream-width-exact",
+    "disposition": "core",
+    "tags": ["dimension", "width", "exact", "upstream"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/java/com/galenframework/tests/speclang2/SpecsReaderV2Test.java", "changes": "Extracted the source string literal from the upstream test; the normalized structure is this repository's record of the oracle answer."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 10px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "10", "precision": 0, "inclusive": true}, "upper": {"value": "10", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-upstream-width-between",
+    "disposition": "core",
+    "tags": ["dimension", "width", "between", "upstream"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/java/com/galenframework/tests/speclang2/SpecsReaderV2Test.java", "changes": "Extracted the source string literal from the upstream test; the normalized structure is this repository's record of the oracle answer."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 5 to 8px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "5", "precision": 0, "inclusive": true}, "upper": {"value": "8", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-upstream-height-exact",
+    "disposition": "core",
+    "tags": ["dimension", "height", "exact", "upstream"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/java/com/galenframework/tests/speclang2/SpecsReaderV2Test.java", "changes": "Extracted the source string literal from the upstream test; the normalized structure is this repository's record of the oracle answer."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "line", "source": "height 10px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "height", "form": "exact", "unit": "css_px", "lower": {"value": "10", "precision": 0, "inclusive": true}, "upper": {"value": "10", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-upstream-height-between",
+    "disposition": "core",
+    "tags": ["dimension", "height", "between", "upstream"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/java/com/galenframework/tests/speclang2/SpecsReaderV2Test.java", "changes": "Extracted the source string literal from the upstream test; the normalized structure is this repository's record of the oracle answer."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "line", "source": "height 5 to 8px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "height", "form": "between", "unit": "css_px", "lower": {"value": "5", "precision": 0, "inclusive": true}, "upper": {"value": "8", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-reject-upstream-extra",
+    "disposition": "core",
+    "tags": ["dimension", "rejection", "upstream"],
+    "origin": {"kind": "upstream", "repository": "https://github.com/galenframework/galen", "commit": "6c7dc1f11d097e6aa49c45d6a77ee688741657a4", "path": "galen-core/src/test/java/com/galenframework/tests/speclang2/SpecsReaderV2Test.java", "changes": "Extracted the source string literal from the upstream rejection test; the expected rejection is recorded from this repository's oracle run."},
+    "licence": "Apache-2.0",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 10 to 40 px 1234 px "},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-reject-unit",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 100"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-reject-missing-upper",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 100 to"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-reject-no-space",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width240px"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-reject-number",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 12x px"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-reject-word",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "unknown 100 px"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "quirk-no-px",
+    "disposition": "quirk",
+    "tags": ["quirk"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width > 100"}
+  },
+  {
+    "id": "quirk-prefix",
+    "disposition": "quirk",
+    "tags": ["quirk"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width abc100 px"}
+  },
+  {
+    "id": "quirk-negative",
+    "disposition": "quirk",
+    "tags": ["quirk"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width -10 to 10 px"}
+  },
+  {
+    "id": "quirk-visible-arg",
+    "disposition": "quirk",
+    "tags": ["quirk"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "visible 123"}
+  },
+  {
+    "id": "syntax-visible-line",
+    "disposition": "core",
+    "tags": ["dimension", "syntax"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "visible"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "visible"}}
+  }
+]

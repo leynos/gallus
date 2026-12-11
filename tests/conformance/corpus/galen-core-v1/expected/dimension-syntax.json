@@ -1,0 +1,454 @@
+[
+  {
+    "id": "dim-width-between",
+    "query_sha256": "0c502be1b8663c5afe2104174d4509ff12131c05fba499f7770406941cf55164",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "240"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "720"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-reject-trailing",
+    "query_sha256": "892ea8d8843baaabeed17534cc8eaa41590532bef5dd473fd3ed45a7f669dd90",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Unexpected token: trailing"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-width-exact",
+    "query_sha256": "64731d964f322f98d0e03e0e8259c683d45738252e516233cfe7b1c2ea28c7c6",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "240"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "240"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-height-exact-spaced",
+    "query_sha256": "5a7a6110663bbe80c6aad3f50f0d299658d21c7641621f033faeeb0974682693",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "height",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "40"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "40"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-height-between",
+    "query_sha256": "a539a054fb069b5b272e96f394f4b31eadd1316ecb84492d1280d4b26f4d35ae",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "height",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "40"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "80"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-gt",
+    "query_sha256": "8b6e8cfc9e9f98acc063ab26568fc661a608d9799c63e5842b30b37f7c0e4e34",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "greater_than",
+        "kind": "width",
+        "lower": {
+          "inclusive": false,
+          "precision": 0,
+          "value": "100"
+        },
+        "unit": "css_px",
+        "upper": null
+      }
+    }
+  },
+  {
+    "id": "dim-width-lt",
+    "query_sha256": "25b0e890169cf9df0ea2339c10cea40f2b27564ab530199b5a9756da3753570b",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "less_than",
+        "kind": "width",
+        "lower": null,
+        "unit": "css_px",
+        "upper": {
+          "inclusive": false,
+          "precision": 0,
+          "value": "100"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-ge",
+    "query_sha256": "8937401e7d4c95413dc2b012baeb175dc499f9541d6466c81ff9f8d5a0965196",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "greater_than_or_equals",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "100"
+        },
+        "unit": "css_px",
+        "upper": null
+      }
+    }
+  },
+  {
+    "id": "dim-width-le",
+    "query_sha256": "c05ce04568c7b987d77a5783b8d50e7071e82c74f06da9748b49eb0e3a50774c",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "less_than_or_equals",
+        "kind": "width",
+        "lower": null,
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "100"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-approx",
+    "query_sha256": "58bbe9c8cf1fb3c2c09e0fd2afd6e4243bc1b16dad6ff5961200671027aba9f2",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "approximate",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "98"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "102"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-decimal",
+    "query_sha256": "0d64cd1a7b2c91d470f3eca0a363c65b633321d6f0b40e2ce59379932996d68b",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 1,
+          "value": "240.5"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 1,
+          "value": "240.5"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-upstream-width-exact",
+    "query_sha256": "63a7157c13aa0b543c568d283faac3fb29c733cf01bfdc8ea4eae22fcf382051",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "10"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "10"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-upstream-width-between",
+    "query_sha256": "64c9c6b1b579b8d620896ba113baf8b43f5393fd8e4e85bdf96faff171f918fb",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "5"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "8"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-upstream-height-exact",
+    "query_sha256": "e68750af5b677197a0872190aa3af151b770362ad3d49df1b09cbc7a4f6d40ba",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "height",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "10"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "10"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-upstream-height-between",
+    "query_sha256": "7abc745b18df48a0deddfee1814008186dc82893575b4ac5e4d6440238d380b2",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "height",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "5"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "8"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-reject-upstream-extra",
+    "query_sha256": "6912e77ace8cbd79d7adc3d4d643fc15c4722f8211d96395b43220a4e41c2648",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Unexpected token: 1234 px"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-reject-unit",
+    "query_sha256": "ab95b94a04d3735987ef90fb85650fc05b3957ccf3b87f9c667f370c5f4f7deb",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Expecting \"px\", \"to\" or \"%\", got \"\""
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-reject-missing-upper",
+    "query_sha256": "35235831807ba6f2400b036e1bbd173596926779f98d0a5e0462e57c5522fb2f",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Cannot parse range value: \"\""
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-reject-no-space",
+    "query_sha256": "9f327e5f4d02b1bb407dffea17b4003561cd48aade4c85213140373056aaca6c",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Unknown spec: width240px"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-reject-number",
+    "query_sha256": "9d5430f3ec3cd3225b1c5e4b74d502ea22215e1bd264a4ddf5be1364549a24ba",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Expecting \"px\", \"to\" or \"%\", got \"x\""
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-reject-word",
+    "query_sha256": "467ebb9e55d10529aab6fa94e0e385ca1b99d58429f5fb41249e256c6346bef6",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Unknown spec: unknown"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "quirk-no-px",
+    "query_sha256": "7d0da75a5f9c5c01ab90c0813341b5db24c1eccc82585cf36713e73578295b4c",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "greater_than",
+        "kind": "width",
+        "lower": {
+          "inclusive": false,
+          "precision": 0,
+          "value": "100"
+        },
+        "unit": "css_px",
+        "upper": null
+      }
+    }
+  },
+  {
+    "id": "quirk-prefix",
+    "query_sha256": "9f83cd0fb83ad1ec2d32970f6b3936bd7c195f8ff320694046c85780e9492b50",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "100"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "100"
+        }
+      }
+    }
+  },
+  {
+    "id": "quirk-negative",
+    "query_sha256": "90bea1a2737b8ba534d70ae1a3935b03a0d2de8a5a69661ba56b26077d296640",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "-10"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "10"
+        }
+      }
+    }
+  },
+  {
+    "id": "quirk-visible-arg",
+    "query_sha256": "44de5dd1888596117d268dc2b900f626d26796012b5e5514d42837161adee436",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "This spec doesn't take any arguments"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "syntax-visible-line",
+    "query_sha256": "46ac398bcebe5f50fdecd941e1c6dde9d690815587326edf1d65f77393e669c1",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "visible"
+      }
+    }
+  }
+]

@@ -109,6 +109,11 @@ constituting a complete occlusion algorithm.
 | Bound IR                         | The case-specific form after resolving dependencies that require the scenario, viewport, or browser observations.                                |
 | Conformance corpus               | Versioned examples and expected outcomes, including provenance and negative cases, against which the implementation is compared.                 |
 | Differential discrepancy         | A difference between Gallus and the pinned oracle that requires classification or correction.                                                    |
+| Witness                          | A controlled observation at, just inside, or just outside a boundary the case distinguishes.                                                     |
+| Author's prediction              | The answer an author writes for a `core` case before the oracle is consulted, keeping the reference candidate independent of the oracle.         |
+| Negative control                 | A deliberately wrong implementation with an exactly stated footprint, showing the comparison detects a plausible error.                          |
+| Harness failure                  | Absence of an oracle answer: missing runtime, timeout, crash, malformed response, or identity mismatch. Never evidence about the input.          |
+| Canonical observation            | The single integer-CSS-pixel observation record consumed by both the oracle adapter and every candidate.                                         |
 | Native extension                 | Gallus behaviour outside the Galen compatibility profile, with independent semantics and tests.                                                  |
 
 _Table 4: Language terms and the two oracle responsibilities._
@@ -194,6 +199,14 @@ navigation; the table governs reports from an admitted run.
 | `error`        | Execution failed, such as a browser crash, preparation failure, or deadline expiry.                                                                      |
 
 _Table 6: Report statuses and their evidence requirements._
+
+A predicate verdict and a run status are different layers. A predicate verdict
+is `passed` or `failed` for one declared condition on one observation. A run
+status aggregates many predicates and harness outcomes. In particular, an
+oracle crash, timeout, or malformed response is an inconclusive harness outcome
+when comparing implementations; it is never a predicate failure. The
+conformance harness therefore reports predicate verdicts and harness failures
+separately, and never counts an inconclusive comparison as agreement.
 
 A statically known unsupported construct raises `UnsupportedFeature`. A missing
 runtime capability yields an inconclusive result with reason

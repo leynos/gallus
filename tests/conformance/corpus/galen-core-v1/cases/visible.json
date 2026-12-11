@@ -1,0 +1,29 @@
+[
+  {
+    "id": "visible-present",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "visible", "object": "object", "observation": {"present": true, "displayed": true, "area": {"left": 0, "top": 0, "width": 300, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "inside", "structure": {"kind": "visible"}}
+  },
+  {
+    "id": "visible-absent",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "visible", "object": "object", "observation": {"present": false, "displayed": false, "area": null}},
+    "prediction": {"kind": "validation", "witness": "absent", "structure": {"kind": "visible"}}
+  },
+  {
+    "id": "visible-hidden",
+    "disposition": "core",
+    "tags": ["dimension", "semantics"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "validate", "spec": "visible", "object": "object", "observation": {"present": true, "displayed": false, "area": {"left": 0, "top": 0, "width": 300, "height": 100}}},
+    "prediction": {"kind": "validation", "witness": "not_displayed", "structure": {"kind": "visible"}}
+  }
+]

@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools
+.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify
 
 SHELL := bash
 
@@ -42,6 +42,14 @@ TEST_FLAGS ?= $(CARGO_FLAGS)
 # pinned toolchain on demand, so the probe disables that, exactly as the
 # read-only capability checks do. Only the explicit installer targets install.
 TEST_CMD := $(if $(shell RUSTUP_AUTO_INSTALL=0 $(CARGO) nextest --version 2>/dev/null),nextest run,test)
+# The live oracle tier is development-only. Verification never writes; the
+# recorder is a separate, explicitly selected entry point. nextest selects the
+# ignored `live::` and `record::` tests by name, and the cargo-test fallback
+# spells the same selectors as test-name arguments.
+ORACLE_RECORD_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(=record::write_expected)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored record::write_expected)
+ORACLE_VERIFY_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(/^live::/)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored --test-threads=1 live::)
+JAVA ?= java
+MVN ?= mvn
 # `cargo test` has no profiles. Under nextest, the `ui` profile carries the
 # serialized `nested-cargo` group and the longer compile-test timeout.
 UI_TEST_CMD := $(if $(filter nextest run,$(TEST_CMD)),$(TEST_CMD) --profile ui,$(TEST_CMD))
@@ -191,6 +199,37 @@ lint: check-build-tools lint-yaml lint-actions lint-shell ## Run Clippy with war
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) clippy $(CLIPPY_FLAGS)
 	@echo "Whitaker binary: $(WHITAKER)"
 	PATH="$(USER_BIN_PATH):$(PATH)" RUSTFLAGS="$(WHITAKER_RUST_FLAGS)" $(WHITAKER) --all -- $(CARGO_FLAGS)
+
+# The Galen oracle is development-only. Building it needs a JDK and Maven and
+# network access to Maven Central on first use; no ordinary target depends on
+# it. Maven runs with a cleared environment and committed settings passed as
+# both user and global settings, so contributor mirrors cannot substitute an
+# artefact. Maven writes its builds under target/, which Git ignores.
+oracle-build: ## Build the pinned Galen oracle adapter (development only)
+	@set -euo pipefail; \
+	env -i PATH="$$PATH" HOME="$$HOME" $(MVN) -q \
+	  -f tools/galen-oracle/pom.xml \
+	  -s tools/galen-oracle/settings.xml \
+	  -gs tools/galen-oracle/settings.xml \
+	  --strict-checksums clean compile dependency:copy-dependencies; \
+	java_path="$$(command -v $(JAVA) 2>/dev/null || true)"; \
+	if [ -z "$$java_path" ]; then \
+	  echo "Java is required to run the oracle; install a JDK of feature release 21" >&2; \
+	  exit 1; \
+	fi; \
+	java_path="$$(realpath "$$java_path")"; \
+	printf '{"java":"%s","build_dir":"%s"}\n' "$$java_path" "$(abspath target/galen-oracle)" \
+	  > target/galen-oracle/installation.json
+
+oracle-record: oracle-build check-build-tools ## Record oracle answers into the corpus
+oracle-record: export RUSTFLAGS := $(DEV_RUST_FLAGS)
+oracle-record:
+	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_RECORD_TEST)
+
+oracle-verify: oracle-build check-build-tools ## Verify the corpus against the live oracle
+oracle-verify: export RUSTFLAGS := $(DEV_RUST_FLAGS)
+oracle-verify:
+	PATH="$(BUILD_TOOLS_PATH)" $(ORACLE_VERIFY_TEST)
 
 typecheck: check-build-tools ## Type-check without building
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check $(CARGO_FLAGS)
