@@ -36,7 +36,7 @@ Can the Python caller obtain the same dimension verdict as Galen on a real
 page? This establishes the complete execution path and exposes disagreement at
 the language, IR, or measurement boundary before more syntax enters it.
 
-- [ ] 1.1.1. Establish the pinned `galen-core-v1` oracle harness and seed
+- [x] 1.1.1. Establish the pinned `galen-core-v1` oracle harness and seed
   corpus for absolute dimensions and `visible`.
   - See [design §§5–7](gallus-design.md#5-galen-front-end-and-peg), V1, and V2.
   - Record runtime inputs, licence provenance, positive and negative sources,
