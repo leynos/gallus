@@ -163,8 +163,9 @@ hand. The corpus README records the schema and the witness classes.
 ### Updating the pin
 
 Changing the Galen pin means updating `GALEN_COMMIT`, `GALEN_ARTIFACT`, and
-`GALEN_VERSION` in `tests/conformance/manifest.rs` and `GALEN_VERSION` in
-`tools/galen-oracle/src/main/java/gallus/oracle/Protocol.java`, rebuilding,
+`GALEN_VERSION` in `tests/conformance/manifest.rs`, `GALEN_VERSION` in
+`tools/galen-oracle/src/main/java/gallus/oracle/Protocol.java`, and the Galen
+dependency version in `tools/galen-oracle/pom.xml`, then rebuilding,
 regenerating `tools/galen-oracle/SHA256SUMS` from the reviewed class path,
 re-recording the corpus, and recording the new enforced identity in the
 manifest and the decision record. Treat the first `SHA256SUMS` for a new pin as
