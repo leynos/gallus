@@ -1,0 +1,479 @@
+# 1.1.2. Check a real page's width from Python
+
+Status: DRAFT. Owner approval required before implementation.
+
+## Purpose / big picture
+
+A developer should be able to run one Python check on a controlled page, see a
+720 CSS pixel box pass and locate a 721 pixel violation in the source. The same
+call must report what the browser measured and what Galen expected. This is the
+first step towards finding responsive layout regressions.
+
+## Constraints
+
+Only this plan changes during planning. Leave both roadmap boxes alone. Before
+implementation, obtain explicit approval of this plan and establish 1.1.1
+acceptance as described below. Keep Java in development tooling, browser
+effects outside the pure core and one fresh Chromium case per check. No ambient
+imports, script inputs, shared profiles or implicit retries.
+
+Limit admission to one named CSS ID, one named section and one absolute
+inclusive integer width range. The example in design §3 also uses `visible`.
+Omit that line. Leave height and `visible` to 1.2.1, the full outcome and
+lifecycle matrix to 1.2.2, distribution and published walkthrough to
+1.3.1–1.3.2. Defer imports, tags, expansion, decimal and approximate ranges,
+general selectors, transforms, frames, occlusion, other engines, warm reuse,
+parallel scheduling, breakpoint search, overlap, content generation, shrinking
+and replay. No claim about all viewports or closure of the whole first slice.
+
+## Context and orientation
+
+Baseline `origin/main` at `a162df5e4c15541a0864eaddea4250f275cc06ee`. Start at
+[contents](../contents.md) and [layout](../repository-layout.md). The
+[roadmap](../roadmap.md) still describes an empty scaffold and shows 1.1.1 open.
+[PR 12](https://github.com/leynos/gallus/pull/12) merged the harness. Reuse
+it. The [previous plan][previous] records 65 cases, 59 comparable, and a live
+run. These figures describe historical evidence only.
+[ADR 0001](../adrs/adr-0001-galen-oracle-harness.md) remains proposed.
+
+The owner must confirm the CodeScene project exclusion
+`tests/conformance/corpus/**` and supply the first post-landing analysis
+showing no such files, keeping CodeRabbit coverage. Obtain the owner's
+disposition of the prior code and file overruns and missing milestone red/green
+records. Check for intervening closure evidence first. If still open, record
+acceptance or required remediation in the 1.1.1 workstream. Wait for that
+prerequisite before M0. Do not repeat or silently waive it. Only the owner can
+accept decision records or change the approved scope.
+
+The Rust entry is `src/lib.rs`. The integration harness in `tests/conformance/`
+owns recorded and live oracle adapters, classification and prediction-backed
+candidates. Its [corpus guide][corpus] separates authored predictions from
+sealed answers. The test-only model cannot stand in for production. The Java
+runner under `tools/galen-oracle/` answers questions about supplied
+observations. A real WebDriver reading is a new requirement. Keep the existing
+wire format out of product types.
+
+[previous]: 1-1-1-galen-core-v1-oracle-harness-and-corpus.md
+[corpus]: ../../tests/conformance/corpus/galen-core-v1/README.md
+
+## Conformance basis
+
+Use the drafts at the baseline above.
+[Terms of reference](../terms-of-reference.md) and
+[technical design](../gallus-design.md) are v0.1 dated 2026-12-06.
+[Domain context](../context.md) defines a case and the observation boundary. No
+accepted ADR supersedes these drafts. Trace roadmap 1.1.2 as follows.
+
+- G1, R1, S1 and S5 → design §§3–6 → M1 compilation and M4 Python result.
+- G3, R3, S3 → §§5–7 and 12.1 → M0 reference, M1 syntax (V1),
+  M2 normalized meaning (V2), M3–M4 browser correspondence (V3).
+- G5, R5, S5 → §§9–11 → M3 isolation and M4 failure evidence. These give
+  partial evidence for GAP1 within the admitted width subset.
+
+Use `rust-router`, `codegraph-mcp`, `hexagonal-architecture` and `execplans`.
+Use `firecrawl-mcp` to recheck external pins. Follow
+[complexity guidance](../complexity-antipatterns-and-refactoring-strategies.md)
+for small orchestration steps,
+[fixtures](../rust-testing-with-rstest-fixtures.md) for shared setup and
+[doctests](../rust-doctest-dry-guide.md) for executable examples. Follow
+[documentation style](../documentation-style-guide.md).
+
+## Verification plan
+
+### Abstract model and provisional proof obligations
+
+A source denotes exactly one object, selector, section and width predicate.
+Each span is a half-open byte interval in the original UTF-8 source. Parsing
+must consume the whole source. A valid observation identifies that object in
+the requested case and measurement epoch, present and displayed with a finite
+integral CSS border-box width. Absent and hidden objects have distinct Galen
+failure reasons. Neither supplies a zero measurement. Unavailable or invalid
+evidence cannot witness success.
+
+For natural numbers L, U and m in 0 through 2,147,483,647 with L ≤ U, the
+acceptable set is the closed integer interval [L, U]. Success means membership.
+An outside witness records the violated endpoint and positive distance. Propose
+checked non-negative signed 32-bit values mapping to mathematical integers,
+with both precision fields zero. Under design §12.1.1, scaling by one leaves
+these exactly representable binary64 values unchanged and truncation fits a
+Java integer. Confirm the domain against Galen in M0 before relying on this
+argument. Keep raw browser values. Exclude fractional widths from compatibility
+evaluation without rounding. Reject reversed bounds before execution even if
+Galen parses them, recording the profile distinction. Stop if Galen contradicts
+an admitted case.
+
+The provisional lemmas are that below, inside and above partition this domain,
+that the classifier returns the correct witness without overflow, and that
+replacing inclusive upper comparison with exclusive changes the answer exactly
+at U, including L = U. No unchecked construction may enter the classifier. Keep
+observation validity separate from arithmetic. General truncation and
+approximate-range lemmas await broader admission.
+
+Use Verus for the production classifier over every admitted triple. Require a
+refinement from executable branch results and witness distances to the
+independent set specification. Verify the same function Cargo runs, with a
+checked boundary enforcing its premises. Reject a duplicated proof model,
+vacuous premises, `assume`, `admit`, external bodies and trusted shortcuts.
+Defer solver mechanics until the verification conditions exist. No proof of
+Galen, floating browser layout, parsing, formatting, subprocesses or Python
+bindings is implied. Test these boundaries against their real interfaces. Use
+`proptest` for conversion and composition. Kani adds little to this small
+proved kernel and cannot establish external browser behaviour.
+
+## Plan of work and acceptance
+
+All paths and commands for new tests, proof and host targets below are
+proposals. Work from the repository root. Start each milestone with the
+ordinary gates below on the preceding state. Add a failing test first, record
+the expected failure, implement the smallest change, rerun it and refactor
+under green tests. Missing tools and empty filters never count as red or green.
+At each checkpoint inspect the whole diff, reconcile the trace above, update
+this plan with evidence and run all ordinary gates again before an atomic
+commit. Keep each checkpoint usable on its own.
+
+### M0. Establish the width reference and host feasibility (V1–V3)
+
+Run `make oracle-build` then `make oracle-verify` with JDK 21, Maven 3.9 and
+first-use Maven Central access. Require the pinned dependency checks and zero
+drift. Reuse Galen 2.4.4 at the design §7 pin and the sealed
+`dim-width-range-720` family. Keep the existing mutant and quirk controls. The
+page example with `visible` cannot establish width-only admission.
+
+Use this exact source, including the final newline, for both readers.
+
+```plaintext
+@objects
+    checkout css #checkout
+
+= Checkout =
+    checkout:
+        width 240 to 720 px
+```
+
+Add missing questions under `tests/conformance/corpus/galen-core-v1/cases/`
+with unique IDs, origin, licence, predictions and matching section filter. Ask
+for the page structure, malformed indentation and trailing input, singleton
+ranges, zero and maximum bounds, reversed bounds, overflow and non-integral
+syntax. Separate Galen rejection from accepted out-of-scope syntax. Require at
+least one confirmed whole-page rejection before M1. If both mutations parse,
+add an invalid spec and confirm the rejection. Confirm shared integer
+measurements at both endpoints and adjacent values, including the maximum with
+a zero origin. Inspect the normalized answers. Use `make oracle-record` only
+for intentional additions, review the seal and every change, then rerun
+`make test` and `make oracle-verify`. Require the new IDs in the report. Never
+edit expected answers by hand.
+
+Create `tests/fixtures/width/` with static control and seeded HTML served on
+ephemeral loopback HTTP ports. Use identical markup with a ready marker and a
+single displayed `#checkout`, margin and origin zero, height 100, no animation,
+external assets or transforms. Set border-box sizing and a non-zero border.
+Vary only the declared width. Keep a digest per variant. Add a separate
+test-only real WebDriver path under `tools/galen-oracle/`. Reuse configuration
+and pin checks, preserving the sealed mock-page lane. Run Galen's page reader
+and validation on the actual Selenium page, recording its selected object,
+displayed state, rectangle and structured verdict. Do not derive these from CSS
+literals or Gallus output.
+
+Introduce `make width-reference` to serve both pages, drive local Chromium
+through matching ChromeDriver and stop all owned resources even on failure.
+Require independent 720/pass and 721/fail at inner 1280 × 800 and device pixel
+ratio (DPR) 1. Capture exact browser, driver, fonts, OS, Java and fixture
+identities. A missing driver or failed navigation must fail the target with no
+verdict. Check `agent-browser --version` against 0.45.0, `verus --version` and
+`python3 --version` on the intended Linux host. Record compatible pins and
+provisioning in the developers' guide. Stop on incompatible Selenium, browser
+or proof tooling. This checkpoint establishes reference data only.
+
+### M1. Compile the admitted source (R1, V1)
+
+Enforce 64 KiB before tokenization. Test UTF-8 at exactly the byte cap and one
+byte over, distinguishing lexical errors from oversized input. Add
+`src/contract/` through `src/lib.rs`. Use Logos tokens, explicit indentation
+transitions and Chumsky full-input parsing. Keep the selector as a lexical
+island so the hash survives. Bind the object once and lower only a complete
+tree into typed intermediate representation (IR) with source identity, object,
+section, selector, width axis, CSS units, ordered bounds, precision, inclusion
+flags and rule span. Preserve original bytes across line endings. Reject
+unknown names, duplicates, partial recovery, empty selection, overflow and
+malformed indentation with a located error. Recognized unsupported forms raise
+`UnsupportedFeature` before allocation.
+
+In `tests/conformance/` add a production candidate for eligible page cases.
+Independently compare accepted structure and rejection classes with recorded
+answers. List eligible and excluded IDs with reasons. Require non-empty
+coverage of both acceptance and rejection. Keep the broader historical model
+for excluded cases and negative controls. Never read predictions in the
+product. Use `cargo test --lib width_parse` and `make test`. Require `rstest`
+rows for the source above, alternate names and bounds, CRLF, multibyte error
+offsets, trailing garbage, bad references and unsupported `visible`. Assert
+slicing the original bytes returns the exact rule. A parser ignoring the suffix
+must fail. This checkpoint needs no browser.
+
+### M2. Decide width from valid evidence (R3, V2)
+
+Add the pure classifier in `src/width.rs` and a typed observation boundary.
+Route admitted validation queries through the production evaluator in the
+harness. Preserve the independent reference, excluding unrelated variants
+explicitly. Compare normalized structures and reasons before rendering. Use
+`cargo test --lib width_eval`, `make test` and `make oracle-verify`. Require
+239, 240, 720 and 721 to yield below by one, inside, inside and above by one.
+Cover singleton, zero, maximum, missing and hidden cases. Generate ordered
+endpoints directly and deliberately sample inside, below, above and equality.
+Record class counts, seeds and shrunk failures. Compare with a wider integer
+reference. Exercise non-finite, fractional and out-of-range conversions
+separately. Test the actual constructor at every precondition boundary. Reject
+wrong-axis and exclusive mutants.
+
+Add a host-only `make verify-width` invoking
+`verus --crate-type lib src/width.rs` with the selected matching libraries and
+flags documented. Keep this kernel standalone and share its executable body
+with ordinary Rust, using compatible proof annotations. Require nonzero
+verified obligations, zero errors and an inspected dependency list. Test that
+changing the production endpoint comparison locally breaks both proof and the
+720 check. Separately corrupt only the distance and require proof and witness
+assertions to fail. Restore and rerun both. A disconnected copy or a skipped
+module blocks M3. No solver is required at runtime.
+
+### M3. Measure one fresh case (R1, R5, V3)
+
+Keep case orchestration in `src/case.rs`. A narrow core-owned measurement port
+consumes a validated request and returns typed evidence or a classified
+failure. Inject a fake for orchestration tests. Implement the process adapter in
+`src/agent_browser/`. Only the composition root selects the executable,
+environment and adapter. Use injected environment access and capability paths.
+Keep JSON, process handles, Python and Java out of the domain.
+
+Use the [pinned commands][commands] via argument vectors and
+`batch --json --bail` with arrays of arguments on standard input. Check every
+expected response, order, success flag and exit status. A failed prefix has
+effects. Never interpolate caller text into executable scripts. Use a fixed
+script with validated data. Give each check an exclusive new session, profile
+and owned process tree. Disable inherited restore, profile and shared browser
+attachment. Set viewport and scale before navigation. Wait for the marker and
+stable geometry across two frames. In one read-only pass check unique
+selection, presence, displayed assumptions, viewport, DPR, desktop mode, zero
+scroll and border-box rectangle. Reject mismatched epochs and unsupported
+geometry. Preserve raw subpixels and case identity.
+
+[commands]: https://github.com/vercel-labs/agent-browser/blob/f5457eab66a1f086deb6a0052bad0df7003a9b96/docs/content/docs/commands.mdx
+
+Propose one active case shared across pools in the process, no queue, immediate
+busy rejection and no retries. Serialize live test processes. Limit source and
+each input or output stream to 64 KiB, retained evidence to 256 KiB and elapsed
+time to 30 seconds including five reserved for cleanup. Drain both streams
+concurrently within caps. On ambiguity quarantine the lease, close or terminate
+only its owned tree, reap and remove its profile. Fence late completions by
+generation. Report cleanup failure and block reuse. Context exit is bounded,
+drop is best effort. Preserve a confirmed violation on later failure. Exercise
+interruption during readiness.
+
+Run `cargo test --lib width_driver` with fake partial, malformed, oversized,
+late and non-zero responses, missing marker, concurrent calls, crash and
+teardown failure. Add `make width-browser` to run the real Rust adapter on the
+M0 pages. Require 720 then 721 then 720, distinct sessions and no surviving
+owned processes. In a separate same-origin isolation test write a storage
+sentinel and verify absence on the next fresh case. An intentionally reused
+profile must expose it. Verify a missing marker times out within budget and a
+wrong DPR cannot pass. Python remains unwired.
+
+### M4. Exercise the Python call and compare live results (R1, R3, R5)
+
+Expose owned immutable inputs and bounded results through PyO3. Put binding
+code in `src/python/` or a thin workspace extension if required to isolate
+linking. Decide that boundary at M0 and document it. Detach during long native
+work, avoid callbacks, and map typed failures at the boundary. Build from
+source in a dedicated local virtual environment under `target/` using a pinned
+maturin development build. Keep the executable test in
+`tests/python/test_width.py`. Use the M0 source as `source`.
+
+```python
+from gallus import BrowserViewPool, Contract, Scenario, Viewport
+
+contract = Contract.from_galen(source, profile="galen-core-v1")
+
+def check(pool, url, variant):
+    scenario = Scenario(url=url, ready_selector="[data-test-ready]",
+                        fixture_id=variant, app_revision="width-v1")
+    return pool.check(scenario=scenario, contract=contract,
+                      viewport=Viewport(width=1280, height=800, dpr=1.0))
+
+with BrowserViewPool(engine="chromium", workers=1) as pool:
+    control = check(pool, control_url, "control")
+    seeded = check(pool, seeded_url, "seeded")
+    control.assert_passed()
+```
+
+Add `make width-python` to rebuild the local extension, start the fixtures and
+run the Python tests without Java. Require `CaseResult` to carry status, case
+and fixture identity, requested and observed viewport, rule span, object,
+selector, expected inclusive range, measured CSS pixels, reason and evidence
+reference. Assert control passes and seeded fails at line 6 with 721 against
+240–720 and a one-pixel excess. Assert `seeded.assert_passed()` raises
+`LayoutViolation` carrying that evidence. Repeat the control. Test unsupported
+features and invalid configuration before browser start. Require unavailable
+measurement to raise `InconclusiveCheck` on assertion and transport failure to
+raise `RunError`. Preserve subordinate evidence with error taking precedence
+over inconclusive, failed and passed in order. Interrupt a child Python test
+during confirmed readiness waiting. Require bounded cleanup, no surviving owned
+processes and `RunCancelled` carrying a partial report as in design §11.1.
+
+Add `make width-correspondence` to run both fresh paths serially against the
+same served bytes, settings and browser build. Capture the actual Python
+`CaseResult`. Require a fresh run ID and one row per path per variant. Match
+source and fixture hashes but require distinct sessions and processes. Compare
+selection, readiness, presence, displayed state, geometry and verdict as
+separate assertions for each variant. Keep comparison inside the harness.
+Require a deliberately perturbed Gallus reading of 722 for the seeded page to
+fail geometry comparison even though both verdicts still fail. Reject stale
+records, missing rows, harness errors and skipped live runs.
+
+Use `rstest-bdd` in `tests/features/width.feature` with Rust bindings for a
+valid control, an excessive width and a driver failure using injected
+observations. Pair `googletest` matchers with `rstest` fixtures and
+`pretty_assertions` for structured diffs. Use focused `insta` snapshots for
+stable diagnostic variants alongside semantic checks. Normalize ports, paths,
+IDs and timing only. Review each diff before acceptance. The real Python
+workflow remains mandatory even if all fake scenarios pass.
+
+## Interfaces and dependencies
+
+Extend `Candidate` in `tests/conformance/candidate.rs` by implementing it for
+the product adapter. Keep `Oracle` in `tests/conformance/answer.rs`
+independent. Keep expected-file parsing and classification inside this harness.
+Reuse its live verification without copying serialization into the domain.
+Before adding any shared interface, check existing modules and approved
+dependencies for equivalents and document callers and composition. Use caret
+requirements in `Cargo.toml`, test-only dependencies for tests and reviewed
+lock changes. Preserve ordinary test linking and Java-free checks. Introduce
+only the named parser, binding, proof, protocol and test tools required by
+these milestones. Escalate new runtime dependencies.
+
+Update [design](../gallus-design.md) at each boundary, including the numeric
+domain, proof linkage, ports, adapter protocol and isolation. Propose a linked
+ADR for durable profile, process ownership and host decisions under
+`docs/adrs/` following the style guide. Index it in `docs/contents.md`. Keep it
+proposed pending owner acceptance. Update the
+[developers' guide](../developers-guide.md) with reuse limits, test lanes,
+toolchain pins, inherited flags, backend and linker differences and recovery.
+Update the [users' guide](../users-guide.md) with the working source-build
+example, prerequisites, supported subset and failure interpretation.
+Synchronize maintained copies and layout references. Only after accepted
+evidence and final gates may the implementer tick 1.1.2 and record closure.
+
+## Concrete steps, validation and evidence
+
+Run this Bash sequence at each milestone. Stage only reviewed paths before
+Git-aware checks. Repeat after any formatting or evidence edits. Use unique
+logs outside the checkout. Record the base, candidate, staged tree, commands,
+tool versions, expected and actual exit codes, failed assertions and final
+summaries. Preserve the same evidence for focused and host commands via
+`record_gate make width-reference`, for example.
+
+```bash
+set -euo pipefail
+logs=$(mktemp -d /tmp/gallus-width.XXXXXXXX)
+record_gate() {
+    local log
+    log=$(mktemp "$logs/gate.XXXXXXXX")
+    printf '%s ' "$@" | tee "$log"
+    printf '\n' | tee -a "$log"
+    local status=0
+    "$@" 2>&1 | tee -a "$log" || status=$?
+    printf 'exit %d\n' "$status" | tee -a "$log"
+    return "$status"
+}
+for gate in fmt check-fmt lint test typecheck test-ui test-workflow-contracts markdownlint nixie spelling
+do
+    record_gate make "$gate"
+done
+git diff --cached --check
+git write-tree
+```
+
+Require zero exits. Formatting covers Rust and Markdown. Lint covers YAML,
+actions, shell, Rustdoc, Clippy and Whitaker. Tests use Nextest or Cargo plus
+doctests. Typecheck runs Cargo check on all targets and features, with no
+Python typing guarantee. UI covers compile contracts or reports none. Workflow
+contracts run CV-005. Check Markdown, diagrams and spelling. For deliberate
+failures use an explicit `if record_gate ...` branch to reject unexpected
+success and inspect the captured failure before continuing.
+
+Run host lanes separately, cumulatively from their introduction on each
+candidate. Require M0 oracle and browser evidence, M2 proof, M3 adapter and M4
+Python and paired results on the final tree. No hosted pass replaces these. A
+provisioned implementer can run them. If only the owner has that host, run the
+exact milestone commands there and attach logs with matching tree IDs and
+expected results. Keep secrets and raw page data out of logs.
+
+## Tolerances (exception triggers)
+
+The previous plan's 2,700 net code lines became roughly 6,300 Rust and 730 Java
+lines plus automation. Tests and module splits pushed 55 files to 56. Those
+exceptions were recorded without automatic increases. The new slice reuses the
+harness but adds a compiler, proof, two browser paths and Python. Budget 2,000
+lines for parsing and evaluation, 2,500 for adapters, 2,500 for integration and
+tests and 1,000 contingency. Stop above 8,000 code lines. Allow 600
+configuration lines plus 1,400 for lock resolution, 500 documentation lines
+plus 200 for decision records, and 600 fixture lines plus 600 for sealed data.
+These are independent proposed ceilings.
+
+Record `base=$(git rev-parse HEAD)` immediately before approved work. Stage the
+complete candidate and use `git diff --cached --numstat "$base"` for cumulative
+additions minus deletions. Exclude only ExecPlans. Count whole files once by
+purpose. Tests, proof, scripts and Makefile are code, manifests, locks and
+settings are configuration, prose is documentation, and static fixtures,
+snapshots and generated answers are data. Inspect binary changes separately and
+stop before adding any. Keep code files within 400 lines. Stop on any overrun,
+unapproved API or pin change, oracle disagreement, incomplete proof or unsafe
+isolation. Set status to BLOCKED, log evidence, options and impacts, and await
+owner direction.
+
+## Risks
+
+Old Selenium may fail with current Chromium. Confirm compatibility in M0 before
+building on it. A changed pin needs renewed review.
+
+## Idempotence and recovery
+
+Compare each stage separately to localize drift. Never relax a fixture or
+golden answer to hide a mismatch. Preserve failing logs and reproducing seeds,
+quarantine uncertain sessions and clean only owned temporary resources. Rerun
+with fresh profiles and ports. Restore unintended recorder changes from the
+reviewed checkpoint after preserving the diff. Revert committed milestones in
+reverse dependency order with `git revert <commit>` and rerun gates. Never
+rewrite shared history. Reconcile affected assumptions, terms, design, roadmap
+and evidence before declaring completion.
+
+## Progress
+
+- [x] 2026-12-11 UTC. Confirmed baseline, dependency and design evidence.
+- [x] 2026-12-11 UTC. Reviewed arithmetic and independent browser evidence.
+- [ ] Obtain prerequisite closure and explicit implementation approval.
+- [ ] M0. Establish the width reference.
+- [ ] M1. Compile the contract.
+- [ ] M2. Verify production semantics.
+- [ ] M3. Measure a fresh case.
+- [ ] M4. Demonstrate Python and oracle agreement and reconcile documents.
+
+## Surprises & discoveries
+
+Merged harness code coexists with an open prerequisite. The existing page case
+includes another predicate. Shared observations alone cannot expose a
+measurement defect. The planning shell did not resolve `verus` on PATH.
+
+## Decision log
+
+2026-12-11. Propose integer-only membership to avoid unverified fractional
+conversion. Expert review added the same-verdict measurement mutation, storage
+sentinel and independent Selenium path. No approval is implied.
+
+## Outcomes & retrospective
+
+Planning only. No product, proof, live comparison or roadmap completion is
+claimed. Record measured outcomes and remaining gaps after each milestone.
+
+## Revision note
+
+2026-12-11. Initial draft reconciles merged work and separates the three forms
+of evidence. Review added proof mutation and Python interruption checks and
+tied comparison to the Python result. Approval remains pending.
