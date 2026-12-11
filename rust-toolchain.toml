@@ -2,7 +2,7 @@
 # the development backend. `scripts/check-build-tools.sh` reads both the
 # channel and the component list from here rather than duplicating either.
 [toolchain]
-channel = "nightly-2026-12-03"
+channel = "nightly-2026-12-11"
 components = [
   "clippy",
   "llvm-tools-preview",
