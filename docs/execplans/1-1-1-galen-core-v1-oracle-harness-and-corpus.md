@@ -2126,6 +2126,6 @@ fields deliberately mirror the illustrative `gallus.ir/1` range in
   eleven-gate run, and the two tolerance exceptions are recorded. No scope
   changed.
 - 2026-12-11: Implementation delivered. PR #12 merged as squash `e16dcc4` after
-  five review-remediation rounds and the post-merge coverage run; roadmap 1.1.1
-  is checked on the owner's instruction (D20), with the CodeScene project
-  exclusion to verify in the first post-landing analysis.
+  five review-remediation rounds; the post-merge coverage run then succeeded.
+  Roadmap 1.1.1 is checked on the owner's instruction (D20), with the CodeScene
+  project exclusion to verify in the first post-landing analysis.
