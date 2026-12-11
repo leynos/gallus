@@ -5,11 +5,12 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: APPROVED for implementation (2026-12-08); implementation complete and
-in pull-request delivery (2026-12-10). Decisions D1, D2, D5, D6, D8, and D9
-were accepted by the owner on 2026-12-08. The plan itself was approved on
-2026-12-08 by an explicit instruction to begin implementation. Decision D7
-remains a proposed decision record until the owner accepts it.
+Status: APPROVED for implementation (2026-12-08); implementation delivered and
+merged (2026-12-11, squash `e16dcc4`), and roadmap 1.1.1 checked on the owner's
+instruction (decision D20). Decisions D1, D2, D5, D6, D8, and D9 were accepted
+by the owner on 2026-12-08. The plan itself was approved on 2026-12-08 by an
+explicit instruction to begin implementation. Decision D7 remains a proposed
+decision record until the owner accepts it.
 
 Branch: `1-1-1-galen-core-v1-oracle-harness-and-corpus`
 
@@ -88,7 +89,8 @@ says to delete it once real tests exist, is removed.
   instruction authorizes earlier execution.
 - The roadmap checkbox for 1.1.1 in `docs/roadmap.md` stays unchecked until
   every acceptance item in `Validation and acceptance` has passed and its
-  evidence is recorded here. Planning does not tick it.
+  evidence is recorded here. Planning does not tick it; the owner's 2026-12-11
+  instruction (D20) accepted the recorded evidence and completed the tick.
 - Java, Maven, and Galen are development-only. Nothing under `src/` may depend
   on them, and `make test`, `make lint`, `make typecheck`, and `make check-fmt`
   must pass on a machine with no JDK. This preserves roadmap 1.3.1 ("normal
@@ -306,10 +308,11 @@ another.
 - [x] (2026-12-09) `EP-M4` recorded replay, live verification, and behavioural
   acceptance. The recorded tier and all six live tests pass; the seal and
   seeded-fault transcripts are recorded, and the final gate suite passed.
-- [ ] `EP-M5` documentation, decision record, and delivery closure; roadmap
-  1.1.1 ticked. ADR, documentation, and the final gate run are complete. Pull
-  request delivery is pending, and the roadmap checkbox is intentionally
-  withheld until the owner confirms the CodeScene project exclusion.
+- [x] (2026-12-11) `EP-M5` documentation, decision record, and delivery
+  closure; roadmap 1.1.1 ticked. Pull request #12 merged as squash `e16dcc4`
+  after the final review remediation; roadmap 1.1.1 is checked on the owner's
+  instruction (D20), with the CodeScene project exclusion to confirm in the
+  first post-landing analysis.
 
 ## Surprises & discoveries
 
@@ -429,6 +432,24 @@ another.
   records the adapter-source and `SHA256SUMS` digests, and the Java-free corpus
   loader recomputes both. A change to either without re-recording fails
   `make test`; the live tier still verifies the jars themselves.
+
+- Observation: the final delivery required five CodeRabbit review rounds after
+  the implementation commit. Every finding was documentation or harness
+  hardening, not a change to the oracle contract: the corpus profile check,
+  quarantine and recording guards, witness filtering, recorder orchestration,
+  and build-input documentation. Evidence: all 25 review threads are resolved
+  and the completeness assessment stated that no implementation work remained at
+  `5c41d85`. Impact: the harness was hardened without changing the recorded
+  answers or the canonical query digests.
+- Observation: CodeRabbit's approval workflow did not issue a formal approval
+  after the last documentation finding was fixed and all threads were resolved;
+  the review decision remained a stale `CHANGES_REQUESTED`. Evidence: the
+  approval requests returned "the approval workflow will check eligibility and
+  readiness" but no `APPROVED` review was submitted. Impact: the owner
+  authorized the merge and the roadmap tick (D20); the merge was performed with
+  `mergeStateStatus: CLEAN`, required checks green, and an exact-head guard,
+  and the stale decision is recorded as a service-workflow limitation rather
+  than an unresolved finding.
 
 ## Decision log
 
@@ -579,17 +600,28 @@ another.
   CodeScene's current documentation before choosing it. Date/Author:
   2026-12-08, owner.
 
+- D20. Decision: mark roadmap 1.1.1 complete and deliver the merged harness,
+  with the CodeScene project exclusion checked in the first post-landing
+  analysis. Rationale: on 2026-12-11 the owner directed a follow-up pull
+  request that checks the roadmap item and finalizes this record. The
+  completion evidence existed at merge: all eleven gates, 7/7 live tests, green
+  hosted CI, and a clean local delta; the CodeScene exclusion is an external
+  project setting, so its confirmation is recorded as a post-landing check
+  rather than a delivery blocker. Date/Author: 2026-12-11, owner instruction
+  recorded by the implementation agent.
+
 ## Outcomes & retrospective
 
-Implementation status (2026-12-09): complete locally; pull-request delivery is
-the only remaining step in this record. The harness, Java adapter, pin
-verification, 65-case corpus, acceptance evidence, behavioural scenarios, and
-documentation are implemented. The recorded tier replays every answer without
-Java, the live tier re-asks every case with no drift, recording is
-deterministic, and the full eleven-gate commit suite passes on the final tree.
-`AC-codescene` remains an owner action: CodeScene exclusions are a project
-setting, so `tests/conformance/corpus/**` must be entered under "Exclusions &
-Filters". The roadmap checkbox stays unticked until that is confirmed.
+Implementation status (2026-12-11): delivered and merged. Pull request #12
+squashed into `main` as `e16dcc4`; the post-merge `Coverage (main)` run
+succeeded. The harness, Java adapter, pin verification, 65-case corpus,
+acceptance evidence, behavioural scenarios, and documentation are implemented
+and in the delivered tree. The recorded tier replays every answer without Java,
+the live tier re-asks every case with no drift, recording is deterministic, and
+the full eleven-gate commit suite passed on the final head. On the owner's
+instruction (D20) roadmap 1.1.1 is checked. The CodeScene project exclusion
+remains an external setting to verify in the first post-landing analysis; the
+repository still has no committed CodeScene configuration.
 
 ### Result against the purpose
 
@@ -650,6 +682,12 @@ even before the semantic checks.
   recording regression loads the resulting corpus and keeps non-JSON expected
   files. On this tree `make test` ran 103 tests (103 passed, 8 skipped) and all
   eleven commit gates pass.
+- Final delivery (2026-12-11): PR #12 merged as squash `e16dcc4` from accepted
+  head `428893f`; hosted `build-test` passed on that head, `mergeStateStatus`
+  was CLEAN, all 25 review threads were resolved, and the post-merge
+  `Coverage (main)` run succeeded. The final tree carried 103 passing tests (8
+  skipped), 7/7 live tests, and the eleven-gate suite. Roadmap 1.1.1 was
+  checked by the follow-up pull request on the owner's instruction (D20).
 - Red/green evidence: the exact red command output for each milestone was not
   preserved in this record, so the per-milestone red/green claim is unverified.
   The later seeded classifier fault, broken-seal demonstration, and
@@ -2087,3 +2125,7 @@ fields deliberately mirror the illustrative `gallus.ir/1` range in
 - 2026-12-09: Implementation complete. Recorded and live evidence, the final
   eleven-gate run, and the two tolerance exceptions are recorded. No scope
   changed.
+- 2026-12-11: Implementation delivered. PR #12 merged as squash `e16dcc4` after
+  five review-remediation rounds and the post-merge coverage run; roadmap 1.1.1
+  is checked on the owner's instruction (D20), with the CodeScene project
+  exclusion to verify in the first post-landing analysis.
