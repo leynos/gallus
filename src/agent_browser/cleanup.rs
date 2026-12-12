@@ -220,10 +220,13 @@ impl AgentBrowserAdapter {
     }
 
     fn compose_cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        self.close_session(lease)
-            .or_else(|| self.inspect_survivors(&lease.namespace))
-            .or_else(|| self.remove_case(lease))
-            .or_else(|| self.remove_runtime(lease))
+        // Every step runs even when an earlier one fails, so a failed close
+        // still removes the scratch and runtime directories.
+        let close = self.close_session(lease);
+        let survivors = self.inspect_survivors(&lease.namespace);
+        let scratch = self.remove_case(lease);
+        let runtime = self.remove_runtime(lease);
+        close.or(survivors).or(scratch).or(runtime)
     }
 
     fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {
