@@ -107,22 +107,44 @@ fn adapter_with_table(
     )
 }
 
-#[test]
-fn a_survivor_is_terminated_through_the_injected_table() {
+#[rstest]
+#[case(
+    vec![Ok(vec![42]), Ok(Vec::new())],
+    CaseStatus::Passed,
+    "passed",
+    vec![vec![42]]
+)]
+#[case(
+    vec![Ok(vec![42]), Ok(vec![42])],
+    CaseStatus::Error,
+    "cleanup",
+    vec![vec![42]]
+)]
+fn survivor_scans_drive_cleanup(
+    #[case] scans: Vec<Result<Vec<u32>, String>>,
+    #[case] status: CaseStatus,
+    #[case] reason: &str,
+    #[case] terminated: Vec<Vec<u32>>,
+) {
     let root = TempDir::new().expect("the scratch root should exist");
-    let table = Arc::new(FakeProcessTable::new(vec![Ok(vec![42]), Ok(Vec::new())]));
+    let table = Arc::new(FakeProcessTable::new(scans));
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
     let adapter = adapter_with_table(&root, runner, Arc::clone(&table));
     let result = measure(&adapter);
     assert_eq!(
         result.status(),
-        CaseStatus::Passed,
-        "the measurement must pass when cleanup succeeds"
+        status,
+        "the measured status must reflect the survivor scan"
+    );
+    assert_eq!(
+        result.reason().name(),
+        reason,
+        "the primary reason must reflect the survivor scan"
     );
     assert_eq!(
         table.terminated(),
-        vec![vec![42]],
-        "the injected process table must receive the survivor"
+        terminated,
+        "the injected process table must receive every survivor set"
     );
 }
 
@@ -151,25 +173,6 @@ fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
         second.reason().name(),
         "quarantined",
         "the cleanup failure must quarantine the adapter"
-    );
-}
-
-#[test]
-fn a_survivor_that_remains_after_termination_is_a_cleanup_failure() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let table = Arc::new(FakeProcessTable::new(vec![Ok(vec![42]), Ok(vec![42])]));
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let adapter = adapter_with_table(&root, runner, table);
-    let result = measure(&adapter);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Error,
-        "a surviving process must fail cleanup"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "cleanup",
-        "the remaining survivor is a cleanup failure"
     );
 }
 
