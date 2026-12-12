@@ -79,6 +79,13 @@ Cranelift defaults. The release route keeps `-Zpolonius=next` only for a
 project whose source needs the borrow-checker analysis; every other project
 clears `RUSTFLAGS` and uses stable Cargo, which cannot parse nightly-only flags.
 
+The host-only `width-browser` and `width-reference` lanes override `RUSTFLAGS`
+with `HOST_RUST_FLAGS`. That route keeps warnings denied, the pinned `mold`
+linker and the same toolchain, but omits the Cranelift codegen backend because
+the current Cranelift release cannot compile the SHA-2 path this host selects
+(`llvm.x86.sse2.pmulhu.w`). Ordinary gates, including `make test`, continue to
+use `DEV_RUST_FLAGS`; only the live browser lanes take the host route.
+
 Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
 compiler as the build.
@@ -183,11 +190,161 @@ without confirming that the change is a real contract change.
 
 The conformance test binary owns the harness types. The recorded and Java
 adapters are the only implementations of the oracle port; the prediction-backed
-candidates are the only implementations of the candidate port until roadmap
-1.1.2 adds one backed by the production parser and evaluator. Nothing outside
-`tests/conformance/` parses expected files or reimplements classification. A
-second consumer means promoting the harness under the abstraction policy in
-`AGENTS.md`, not copying it.
+candidates and the production candidate in `tests/conformance/production.rs`
+are the implementations of the candidate port. The production candidate reads
+only the query and the production compiler/evaluator; it never reads
+predictions or recorded answers. Nothing outside `tests/conformance/` parses
+expected files or reimplements classification. A second consumer means
+promoting the harness under the abstraction policy in `AGENTS.md`, not copying
+it.
+
+## Width compiler, kernel, and proof
+
+The admitted source surface and its located errors live in `src/contract/`.
+`mod.rs` owns `Contract`, profile selection, the byte cap, and line-mode
+predicate compilation; `ir.rs` holds the source entities and spans; `error.rs`
+holds the located failures; `page.rs` performs the explicit indentation
+transitions; `dimension.rs` tokenizes with Logos and parses the whole predicate
+with Chumsky. The parser consumes the entire source; it never lowers a
+recovered partial tree.
+
+The classifier lives in `src/width.rs`. `CssPixels::new` admits
+`0..=2,147,483,647`; `WidthRange::new` refuses a reversed interval; `classify`
+returns an inclusive verdict and a positive distance. Corpus evidence for the
+oracle's acceptance of zero, the maximum, overflow rejection, and reversed
+bounds is recorded in `tests/conformance/corpus/galen-core-v1/`.
+
+See [ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) for
+the profile, proof linkage and browser-ownership decision. `make verify-width`
+is a host-only acceptance lane and is not part of `make test`, `make lint`, or
+`make all`. It runs `scripts/render_width_proof.py`, which copies the
+executable bodies of `src/width.rs` into `target/width-verification/width.rs`,
+attaches specifications, and fails closed if a required signature is missing or
+duplicated. The independent interval model and lemmas are in
+`verification/width_obligations.vrs`. The pinned Verus release is
+0.2026.09.06.8dea4a2 with Z3 4.16.0 on this host; provide `VERUS` and
+`VERUS_Z3_PATH` if the installation is elsewhere. Changing the production upper
+comparison to exclusive or corrupting only the excess distance must make both
+the proof and the focused width tests fail; restore the tree and rerun
+afterwards.
+
+## Width browser and Python lanes
+
+See [ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) for
+the width and ownership decisions exercised by these lanes.
+
+The live lanes are development-only and require the pinned toolchains:
+
+- `make width-tools` downloads and verifies Chrome for Testing 159.0.8154.6 and
+  its matching ChromeDriver into `target/chrome-for-testing/`.
+- `make width-agent-browser` installs agent-browser 0.45.0 under
+  `target/agent-browser-tools/`. An existing ambient installation is never used
+  by these lanes.
+- `make width-reference` drives the Selenium/Galen reader and writes
+  `target/width-reference/evidence.json`.
+- `make width-browser` drives the production adapter through fresh 720/721/720
+  cases, a storage sentinel, a missing readiness marker, and a deliberately
+  reused session that must expose the sentinel.
+- `make width-extension` builds the Python extension from source into
+  `target/python-venv` with maturin 1.16.0 on Python 3.14. It never installs
+  globally.
+- `make width-python` runs the Python tests.
+- `make width-correspondence` reruns the Selenium reference, captures the Python
+  result, compares selection, readiness, presence, displayed state, geometry,
+  and verdict, and then requires a perturbed 722-pixel reading to fail the
+  geometry comparison.
+
+The width targets accept `AGENT_BROWSER`, `AGENT_BROWSER_DIR`,
+`CHROME_FOR_TESTING_ROOT`, `PYTHON_VENV`, `VERUS` and `VERUS_Z3_PATH`. The
+Makefile sets `GALLUS_AGENT_BROWSER`, `GALLUS_CHROME` and `GALLUS_SCRATCH` in
+`WIDTH_PYTHON_ENV` for the Python and correspondence lanes; a developer may
+override the tool and root variables when the pinned defaults are elsewhere.
+
+The adapter gives each case a unique session, namespace, and short owned socket
+directory under a runtime root, because agent-browser caps a session socket
+path at 103 bytes and Chrome caps its singleton socket path.
+`AgentBrowserConfig` carries both `scratch_root` and `runtime_root`; the
+constructor defaults the runtime root to the system temporary directory, and
+tests can substitute a short owned root. Profiles and scratch files live under
+`target/`. Cleanup failure quarantines the adapter, and no retry or warm reuse
+is attempted. A missing socket directory, daemon, or browser should be
+diagnosed with `agent-browser session list --namespace <name>` and by scanning
+`/proc` for the reported namespace; the lanes remove only their own namespaced
+processes. The `ProcessTable` trait isolates `/proc` scanning and `kill`; the
+production `SystemProcessTable` is injected through the adapter constructor,
+and tests substitute a fake table for cleanup, quarantine and survivor
+transitions. `DirectoryOps` isolates case and runtime directory removal, and
+`AgentBrowserConfig` carries the survivor grace.
+
+The adapter emits bounded `tracing` spans named `agent_browser.case`,
+`agent_browser.batch` and `agent_browser.cleanup`, plus events for lease
+acquisition and failure, busy rejection, batch and cleanup outcome, quarantine
+entry and survivor-scan failures. It also emits the counters
+`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
+`gallus.browser.busy` and `gallus.browser.survivor_scan.failures`, and the
+`gallus.browser.{case,batch,cleanup}.duration_ms` histograms. Labels are
+limited to bounded categories and phases; event fields add the adapter
+identity, generation and elapsed milliseconds. The library uses only the
+tracing and metrics facades and installs neither a subscriber nor a recorder.
+See [design §11](gallus-design.md#11-browser-pool-and-execution).
+
+The Java reference adapter is development tooling under
+`tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
+JSON request and writes one JSON response. `RealPageProbe` requires explicit
+`width`, `height` and `dpr` values, establishes the layout viewport before
+navigation, waits for the readiness marker and two stable animation frames,
+verifies the observed viewport and scroll position, and records both Galen's
+integer rectangle and the browser's raw rectangle. A failed `driver.quit()` is
+an execution failure, and the Rust lane kills the probe's process group on a
+non-zero exit.
+
+### Case algebra and precedence
+
+`src/case/` owns the browser-independent boundary between compilation and
+measurement. `MeasurementPort` is the only port: `check` sends one
+`CaseRequest<'_>` and receives a `MeasurementOutcome`. `input.rs` validates
+URLs, selectors, DPRs, viewports and scenario identities; `measurement.rs`
+holds the typed viewport, rectangle, object and session evidence; `evaluate.rs`
+applies viewport, selection, presentation and width rules; and `result.rs`
+defines the status, reason and diagnostic surface. `width_case.rs` and its
+support module exercise the algebra with an injected port, while
+`src/agent_browser/` is the production adapter that turns process output into
+the same measurements.
+
+`CaseResult` records the requested and observed viewport, rule line and span,
+object and selector, selection count, presence and displayed state, measured
+pixels and raw width, storage sentinel, and session evidence. Precedence is
+`error`, then `inconclusive`, then `failed`, then `passed`: `choose_primary`
+compares every applicable failure, and the unsuccessful alternatives survive in
+`subordinate`. A confirmed violation therefore remains visible when cleanup
+later fails. The domain never receives JSON, process handles or session names.
+
+The Python extension is a separate package under `python/`. It depends on the
+core crate through `gallus-core = { package = "gallus", ... }`, so PyO3 and the
+extension-module flags never enter the core library's graph. The ordinary gates
+format, check, and lint it, but they do not link or import Python. The binding
+releases the interpreter during native work, checks pending signals afterwards,
+and maps status to `LayoutViolation`, `InconclusiveCheck`, `RunError`, or
+`RunCancelled`; contract and configuration failures are raised before any
+browser starts.
+
+The Python development dependencies are pinned in
+`python/requirements-dev.txt`: maturin 1.16.0, pytest 9.2.0 and
+`cyclopts>=4.3,<5`. `make width-extension` creates `target/python-venv` on
+Python 3.14 and installs those packages before building the extension; nothing
+is installed globally. `make width-python` runs the pytest suite in that
+environment.
+
+The width development scripts under `scripts/` carry PEP 723 metadata and use
+Cyclopts. `render_width_proof.py` renders the Verus entry point and is run by
+`make verify-width`; `serve_width_fixtures.py` serves the committed fixtures
+and is used by the Python tests and manual checks; `width_correspondence.py`
+compares the Python and Selenium readings and is run by
+`make width-correspondence`. The correspondence script imports the locally built
+`gallus` extension, so it runs inside the project virtual environment rather
+than an isolated `uv run --script` environment; that integration exception is
+documented in the script. It starts the fixture server in-process and launches
+no external commands.
 
 ## Release workflow
 

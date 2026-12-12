@@ -1,0 +1,28 @@
+{
+  "format": "gallus.width-fixtures/1",
+  "viewports": {
+    "width": 1280,
+    "height": 800,
+    "dpr": 1.0
+  },
+  "ready_selector": "[data-test-ready]",
+  "object_selector": "#checkout",
+  "fixtures": {
+    "control": {
+      "path": "control.html",
+      "sha256": "2b1e2675cb26e8c8d8a65f54f0fef35648a0ab5157f3b9934b062ace6d28f568"
+    },
+    "seeded": {
+      "path": "seeded.html",
+      "sha256": "a946490e2f7bf362ce4a351186ec07f00ac8038f3381412c73e405960a619ded"
+    },
+    "sentinel": {
+      "path": "sentinel.html",
+      "sha256": "7b344e3fc45e904f89aca8abe4dca13bde904a35d87e90c39d8e3cbbeddd6103"
+    },
+    "ambiguous": {
+      "path": "ambiguous.html",
+      "sha256": "5c5077b0f4f7e31c4c3b556fa8b831904a05de2c973c0459ff932d54f588b53f"
+    }
+  }
+}

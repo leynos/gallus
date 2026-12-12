@@ -8,7 +8,7 @@
     "galen_version": "2.4.4",
     "java_feature": 21,
     "classpath_sha256": "6911f435726b858e67746a87745fcce51e613cdf2718ce3558c416f2a1934cfa",
-    "adapter_sha256": "f80208a7f98e182e6b2fa69b75ca8cf894a402f179990e3e64274ff9dbf6f226",
+    "adapter_sha256": "6308c14af6209c0d2a6c328c33aecac890daf5f1f05a4af8878aaf8a9058a0d3",
     "sha256sums_sha256": "8111babc76a7e0931839d4b4319c1ce5182e4171fa54ab9a3096ae184984ad34",
     "properties": {
       "galen.range.approximation": "2",
@@ -24,13 +24,13 @@
     "vendor": "Red Hat, Inc."
   },
   "seal": {
-    "cases/dimension-semantics.json": "03fd6467bf71e81e7241fc80206e29d45f03252b4c75ef283d2351afbd7d547a",
-    "cases/dimension-syntax.json": "aad68b1f6e49fc43334b3a9728afbb2d883c44682ad445752fb4378d20189dec",
-    "cases/page-structure.json": "c377e5b9c212e4eaaf076f1979cec16cd2a81378852f00340234f2ea03731ca4",
+    "cases/dimension-semantics.json": "249fddb28380bac50e0d9e7c7dee6ccb2fd35176ecd39eb06663d56262167310",
+    "cases/dimension-syntax.json": "86ad84fd3871ca79c21e89a00be0ceda097dc03ca1bdbbdacd22408f95acbd5c",
+    "cases/page-structure.json": "e0577caeeb7f3d2b27a7dd05f2ecdbf45103b1ec253a5f28886088b91c0f53dc",
     "cases/visible.json": "d7cb263f1cf5d897c7874b4bdae226cb33dbd49241b078025b5177f9be335c8b",
-    "expected/dimension-semantics.json": "ae16bedfa1c3c01688e79f99fe704574093b443eb40a9c80bac7cf34208ab13f",
-    "expected/dimension-syntax.json": "d085e1cc64bc8130284b2fd4376455a2f9ae2bb44484427f4e4f609d7d0ddf3a",
-    "expected/page-structure.json": "dfc99afcde030e9f5f6379bae550d7898d20238e7d0efc3cc4c7da1b002c32f5",
+    "expected/dimension-semantics.json": "7f8308a87ab7b21e84737ec4dd1af013cc953005e526b387b84f6f6b560bcd9a",
+    "expected/dimension-syntax.json": "41058421778c93606b604d5c11e20fb677051657c89ca49baa0e49490d49a263",
+    "expected/page-structure.json": "d5a13046f1b554e0a7cebfca14916050a0a448da513e3df96e134235ec97446b",
     "expected/visible.json": "b445b8c9bba98859636954f3d2fa5de7072b33910effce6284cb67db8f276229"
   }
 }

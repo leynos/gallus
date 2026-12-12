@@ -19,6 +19,9 @@ documentation set.
 - [ADR 0001: Galen oracle harness](adrs/adr-0001-galen-oracle-harness.md)
   records the pinned oracle, its two tiers, the corpus format, and the outcome
   classification.
+- [ADR 0002: Width profile, proof, and browser ownership](adrs/adr-0002-width-profile-proof-and-browser-ownership.md)
+  records the admitted width domain, the Verus kernel linkage, the pinned
+  browser, fresh-session ownership, and the separate Python extension.
 
 ## Project guides
 
@@ -26,6 +29,8 @@ documentation set.
   records the initial documentation scope, decisions, and validation limits.
 - [Oracle harness execution plan](execplans/1-1-1-galen-core-v1-oracle-harness-and-corpus.md)
   records the delivery of the pinned `galen-core-v1` harness and seed corpus.
+- [Width check execution plan](execplans/1-1-2-python-native-real-page-width-check.md)
+  records the approved implementation of the first Python width slice.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.

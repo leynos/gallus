@@ -1,0 +1,219 @@
+//! Bounded subprocess execution for the browser adapter.
+//!
+//! Standard input is written from a detached thread, so a full pipe cannot
+//! deadlock the parent. Standard output and error are drained concurrently,
+//! each capped at 64 KiB, and collected under the same deadline as the child.
+//! A timed-out or unreadable child is terminated as a process group and reaped
+//! within a bounded grace period; a termination that cannot be confirmed is a
+//! transport failure, never a timeout.
+
+use std::{
+    ffi::OsString,
+    io::{Read, Write as _},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use wait_timeout::ChildExt;
+
+use crate::case::MeasurementFailure;
+
+/// The byte cap for each standard stream.
+pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
+const COLLECT_GRACE: Duration = Duration::from_secs(2);
+const REAP_GRACE: Duration = Duration::from_secs(2);
+
+/// One bounded subprocess request.
+pub(crate) struct ProcessSpec {
+    /// The absolute program path.
+    pub(crate) program: PathBuf,
+    /// Positional arguments, kept as native operating-system strings.
+    pub(crate) arguments: Vec<OsString>,
+    /// The complete child environment.
+    pub(crate) environment: Vec<(OsString, OsString)>,
+    /// The working directory, when one is required.
+    pub(crate) working_directory: Option<PathBuf>,
+    /// Bytes written to standard input before it closes.
+    pub(crate) stdin: Vec<u8>,
+    /// The wall-clock deadline.
+    pub(crate) deadline: Duration,
+}
+
+/// The observed process result.
+#[derive(Debug)]
+pub(crate) struct ProcessOutput {
+    /// The exit code, or `None` when the child was signalled.
+    pub(crate) status: Option<i32>,
+    /// Bounded standard output.
+    pub(crate) stdout: Vec<u8>,
+    /// Whether either stream exceeded its cap.
+    pub(crate) is_truncated: bool,
+}
+
+/// Runs one bounded subprocess.
+pub(crate) trait ProcessRunner: Send + Sync {
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure>;
+}
+
+/// The production runner.
+pub(crate) struct SystemRunner;
+
+impl ProcessRunner for SystemRunner {
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        let mut command = Command::new(&spec.program);
+        command
+            .args(&spec.arguments)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in &spec.environment {
+            command.env(name, value);
+        }
+        if let Some(directory) = &spec.working_directory {
+            command.current_dir(directory);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt as _;
+            command.process_group(0);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| spawn_failure(spec, &error))?;
+        start_writer(&mut child, spec.stdin.clone())?;
+        let (sender, receiver) = mpsc::channel();
+        start_reader(&mut child, false, sender.clone())?;
+        start_reader(&mut child, true, sender)?;
+        let wait = child.wait_timeout(spec.deadline);
+        let (status, is_timed_out, wait_error) = match wait {
+            Ok(Some(status)) => (status.code(), false, None),
+            Ok(None) => (None, true, None),
+            Err(error) => (None, false, Some(error.to_string())),
+        };
+        if is_unsettled(is_timed_out, wait_error.as_ref()) && !terminate(&mut child) {
+            return Err(MeasurementFailure::Transport(
+                "cannot terminate the measurement process".to_owned(),
+            ));
+        }
+        let (stdout, is_truncated) = collect(&receiver, &mut child)?;
+        if let Some(detail) = wait_error {
+            return Err(MeasurementFailure::Transport(format!(
+                "cannot wait for the measurement process: {detail}"
+            )));
+        }
+        if is_timed_out {
+            return Err(MeasurementFailure::Timeout {
+                phase: "batch".to_owned(),
+            });
+        }
+        Ok(ProcessOutput {
+            status,
+            stdout,
+            is_truncated,
+        })
+    }
+}
+
+/// Reports whether the child needs terminating before its streams are read.
+const fn is_unsettled(is_timed_out: bool, wait_error: Option<&String>) -> bool {
+    is_timed_out || wait_error.is_some()
+}
+
+fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        MeasurementFailure::Unavailable(format!("cannot start {}: {error}", spec.program.display()))
+    } else {
+        MeasurementFailure::Transport(format!("cannot start {}: {error}", spec.program.display()))
+    }
+}
+
+fn start_writer(child: &mut Child, input: Vec<u8>) -> Result<(), MeasurementFailure> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| MeasurementFailure::Transport("standard input is unavailable".to_owned()))?;
+    // The writer is detached: the child's exit closes the read end, so a
+    // blocked write fails rather than trapping the adapter in a join.
+    thread::spawn(move || {
+        drop(stdin.write_all(&input));
+    });
+    Ok(())
+}
+
+fn start_reader(
+    child: &mut Child,
+    is_stderr: bool,
+    sender: mpsc::Sender<(bool, Vec<u8>, bool)>,
+) -> Result<(), MeasurementFailure> {
+    if is_stderr {
+        let mut reader = child.stderr.take().ok_or_else(|| {
+            MeasurementFailure::Transport("standard error is unavailable".to_owned())
+        })?;
+        thread::spawn(move || {
+            let (bytes, truncated) = read_limited(&mut reader);
+            drop(sender.send((is_stderr, bytes, truncated)));
+        });
+    } else {
+        let mut reader = child.stdout.take().ok_or_else(|| {
+            MeasurementFailure::Transport("standard output is unavailable".to_owned())
+        })?;
+        thread::spawn(move || {
+            let (bytes, truncated) = read_limited(&mut reader);
+            drop(sender.send((is_stderr, bytes, truncated)));
+        });
+    }
+    Ok(())
+}
+
+fn collect(
+    receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
+    child: &mut Child,
+) -> Result<(Vec<u8>, bool), MeasurementFailure> {
+    let deadline = Instant::now() + COLLECT_GRACE;
+    let mut stdout = None;
+    let mut stderr_truncated = false;
+    for _ in 0..2 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(remaining.max(Duration::from_millis(1))) {
+            Ok((false, bytes, truncated)) => stdout = Some((bytes, truncated)),
+            Ok((true, _bytes, truncated)) => stderr_truncated = truncated,
+            Err(_) => {
+                let _ = terminate(child);
+                return Err(MeasurementFailure::Transport(
+                    "the measurement process left its output streams open".to_owned(),
+                ));
+            }
+        }
+    }
+    let (stdout_bytes, stdout_truncated) = stdout.unwrap_or((Vec::new(), true));
+    Ok((stdout_bytes, stdout_truncated || stderr_truncated))
+}
+
+fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(STREAM_LIMIT).unwrap_or(u64::MAX);
+    let mut bounded = reader.by_ref().take(limit.saturating_add(1));
+    if bounded.read_to_end(&mut bytes).is_err() {
+        return (bytes, true);
+    }
+    if bytes.len() > STREAM_LIMIT {
+        bytes.truncate(STREAM_LIMIT);
+        return (bytes, true);
+    }
+    (bytes, false)
+}
+
+/// Terminates the child and its group, returning whether the child was reaped.
+fn terminate(child: &mut Child) -> bool {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        super::termination::kill_group(pid);
+    }
+    drop(child.kill());
+    child.wait_timeout(REAP_GRACE).ok().flatten().is_some()
+}

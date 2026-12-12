@@ -1,0 +1,32 @@
+[package]
+name = "gallus-python"
+version = "0.1.0"
+edition = "2024"
+description = "Python bindings for the Gallus width check"
+license = "ISC"
+repository = "https://github.com/leynos/gallus"
+publish = false
+
+[lib]
+name = "gallus"
+crate-type = ["cdylib"]
+
+[dependencies]
+cap-std = "4.0.3"
+gallus-core = { package = "gallus", path = ".." }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py312"] }
+tracing = "0.1.44"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+# PyO3 generates wrapper functions whose argument counts mirror the Python API.
+too_many_arguments = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
+panic_in_result_fn = "deny"
+missing_panics_doc = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

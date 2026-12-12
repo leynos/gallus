@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Gallus width fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+      }
+
+      #checkout {
+        box-sizing: border-box;
+        width: 720px;
+        height: 100px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid #333333;
+        animation: none;
+        transform: none;
+      }
+    </style>
+    <script>
+      localStorage.setItem('gallus-sentinel', '1');
+    </script>
+  </head>
+  <body>
+    <div id="checkout" data-test-ready></div>
+  </body>
+</html>

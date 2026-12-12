@@ -28,26 +28,45 @@ compact and omits build output such as `target/`.
 
 ├── docs/
 │   ├── adrs/
-│   │   └── adr-0001-galen-oracle-harness.md
+│   │   ├── adr-0001-galen-oracle-harness.md
+│   │   └── adr-0002-width-profile-proof-and-browser-ownership.md
 │   ├── contents.md
 │   ├── developers-guide.md
 │   ├── repository-layout.md
 │   ├── users-guide.md
 │   └── ...
+├── python/
+│   ├── Cargo.toml
+│   ├── pyproject.toml
+│   ├── requirements-dev.txt
+│   └── src/
 ├── scripts/
 │   ├── build-tools-common.sh
 │   ├── check-build-tools.sh
-│   └── install-build-tools.sh
+│   ├── install-build-tools.sh
+│   ├── render_width_proof.py
+│   ├── serve_width_fixtures.py
+│   └── width_correspondence.py
 ├── src/
-│   └── lib.rs
+│   ├── agent_browser/
+│   ├── case/
+│   ├── contract/
+│   ├── lib.rs
+│   └── width.rs
 ├── tests/
 │   ├── conformance/
 │   │   ├── corpus/galen-core-v1/
 │   │   ├── main.rs
 │   │   └── ...
-│   └── features/
-│       └── oracle_harness.feature
+│   ├── features/
+│   │   ├── oracle_harness.feature
+│   │   └── width.feature
+│   ├── fixtures/width/
+│   └── python/
 ├── tools/
+│   ├── chrome-for-testing/
+│   │   ├── README.md
+│   │   └── SHA256SUMS
 │   ├── galen-oracle/
 │   │   ├── SHA256SUMS
 │   │   ├── pom.xml
@@ -56,6 +75,8 @@ compact and omits build output such as `target/`.
 │   └── mold/
 │       ├── SHA256SUMS
 │       └── VERSION
+├── verification/
+│   └── width_obligations.vrs
 ├── .yamllint-estate.yml
 ├── .yamllint.yml
 ├── AGENTS.md
@@ -108,20 +129,43 @@ compact and omits build output such as `target/`.
 
 - `src/lib.rs`: Contains the library crate root and exported public API
   surface.
+- `src/contract/`: Compiles the admitted `galen-core-v1` source into the typed
+  contract, with located syntax, unsupported-feature, duplicate,
+  reversed-bound, and overflow errors.
+- `src/width.rs`: The production width kernel: checked pixel and range
+  constructors and the total inclusive classifier.
+- `src/case/`: The browser-independent case algebra: validated inputs, typed
+  measurement evidence, the result precedence rules, and the pure evaluator.
+- `src/agent_browser/`: The process adapter that owns one fresh agent-browser
+  session per case, validates its batch protocol, and quarantines after cleanup
+  failure.
+- `python/`: The separate PyO3 extension crate and its maturin build. It depends
+  on the core library but is not part of the core library's dependency graph.
+- `verification/`: The Verus interval specification and lemmas used by
+  `make verify-width`; the generated proof file lives under `target/`.
 
-- `scripts/`: Holds the build-tool installer and the read-only checker shared
-  by the Make targets.
+- `scripts/`: Holds the build-tool installer, the read-only checker, the width
+  proof renderer, the fixture server, and the Python/Selenium correspondence
+  script.
 - `tests/`: Holds integration and behavioural tests that exercise public
   behaviour.
 - `tests/conformance/`: Holds the `galen-core-v1` oracle harness as one
   integration-test binary, plus its committed corpus. The corpus source is test
   data and oracle-written records; `expected/` and the manifest seal are
-  written only by `make oracle-record`.
+  written only by `make oracle-record`. The same binary holds the production
+  candidate, the live Selenium reference lane, the live adapter lane, and the
+  width behavioural scenarios.
+- `tests/fixtures/width/`: Holds the committed control, seeded, sentinel, and
+  ambiguous pages, plus their digest manifest.
+- `tests/python/`: Holds the end-to-end Python width checks, including the
+  interruption and exception paths.
 - `tests/features/`: Holds Gherkin feature files bound to step definitions by
   `rstest-bdd`.
 - `tools/galen-oracle/`: Holds the development-only Java adapter, its Maven
   build and settings, and the checksums of every resolved jar. Nothing here is
   a runtime dependency of the library.
+- `tools/chrome-for-testing/`: Pins the Chrome for Testing release and the
+  checksums that `make width-tools` verifies.
 - `tools/mold/`: Pins the `mold` release version and the checksums the
   installer verifies.
 - `.yamllint.yml`: Extends the shared estate configuration with local ignores
