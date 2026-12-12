@@ -172,30 +172,24 @@ impl AgentBrowserAdapter {
 
     fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {
         match failure {
-            Some(error) => self.emit_cleanup_failure(lease, error, started),
-            None => self.emit_cleanup_success(lease, started),
+            Some(error) => tracing::event!(
+                tracing::Level::WARN,
+                adapter_id = self.id,
+                generation = lease.generation,
+                phase = "cleanup",
+                category = failure_category(error),
+                elapsed_ms = elapsed_millis(started),
+                "browser cleanup failed"
+            ),
+            None => tracing::event!(
+                tracing::Level::DEBUG,
+                adapter_id = self.id,
+                generation = lease.generation,
+                phase = "cleanup",
+                elapsed_ms = elapsed_millis(started),
+                "browser cleanup completed"
+            ),
         }
-    }
-
-    fn emit_cleanup_failure(&self, lease: &Lease, error: &MeasurementFailure, started: Instant) {
-        tracing::warn!(
-            adapter_id = self.id,
-            generation = lease.generation,
-            phase = "cleanup",
-            category = failure_category(error),
-            elapsed_ms = elapsed_millis(started),
-            "browser cleanup failed"
-        );
-    }
-
-    fn emit_cleanup_success(&self, lease: &Lease, started: Instant) {
-        tracing::debug!(
-            adapter_id = self.id,
-            generation = lease.generation,
-            phase = "cleanup",
-            elapsed_ms = elapsed_millis(started),
-            "browser cleanup completed"
-        );
     }
 
     fn close_session(&self, lease: &Lease) -> Option<MeasurementFailure> {
