@@ -50,7 +50,7 @@ impl AgentBrowserAdapter {
         // socket lives in a short, owned directory under the system temporary
         // directory.
         let runtime_name = format!("gallus-{unique}");
-        let runtime = std::env::temp_dir().join(&runtime_name);
+        let runtime = self.config.runtime_root.join(&runtime_name);
         let scratch = open_shared_root(&self.config.scratch_root)?;
         scratch.create_dir(&name).map_err(|error| {
             MeasurementFailure::Unavailable(format!(
@@ -66,12 +66,7 @@ impl AgentBrowserAdapter {
                 "cannot create the case home: {error}"
             )));
         }
-        let temp =
-            Dir::open_ambient_dir(std::env::temp_dir(), ambient_authority()).map_err(|error| {
-                MeasurementFailure::Unavailable(format!(
-                    "cannot open the temporary directory: {error}"
-                ))
-            })?;
+        let temp = open_runtime_root(&self.config.runtime_root)?;
         if let Err(error) = temp.create_dir(&runtime_name) {
             drop(scratch.remove_dir_all(&name));
             return Err(MeasurementFailure::Unavailable(format!(
@@ -125,6 +120,12 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
         (OsString::from("AGENT_BROWSER_SOCKET_DIR"), runtime),
         (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
     ]
+}
+
+fn open_runtime_root(path: &std::path::Path) -> Result<Dir, MeasurementFailure> {
+    Dir::open_ambient_dir(path, ambient_authority()).map_err(|error| {
+        MeasurementFailure::Unavailable(format!("cannot open {}: {error}", path.display()))
+    })
 }
 
 pub(super) fn open_shared_root(path: &std::path::Path) -> Result<Dir, MeasurementFailure> {

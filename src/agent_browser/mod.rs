@@ -30,6 +30,7 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
+use cleanup::{ProcessTable, SystemProcessTable};
 use lease::{Lease, environment};
 use process::{ProcessRunner, ProcessSpec, SystemRunner};
 use protocol::CommandArgs;
@@ -60,6 +61,8 @@ pub struct AgentBrowserConfig {
     pub chrome: Option<PathBuf>,
     /// The root under which each case gets an owned scratch directory.
     pub scratch_root: PathBuf,
+    /// The root under which each case gets a short runtime and socket directory.
+    pub runtime_root: PathBuf,
     /// The measurement deadline, including readiness.
     pub measurement_budget: Duration,
     /// The cleanup deadline.
@@ -78,15 +81,16 @@ impl AgentBrowserConfig {
     ///
     /// # Returns
     ///
-    /// A configuration with a 25-second measurement budget, a 5-second cleanup
-    /// budget, a 15-second readiness budget, no pinned browser, and no browser
-    /// launch.
+    /// A configuration with the system temporary directory as its runtime root,
+    /// a 25-second measurement budget, a 5-second cleanup budget, a 15-second
+    /// readiness budget, no pinned browser, and no browser launch.
     #[must_use]
-    pub const fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
+    pub fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
         Self {
             executable,
             chrome: None,
             scratch_root,
+            runtime_root: std::env::temp_dir(),
             measurement_budget: Duration::from_secs(25),
             cleanup_budget: Duration::from_secs(5),
             readiness_budget: Duration::from_secs(15),
@@ -119,6 +123,7 @@ struct Slot {
 /// An adapter that measures one fresh case at a time.
 pub struct AgentBrowserAdapter {
     runner: Arc<dyn ProcessRunner>,
+    processes: Arc<dyn ProcessTable>,
     config: AgentBrowserConfig,
     slot: Mutex<Slot>,
     id: u64,
@@ -141,11 +146,22 @@ impl AgentBrowserAdapter {
         Self::with_runner(config, Arc::new(SystemRunner))
     }
 
-    /// Builds an adapter with an injected process runner.
+    /// Builds an adapter with an injected process runner and process table.
     #[must_use]
     pub(crate) fn with_runner(config: AgentBrowserConfig, runner: Arc<dyn ProcessRunner>) -> Self {
+        Self::with_runner_and_processes(config, runner, Arc::new(SystemProcessTable))
+    }
+
+    /// Builds an adapter with all process-facing dependencies injected.
+    #[must_use]
+    pub(crate) fn with_runner_and_processes(
+        config: AgentBrowserConfig,
+        runner: Arc<dyn ProcessRunner>,
+        processes: Arc<dyn ProcessTable>,
+    ) -> Self {
         Self {
             runner,
+            processes,
             config,
             slot: Mutex::new(Slot::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
@@ -274,11 +290,11 @@ impl AgentBrowserAdapter {
             ))),
             Err(error) => Some(MeasurementFailure::Cleanup(error.to_string())),
         };
-        let survivor_failure = inspect_survivors(&lease.namespace);
+        let survivor_failure = self.inspect_survivors(&lease.namespace);
         let removal = Dir::open_ambient_dir(&self.config.scratch_root, ambient_authority())
             .and_then(|dir| dir.remove_dir_all(&lease.name))
             .map_err(|error| error.to_string());
-        let runtime_removal = Dir::open_ambient_dir(std::env::temp_dir(), ambient_authority())
+        let runtime_removal = Dir::open_ambient_dir(&self.config.runtime_root, ambient_authority())
             .and_then(|dir| dir.remove_dir_all(&lease.runtime_name))
             .map_err(|error| error.to_string());
         let base = lease.base.display();
@@ -312,27 +328,29 @@ fn commands_as_json(commands: &[CommandArgs]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn inspect_survivors(namespace: &str) -> Option<MeasurementFailure> {
-    let processes = match cleanup::survivors(namespace) {
-        Ok(processes) => processes,
-        Err(error) => {
-            return Some(MeasurementFailure::Cleanup(format!(
-                "cannot inspect owned processes: {error}"
-            )));
+impl AgentBrowserAdapter {
+    fn inspect_survivors(&self, namespace: &str) -> Option<MeasurementFailure> {
+        let processes = match self.processes.survivors(namespace) {
+            Ok(processes) => processes,
+            Err(error) => {
+                return Some(MeasurementFailure::Cleanup(format!(
+                    "cannot inspect owned processes: {error}"
+                )));
+            }
+        };
+        if processes.is_empty() {
+            return None;
         }
-    };
-    if processes.is_empty() {
-        return None;
-    }
-    cleanup::terminate(namespace, &processes);
-    match cleanup::survivors(namespace) {
-        Ok(remaining) if remaining.is_empty() => None,
-        Ok(remaining) => Some(MeasurementFailure::Cleanup(format!(
-            "{} owned processes survived close",
-            remaining.len()
-        ))),
-        Err(error) => Some(MeasurementFailure::Cleanup(format!(
-            "cannot re-inspect owned processes: {error}"
-        ))),
+        self.processes.terminate(namespace, &processes);
+        match self.processes.survivors(namespace) {
+            Ok(remaining) if remaining.is_empty() => None,
+            Ok(remaining) => Some(MeasurementFailure::Cleanup(format!(
+                "{} owned processes survived close",
+                remaining.len()
+            ))),
+            Err(error) => Some(MeasurementFailure::Cleanup(format!(
+                "cannot re-inspect owned processes: {error}"
+            ))),
+        }
     }
 }

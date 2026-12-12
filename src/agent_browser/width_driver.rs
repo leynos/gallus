@@ -9,8 +9,12 @@
 mod errors;
 #[path = "width_driver_fake.rs"]
 mod fake;
+#[path = "width_driver_lease.rs"]
+mod lease_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
+#[path = "width_driver_table.rs"]
+mod table_tests;
 
 use std::sync::Arc;
 

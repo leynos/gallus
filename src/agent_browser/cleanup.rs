@@ -10,6 +10,24 @@ use std::{process::Command, thread, time::Duration};
 
 use cap_std::{ambient_authority, fs::Dir};
 
+/// The process inspection and termination operations the adapter depends on.
+pub(crate) trait ProcessTable: Send + Sync {
+    /// Returns the living processes whose command line names the namespace.
+    fn survivors(&self, namespace: &str) -> Result<Vec<u32>, String>;
+
+    /// Sends TERM to the processes, then KILL to any that survive a short grace.
+    fn terminate(&self, namespace: &str, processes: &[u32]);
+}
+
+/// The production process table backed by `/proc` and `kill`.
+pub(crate) struct SystemProcessTable;
+
+impl ProcessTable for SystemProcessTable {
+    fn survivors(&self, namespace: &str) -> Result<Vec<u32>, String> { survivors(namespace) }
+
+    fn terminate(&self, namespace: &str, processes: &[u32]) { terminate(namespace, processes); }
+}
+
 /// Returns the living processes whose command line names the namespace.
 pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())

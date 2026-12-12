@@ -1,4 +1,8 @@
 //! The Python `Scenario` and `Viewport` configuration classes.
+//!
+//! Both wrappers validate through the core input constructors at construction
+//! time and return `ConfigurationError` before any browser or process starts.
+//! They carry only the validated core values into `pool.rs`.
 
 use gallus_core::case::{Dpr, Scenario as CoreScenario, Selector, Url, Viewport as CoreViewport};
 use pyo3::prelude::*;

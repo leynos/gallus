@@ -1,0 +1,198 @@
+//! Process-table injection and survivor tests.
+
+use std::{
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use wait_timeout::ChildExt;
+
+use super::{
+    super::cleanup::{ProcessTable, SystemProcessTable},
+    *,
+};
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_known_survivor_is_found_and_terminated() {
+    let namespace = format!("gallus-survivor-{}-{}", std::process::id(), line!());
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' TERM; while :; do sleep 1; done",
+            namespace.as_str(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the survivor process should start");
+    let table = SystemProcessTable;
+    let found = table
+        .survivors(&namespace)
+        .expect("the process scan should succeed");
+    assert!(
+        found.contains(&child.id()),
+        "the scan must find the process whose command line names the namespace: {found:?}"
+    );
+    table.terminate(&namespace, &found);
+    let status = child
+        .wait_timeout(Duration::from_secs(5))
+        .expect("the terminated survivor should be reapable");
+    assert!(status.is_some(), "the owned process must be terminated");
+    assert!(
+        table
+            .survivors(&namespace)
+            .expect("the post-termination scan should succeed")
+            .is_empty(),
+        "no process naming the namespace may survive termination"
+    );
+}
+
+struct FakeProcessTable {
+    scans: Mutex<Vec<Result<Vec<u32>, String>>>,
+    terminated: Mutex<Vec<Vec<u32>>>,
+}
+
+impl FakeProcessTable {
+    fn new(scans: Vec<Result<Vec<u32>, String>>) -> Self {
+        Self {
+            scans: Mutex::new(scans),
+            terminated: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn terminated(&self) -> Vec<Vec<u32>> {
+        self.terminated
+            .lock()
+            .map_or_else(|_| Vec::new(), |terminated| terminated.clone())
+    }
+}
+
+impl ProcessTable for FakeProcessTable {
+    fn survivors(&self, _namespace: &str) -> Result<Vec<u32>, String> {
+        self.scans.lock().map_or_else(
+            |_| Err("the fake scan lock is poisoned".to_owned()),
+            |mut scans| {
+                if scans.is_empty() {
+                    Ok(Vec::new())
+                } else {
+                    scans.remove(0)
+                }
+            },
+        )
+    }
+
+    fn terminate(&self, _namespace: &str, processes: &[u32]) {
+        if let Ok(mut terminated) = self.terminated.lock() {
+            terminated.push(processes.to_vec());
+        }
+    }
+}
+
+fn adapter_with_table(
+    root: &TempDir,
+    runner: Arc<FakeRunner>,
+    table: Arc<FakeProcessTable>,
+) -> AgentBrowserAdapter {
+    AgentBrowserAdapter::with_runner_and_processes(
+        AgentBrowserConfig::new(
+            PathBuf::from("/usr/bin/agent-browser"),
+            root.path().to_path_buf(),
+        ),
+        runner,
+        table,
+    )
+}
+
+#[test]
+fn a_survivor_is_terminated_through_the_injected_table() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let table = Arc::new(FakeProcessTable::new(vec![Ok(vec![42]), Ok(Vec::new())]));
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter_with_table(&root, runner, Arc::clone(&table));
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "the measurement must pass when cleanup succeeds"
+    );
+    assert_eq!(
+        table.terminated(),
+        vec![vec![42]],
+        "the injected process table must receive the survivor"
+    );
+}
+
+#[test]
+fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let table = Arc::new(FakeProcessTable::new(vec![
+        Err("proc unavailable".to_owned()),
+        Err("proc unavailable".to_owned()),
+    ]));
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter_with_table(&root, runner, table);
+    let first = measure(&adapter);
+    assert_eq!(
+        first.status(),
+        CaseStatus::Error,
+        "a failed survivor scan must be a cleanup error"
+    );
+    assert_eq!(
+        first.reason().name(),
+        "cleanup",
+        "the cleanup failure must be primary"
+    );
+    let second = measure(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "the cleanup failure must quarantine the adapter"
+    );
+}
+
+#[test]
+fn a_survivor_that_remains_after_termination_is_a_cleanup_failure() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let table = Arc::new(FakeProcessTable::new(vec![Ok(vec![42]), Ok(vec![42])]));
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter_with_table(&root, runner, table);
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a surviving process must fail cleanup"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the remaining survivor is a cleanup failure"
+    );
+}
+
+#[test]
+fn a_custom_runtime_root_is_used_and_cleaned() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runtime = TempDir::new().expect("the runtime root should exist");
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.runtime_root = runtime.path().to_path_buf();
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let adapter = AgentBrowserAdapter::with_runner_and_processes(config, runner, table);
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "a custom runtime root must not change the measurement"
+    );
+    assert!(
+        is_empty(runtime.path()),
+        "the runtime directory must be removed from the injected root"
+    );
+}

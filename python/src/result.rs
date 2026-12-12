@@ -1,4 +1,9 @@
 //! The Python `CaseResult` class and its exception mapping.
+//!
+//! The wrapper reads the core `CaseResult` without adding policy: it exposes
+//! the bounded verdict, measurement and session evidence, and raises the
+//! exported exception classes for each core status. The native core remains
+//! the owner of evaluation precedence and diagnostic text.
 
 use gallus_core::case::{
     CaseReason,

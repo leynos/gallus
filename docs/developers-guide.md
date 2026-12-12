@@ -244,13 +244,19 @@ The live lanes are development-only and require the pinned toolchains:
   geometry comparison.
 
 The adapter gives each case a unique session, namespace, and short owned socket
-directory under the system temporary directory, because agent-browser caps a
-session socket path at 103 bytes and Chrome caps its singleton socket path.
-Profiles and scratch files live under `target/`. Cleanup failure quarantines
-the adapter, and no retry or warm reuse is attempted. A missing socket
-directory, daemon, or browser should be diagnosed with
-`agent-browser session list --namespace <name>` and by scanning `/proc` for the
-reported namespace; the lanes remove only their own namespaced processes.
+directory under a runtime root, because agent-browser caps a session socket
+path at 103 bytes and Chrome caps its singleton socket path.
+`AgentBrowserConfig` carries both `scratch_root` and `runtime_root`; the
+constructor defaults the runtime root to the system temporary directory, and
+tests can substitute a short owned root. Profiles and scratch files live under
+`target/`. Cleanup failure quarantines the adapter, and no retry or warm reuse
+is attempted. A missing socket directory, daemon, or browser should be
+diagnosed with `agent-browser session list --namespace <name>` and by scanning
+`/proc` for the reported namespace; the lanes remove only their own namespaced
+processes. The `ProcessTable` trait isolates `/proc` scanning and `kill`; the
+production `SystemProcessTable` is injected through the adapter constructor,
+and tests substitute a fake table for cleanup, quarantine and survivor
+transitions.
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one

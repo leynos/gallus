@@ -1,4 +1,9 @@
 //! The Python `Contract` class and contract error mapping.
+//!
+//! Construction delegates to the native `galen-core-v1` compiler and attaches
+//! the located line and span to the exported `InvalidContract` or
+//! `UnsupportedFeature` exception, so Python callers see the same admission
+//! boundary as Rust callers.
 
 use gallus_core::contract::{Contract as CoreContract, ContractError};
 use pyo3::{prelude::*, types::PyType};

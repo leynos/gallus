@@ -1,4 +1,9 @@
 //! The Python `BrowserViewPool` resource scope.
+//!
+//! The pool owns the native `AgentBrowserAdapter`, resolves the executable and
+//! scratch root at its constructor boundary, and releases the interpreter
+//! during native work. It exposes one synchronous worker to Python and maps the
+//! core case result into the named exception surface in `result.rs`.
 
 use std::{
     path::PathBuf,
