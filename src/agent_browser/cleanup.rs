@@ -43,6 +43,54 @@ impl ProcessTable for SystemProcessTable {
     }
 }
 
+struct CleanupEvent {
+    failed: bool,
+    category: &'static str,
+}
+
+impl CleanupEvent {
+    fn new(failure: Option<&MeasurementFailure>) -> Self {
+        failure.map_or(
+            Self {
+                failed: false,
+                category: "none",
+            },
+            |error| Self {
+                failed: true,
+                category: failure_category(error),
+            },
+        )
+    }
+
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "tracing macros expand to many branches; the two fixed levels share one field set"
+    )]
+    fn emit(self, adapter_id: u64, generation: u64, started: Instant) {
+        if self.failed {
+            tracing::warn!(
+                adapter_id,
+                generation,
+                phase = "cleanup",
+                outcome = "failed",
+                category = self.category,
+                elapsed_ms = elapsed_millis(started),
+                "browser cleanup finished"
+            );
+        } else {
+            tracing::debug!(
+                adapter_id,
+                generation,
+                phase = "cleanup",
+                outcome = "completed",
+                category = self.category,
+                elapsed_ms = elapsed_millis(started),
+                "browser cleanup finished"
+            );
+        }
+    }
+}
+
 /// Returns the living processes whose command line names the namespace.
 pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
@@ -171,27 +219,9 @@ impl AgentBrowserAdapter {
     }
 
     fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {
-        match failure {
-            Some(error) => tracing::event!(
-                tracing::Level::WARN,
-                adapter_id = self.id,
-                generation = lease.generation,
-                phase = "cleanup",
-                category = failure_category(error),
-                elapsed_ms = elapsed_millis(started),
-                "browser cleanup failed"
-            ),
-            None => tracing::event!(
-                tracing::Level::DEBUG,
-                adapter_id = self.id,
-                generation = lease.generation,
-                phase = "cleanup",
-                elapsed_ms = elapsed_millis(started),
-                "browser cleanup completed"
-            ),
-        }
+        let event = CleanupEvent::new(failure);
+        event.emit(self.id, lease.generation, started);
     }
-
     fn close_session(&self, lease: &Lease) -> Option<MeasurementFailure> {
         let spec = ProcessSpec {
             program: self.config.executable.clone(),
