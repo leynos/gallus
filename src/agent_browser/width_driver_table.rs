@@ -3,17 +3,17 @@
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use cap_std::{ambient_authority, fs::Dir};
+use proptest::prelude::*;
 use wait_timeout::ChildExt;
 
 use super::{
     super::{
         cleanup::{ProcessTable, SystemProcessTable},
-        fs::{DirectoryOps, SystemDirectoryOps},
+        fs::SystemDirectoryOps,
     },
     *,
 };
@@ -55,13 +55,13 @@ fn a_known_survivor_is_found_and_terminated() {
     );
 }
 
-struct FakeProcessTable {
+pub(super) struct FakeProcessTable {
     scans: Mutex<Vec<Result<Vec<u32>, String>>>,
     terminated: Mutex<Vec<(Vec<u32>, Duration)>>,
 }
 
 impl FakeProcessTable {
-    fn new(scans: Vec<Result<Vec<u32>, String>>) -> Self {
+    pub(super) fn new(scans: Vec<Result<Vec<u32>, String>>) -> Self {
         Self {
             scans: Mutex::new(scans),
             terminated: Mutex::new(Vec::new()),
@@ -229,119 +229,6 @@ fn a_cleanup_failure_emits_a_quarantine_event() {
     );
 }
 
-struct FakeDirectoryOps {
-    failures: Mutex<Vec<Result<(), String>>>,
-    removals: Mutex<Vec<(PathBuf, String)>>,
-}
-
-impl FakeDirectoryOps {
-    fn new(failures: Vec<Result<(), String>>) -> Self {
-        Self {
-            failures: Mutex::new(failures),
-            removals: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn removals(&self) -> Vec<(PathBuf, String)> {
-        self.removals
-            .lock()
-            .map_or_else(|_| Vec::new(), |removals| removals.clone())
-    }
-}
-
-impl DirectoryOps for FakeDirectoryOps {
-    fn remove(&self, root: &std::path::Path, name: &str) -> Result<(), String> {
-        if let Ok(mut removals) = self.removals.lock() {
-            removals.push((root.to_path_buf(), name.to_owned()));
-        }
-        self.failures.lock().map_or_else(
-            |_| Err("the fake removal lock is poisoned".to_owned()),
-            |mut failures| {
-                if failures.is_empty() {
-                    Ok(())
-                } else {
-                    failures.remove(0)
-                }
-            },
-        )
-    }
-}
-
-#[test]
-fn a_failed_lease_rollback_is_reported() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let table = Arc::new(FakeProcessTable::new(Vec::new()));
-    let directories = Arc::new(FakeDirectoryOps::new(vec![Err("denied".to_owned())]));
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
-        AgentBrowserConfig::new(
-            PathBuf::from("/usr/bin/agent-browser"),
-            root.path().to_path_buf(),
-        ),
-        runner,
-        table,
-        directories,
-    );
-    let generation = 1;
-    let serial = adapter.serial.load(Ordering::Relaxed);
-    let unique = format!(
-        "{}-{}-{generation}-{serial}",
-        std::process::id(),
-        adapter.id
-    );
-    let runtime_name = format!("gallus-{unique}");
-    let temp = Dir::open_ambient_dir(std::env::temp_dir(), ambient_authority())
-        .expect("the temporary directory should open");
-    temp.create_dir(&runtime_name)
-        .expect("the test should create the colliding socket directory");
-    let failure = adapter
-        .lease(generation)
-        .expect_err("the colliding socket directory must fail the lease");
-    assert!(
-        matches!(
-            failure,
-            MeasurementFailure::Unavailable(ref detail)
-                if detail.contains("rollback of case-") && detail.contains("denied")
-        ),
-        "the rollback failure must be reported with the lease failure: {failure:?}"
-    );
-    temp.remove_dir_all(&runtime_name)
-        .expect("the test socket directory should be removable");
-}
-
-#[test]
-fn a_failed_case_removal_is_a_cleanup_failure() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let table = Arc::new(FakeProcessTable::new(Vec::new()));
-    let directories = Arc::new(FakeDirectoryOps::new(vec![Err("denied".to_owned())]));
-    let injected: Arc<dyn DirectoryOps> = directories.clone();
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
-        AgentBrowserConfig::new(
-            PathBuf::from("/usr/bin/agent-browser"),
-            root.path().to_path_buf(),
-        ),
-        runner,
-        table,
-        injected,
-    );
-    let result = measure(&adapter);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Error,
-        "a failed directory removal must be a cleanup error"
-    );
-    assert!(
-        !directories.removals().is_empty(),
-        "cleanup must attempt the injected directory removal"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "cleanup",
-        "the removal failure must be the primary cleanup reason"
-    );
-}
-
 #[test]
 fn the_adapter_records_bounded_metrics() {
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
@@ -373,6 +260,31 @@ fn the_adapter_records_bounded_metrics() {
         assert!(
             names.iter().any(|name| name == expected),
             "the adapter must record {expected}; saw {names:?}"
+        );
+    }
+}
+
+proptest! {
+    #[test]
+    fn adapter_generations_and_sessions_are_unique(count in 1usize..8) {
+        let root = TempDir::new().expect("the scratch root should exist");
+        let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+        let table = Arc::new(FakeProcessTable::new(Vec::new()));
+        let adapter = adapter_with_table(&root, runner, table);
+        let mut generations = Vec::new();
+        let mut sessions = std::collections::HashSet::new();
+        for _ in 0..count {
+            let result = measure(&adapter);
+            let evidence = result.evidence().expect("a measured case must carry evidence");
+            generations.push(evidence.generation);
+            sessions.insert(evidence.session.clone());
+        }
+        prop_assert_eq!(sessions.len(), count, "every lease must own a distinct session");
+        prop_assert!(
+            generations.windows(2).all(|window| {
+                window.first().zip(window.get(1)).is_some_and(|(left, right)| right > left)
+            }),
+            "generations must increase strictly: {generations:?}"
         );
     }
 }

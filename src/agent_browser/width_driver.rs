@@ -5,6 +5,8 @@
 //! through the real parser. Raw, error, and blocking modes cover malformed,
 //! oversized, timed-out, transport, cleanup, and concurrent cases.
 
+#[path = "width_driver_directories.rs"]
+mod directory_tests;
 #[path = "width_driver_errors.rs"]
 mod errors;
 #[path = "width_driver_fake.rs"]

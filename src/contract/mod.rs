@@ -56,6 +56,8 @@ mod lexer;
 mod lower;
 mod page;
 #[cfg(test)]
+mod props;
+#[cfg(test)]
 mod width_parse;
 
 pub use error::ContractError;

@@ -79,6 +79,13 @@ Cranelift defaults. The release route keeps `-Zpolonius=next` only for a
 project whose source needs the borrow-checker analysis; every other project
 clears `RUSTFLAGS` and uses stable Cargo, which cannot parse nightly-only flags.
 
+The host-only `width-browser` and `width-reference` lanes override `RUSTFLAGS`
+with `HOST_RUST_FLAGS`. That route keeps warnings denied, the pinned `mold`
+linker and the same toolchain, but omits the Cranelift codegen backend because
+the current Cranelift release cannot compile the SHA-2 path this host selects
+(`llvm.x86.sse2.pmulhu.w`). Ordinary gates, including `make test`, continue to
+use `DEV_RUST_FLAGS`; only the live browser lanes take the host route.
+
 Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
 compiler as the build.
