@@ -1,7 +1,8 @@
 # 1.1.2. Check a real page's width from Python
 
-Status: APPROVED 2026-12-11. Implementation authorized by the owner, who
-instructed the implementer to begin and to mark this plan approved.
+Status: BLOCKED 2026-12-12. The implementation exceeded the plan's hard 8,000
+net code-line tolerance and the hosted completeness assessment is blocking;
+owner direction is required before further scope or merge. See Blockers.
 
 ## Purpose / big picture
 
@@ -621,6 +622,32 @@ signature and reproduces executable bodies verbatim. `verification/` holds the
 independent interval specification and lemmas; `target/width-verification/`
 holds only generated output. `make verify-width` is host-only and is not part
 of the ordinary gate graph.
+
+## Blockers
+
+2026-12-12. The implementation is not complete against this approved plan. The
+owner's direction is required before further implementation or merge.
+
+- The plan's hard tolerance is "Stop above 8,000 code lines". The hosted
+  completeness assessment measured approximately 11,799 net code lines after
+  the review remediation. No owner waiver or tolerance disposition exists.
+- The CodeRabbit completeness assessment at head
+  `4bfaf1780d3586d6ae93a91ac14ec42d1e9361f6` is blocking and says "Do not merge
+  yet". It reports plan gaps in scratch ownership, owned-process tracking and
+  the shared deadline, process-wide single-case admission, partial-lease
+  rollback, transform rejection and raw evidence, native SIGINT readiness,
+  sensitive command details, located empty-selection errors, correspondence
+  checks and precedence, and the line-count tolerance.
+- The proof assessment is conditional: it requires an explicit refinement link
+  from the generated classifier contract to `inclusive_upper_holds` and
+  pairwise exclusivity in the partition lemma.
+- At the last observation, hosted `build-test` was queued on attempt 2 and the
+  Gecko check had passed. The PR is still a draft.
+
+Next action: the owner must either authorize the overrun and the remaining
+repair scope, or direct a descope/split. After that decision, repair, rerun the
+deterministic and live gates, and request a fresh completeness and proof
+assessment on the new head.
 
 ## Outcomes & retrospective
 
