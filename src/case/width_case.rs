@@ -188,11 +188,29 @@ fn a_capability_failure_is_inconclusive() {
     );
 }
 
-#[test]
-fn a_cleanup_failure_preserves_a_confirmed_violation() {
+#[rstest]
+#[case(721, None, "cleanup", "above_upper")]
+#[case(
+    720,
+    Some(MeasurementFailure::Capability("fractional geometry".to_owned())),
+    "cleanup",
+    "capability"
+)]
+#[case(
+    720,
+    Some(MeasurementFailure::Transport("cannot start".to_owned())),
+    "transport",
+    "cleanup"
+)]
+fn cleanup_and_measurement_failures_keep_the_stricter_status(
+    #[case] measured: i64,
+    #[case] failure: Option<MeasurementFailure>,
+    #[case] primary: &str,
+    #[case] subordinate: &str,
+) {
     let outcome = MeasurementOutcome {
-        measurement: Some(measurement(721, 1.0)),
-        failure: None,
+        measurement: Some(measurement(measured, 1.0)),
+        failure,
         cleanup: Some(MeasurementFailure::Cleanup("close failed".to_owned())),
         evidence: None,
     };
@@ -200,79 +218,19 @@ fn a_cleanup_failure_preserves_a_confirmed_violation() {
     assert_eq!(
         result.status(),
         CaseStatus::Error,
-        "cleanup failure outranks the verdict"
+        "an error-class failure must outrank the measurement verdict"
     );
     assert_eq!(
         result.reason().name(),
-        "cleanup",
-        "the cleanup failure is primary"
+        primary,
+        "the stricter failure must remain primary"
     );
     assert!(
         result
             .subordinate()
             .iter()
-            .any(|reason| reason.name() == "above_upper"),
-        "the confirmed one-pixel violation must remain subordinate: {:?}",
-        result.subordinate()
-    );
-}
-
-#[test]
-fn cleanup_outranks_an_inconclusive_measurement_failure() {
-    let outcome = MeasurementOutcome {
-        measurement: Some(measurement(720, 1.0)),
-        failure: Some(MeasurementFailure::Capability(
-            "fractional geometry".to_owned(),
-        )),
-        cleanup: Some(MeasurementFailure::Cleanup("close failed".to_owned())),
-        evidence: None,
-    };
-    let result = run_with(outcome, 1.0);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Error,
-        "cleanup failure must outrank an inconclusive measurement"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "cleanup",
-        "the cleanup failure must remain primary"
-    );
-    assert!(
-        result
-            .subordinate()
-            .iter()
-            .any(|reason| reason.name() == "capability"),
-        "the capability failure must remain subordinate: {:?}",
-        result.subordinate()
-    );
-}
-
-#[test]
-fn an_equal_severity_tie_keeps_the_measurement_failure_primary() {
-    let outcome = MeasurementOutcome {
-        measurement: Some(measurement(720, 1.0)),
-        failure: Some(MeasurementFailure::Transport("cannot start".to_owned())),
-        cleanup: Some(MeasurementFailure::Cleanup("close failed".to_owned())),
-        evidence: None,
-    };
-    let result = run_with(outcome, 1.0);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Error,
-        "two error-class failures keep the run an error"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "transport",
-        "the measurement failure wins an equal-severity tie"
-    );
-    assert!(
-        result
-            .subordinate()
-            .iter()
-            .any(|reason| reason.name() == "cleanup"),
-        "the cleanup failure must remain subordinate: {:?}",
+            .any(|reason| reason.name() == subordinate),
+        "the {subordinate} reason must remain subordinate: {:?}",
         result.subordinate()
     );
 }
