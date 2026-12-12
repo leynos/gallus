@@ -3,18 +3,18 @@ source: tests/conformance/acceptance_tests.rs
 expression: report.render()
 ---
 Conformance report
-  cases: comparable 59, inconclusive 0
-  recognition: 59 of 59
-  rejection: 10 of 10
-  structural: 16 of 16
-  semantic: 27 of 33
-  partition accepted syntax: 16
-  partition rejected syntax: 10
-  partition structure: 16
-  partition passing semantics: 15
-  partition failing semantics: 18
+  cases: comparable 84, inconclusive 0
+  recognition: 84 of 84
+  rejection: 13 of 13
+  structural: 25 of 25
+  semantic: 35 of 46
+  partition accepted syntax: 25
+  partition rejected syntax: 13
+  partition structure: 25
+  partition passing semantics: 22
+  partition failing semantics: 24
   partition visible: 3
-  quirk: 4; unmodelled: 2; quarantined: 0
+  quirk: 4; unmodelled: 3; quarantined: 0
   discrepancies:
     dim-width-range-720: Semantic
     dim-height-range-80: Semantic
@@ -22,3 +22,8 @@ Conformance report
     dim-exact-240: Semantic
     dim-exact-240-upper: Semantic
     dim-approx-102: Semantic
+    dim-zero-exact-0: Semantic
+    dim-near-max-exact-at: Semantic
+    dim-zero-near-max-range-upper: Semantic
+    dim-zero-exact-at-upper: Semantic
+    dim-near-max-exact-at-lower: Semantic

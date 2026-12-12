@@ -1,0 +1,56 @@
+---
+source: tests/conformance/production_tests.rs
+expression: "render_validation(&eligible, &excluded)"
+---
+Production validation report
+  eligible: 22
+    dim-width-range-239: failed; admitted integer width witness
+    dim-width-range-240: passed; admitted integer width witness
+    dim-width-range-720: passed; admitted integer width witness
+    dim-width-range-721: failed; admitted integer width witness
+    dim-width-range-absent: failed; presence or displayed-state witness
+    dim-width-range-hidden: failed; presence or displayed-state witness
+    dim-width-range-360: passed; admitted integer width witness
+    dim-exact-239: failed; admitted integer width witness
+    dim-exact-240: passed; admitted integer width witness
+    dim-exact-240-upper: passed; admitted integer width witness
+    dim-exact-241: failed; admitted integer width witness
+    dim-zero-exact-0: passed; admitted integer width witness
+    dim-zero-exact-1: failed; admitted integer width witness
+    dim-near-max-exact-below: failed; admitted integer width witness
+    dim-near-max-exact-at: passed; admitted integer width witness
+    dim-near-max-exact-above: failed; admitted integer width witness
+    dim-zero-near-max-range-zero: passed; admitted integer width witness
+    dim-zero-near-max-range-inside: passed; admitted integer width witness
+    dim-zero-near-max-range-upper: passed; admitted integer width witness
+    dim-zero-near-max-range-above: failed; admitted integer width witness
+    dim-zero-exact-at-upper: passed; admitted integer width witness
+    dim-near-max-exact-at-lower: passed; admitted integer width witness
+  excluded: 27
+    dim-height-range-39: specification is outside the admitted width profile
+    dim-height-range-40: specification is outside the admitted width profile
+    dim-height-range-60: specification is outside the admitted width profile
+    dim-height-range-80: specification is outside the admitted width profile
+    dim-height-range-81: specification is outside the admitted width profile
+    dim-height-range-absent: specification is outside the admitted width profile
+    dim-height-range-hidden: specification is outside the admitted width profile
+    dim-ge-99: specification is outside the admitted width profile
+    dim-ge-100: specification is outside the admitted width profile
+    dim-le-100: specification is outside the admitted width profile
+    dim-le-101: specification is outside the admitted width profile
+    dim-approx-97: specification is outside the admitted width profile
+    dim-approx-98: specification is outside the admitted width profile
+    dim-approx-102: specification is outside the admitted width profile
+    dim-approx-103: specification is outside the admitted width profile
+    dim-gt-100: specification is outside the admitted width profile
+    dim-gt-101: specification is outside the admitted width profile
+    dim-lt-99: specification is outside the admitted width profile
+    dim-lt-100: specification is outside the admitted width profile
+    dim-decimal-240: specification is outside the admitted width profile
+    dim-decimal-241: specification is outside the admitted width profile
+    dim-reversed-500: reversed range is outside the evaluated domain
+    dim-zero-exact-below: negative measurement is outside the admitted domain
+    dim-zero-near-max-range-below: negative measurement is outside the admitted domain
+    visible-present: specification is outside the admitted width profile
+    visible-absent: specification is outside the admitted width profile
+    visible-hidden: specification is outside the admitted width profile

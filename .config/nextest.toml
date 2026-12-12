@@ -42,5 +42,14 @@ max-threads = 1
 filter = 'binary(conformance) & test(/^(live|record)::/)'
 test-group = 'oracle-live'
 
+# The real-page reference lane launches Chrome and two Java probes. It owns the
+# same exclusive slot as the live oracle so no other browser or oracle process
+# competes with its measurement, and it gets a wider timeout for cold browser
+# startup.
+[[profile.default.overrides]]
+filter = 'binary(conformance) & test(/^width_reference::/)'
+test-group = 'oracle-live'
+slow-timeout = { period = "300s", terminate-after = 2, grace-period = "10s" }
+
 [test-groups.oracle-live]
 max-threads = 1

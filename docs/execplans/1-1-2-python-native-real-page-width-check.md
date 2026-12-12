@@ -1,6 +1,7 @@
 # 1.1.2. Check a real page's width from Python
 
-Status: DRAFT. Owner approval required before implementation.
+Status: APPROVED 2026-12-11. Implementation authorized by the owner, who
+instructed the implementer to begin and to mark this plan approved.
 
 ## Purpose / big picture
 
@@ -448,10 +449,45 @@ and evidence before declaring completion.
 
 - [x] 2026-12-11 UTC. Confirmed baseline, dependency and design evidence.
 - [x] 2026-12-11 UTC. Reviewed arithmetic and independent browser evidence.
-- [ ] Obtain prerequisite closure and explicit implementation approval.
-- [ ] M0. Establish the width reference.
-- [ ] M1. Compile the contract.
-- [ ] M2. Verify production semantics.
+- [x] 2026-12-11 UTC. Merged `origin/main` PR #19, which checks roadmap
+  1.1.1 and records the owner's acceptance. The prerequisite is closed.
+- [x] 2026-12-11 UTC. Owner instructed implementation to begin and the plan
+  to be marked approved; recorded above without changing scope.
+- [x] 2026-12-12 UTC. M0 corpus expanded from 59 to 83 comparable cases. New
+  syntax, page-structure and semantic questions cover zero, the 32-bit maximum,
+  overflow rejection, reversed bounds, duplicate objects, empty and nested
+  pages, trailing page garbage, and adjacent measurements. The live oracle
+  agrees with every recorded answer. The reversed-bound semantic case is
+  recorded as `unmodelled` because the integer reference model presumes an
+  ordered interval.
+- [x] 2026-12-12 UTC. Committed control (720 px) and seeded (721 px) fixtures,
+  a fixture manifest with per-variant SHA-256 digests, the pinned Chrome for
+  Testing 159.0.8154.6 toolchain, the development-only `RealPageMain` WebDriver
+  adapter, and the ignored `width_reference` lane. The reference lane is
+  pending its first green run.
+- [x] 2026-12-12 UTC. M0. The reference lane passed: the control page measured
+  720 CSS pixels and passed Galen's `width 240 to 720 px` validation; the
+  seeded page measured 721 and failed with `out_of_range` and the message
+  `"checkout" width is 721px which is not in range of 240 to 720px`. Each run
+  used a distinct Java process and a fresh Chrome session at an observed
+  viewport of 1280x800, DPR 1.0, scroll (0, 0). Evidence, including browser,
+  driver, Java, OS, font and fixture digests, is in
+  `target/width-reference/evidence.json`.
+- [x] 2026-12-12 UTC. M1. The production compiler admits the width-only page
+  and rejects trailing input, malformed indentation, unknown predicates,
+  unsupported forms, duplicates, reversed bounds and overflow with located
+  errors. The conformance production candidate agrees with all four eligible
+  page cases; five page cases are excluded with recorded reasons. 84 cases are
+  now comparable, with no discrepancies.
+- [x] 2026-12-12 UTC. M2. The production evaluator agrees with all 22 eligible
+  validation witnesses, including zero, the 32-bit maximum and adjacent
+  measurements; 27 cases are excluded with reasons. `make verify-width` reports
+  14 verified obligations and 0 errors. Changing the production endpoint
+  comparison to exclusive made the proof report 13 verified and 1 error and
+  made the 720, singleton-zero and maximum tests fail. Corrupting only the
+  excess distance also made the proof report 1 error and made the 721 witness,
+  singleton and partition property fail. Both mutations were reverted and the
+  proof returned to 14 verified, 0 errors.
 - [ ] M3. Measure a fresh case.
 - [ ] M4. Demonstrate Python and oracle agreement and reconcile documents.
 
@@ -461,16 +497,58 @@ Merged harness code coexists with an open prerequisite. The existing page case
 includes another predicate. Shared observations alone cannot expose a
 measurement defect. The planning shell did not resolve `verus` on PATH.
 
+2026-12-12. The live oracle accepts zero and 2,147,483,647 as exact bounds,
+accepts a reversed `720 to 240` range, and rejects 2,147,483,648 as a syntax
+error. `width 0 px` therefore needs a below-zero witness and an at-upper
+witness, while a range ending at the maximum cannot have an above-upper witness
+at all because the adapter's rectangle is a 32-bit integer. The corpus uses
+`2147483646` for the adjacent measurement family and records the maximum itself
+as a syntax acceptance plus an above-upper measurement.
+
+2026-12-12. Chrome's outer window in headless mode is 200 CSS pixels taller
+than its layout viewport, so the real-page adapter adjusts the outer size until
+`innerWidth`/`innerHeight` match the request before navigation. Cranelift
+cannot yet compile the SHA-2 path this host selects (`llvm.x86.sse2.pmulhu.w`),
+so the host-only browser lane uses `HOST_RUST_FLAGS`, which keeps warnings
+denied and the pinned linker but omits the development codegen backend.
+Ordinary gates still use `DEV_RUST_FLAGS`.
+
+2026-12-12. Verus refuses to mention a private tuple field in a public
+function's postcondition ("field expression for an opaque datatype"), even
+through a public `View` implementation. The proof renderer therefore widens the
+two kernel data types' fields in the generated copy only; executable statements
+and signatures remain those Cargo compiles. `as int` casts in specification
+expressions need parentheses. The kernel exercises 14 verified obligations:
+checked constructors, the classifier refinement, the inclusive/exclusive-upper
+lemma, positive distances, and partition totality.
+
 ## Decision log
 
 2026-12-11. Propose integer-only membership to avoid unverified fractional
 conversion. Expert review added the same-verdict measurement mutation, storage
-sentinel and independent Selenium path. No approval is implied.
+sentinel and independent Selenium path. No approval is implied. 2026-12-12. The
+native boundary is a thin workspace extension crate under `python/`, not a PyO3
+feature inside the core library. It keeps PyO3, Python linking and
+extension-module flags out of ordinary Rust gates and lets maturin build the
+extension from source in a dedicated local virtual environment. 2026-12-12. The
+reference browser is Chrome for Testing 159.0.8154.6 with its matching
+ChromeDriver, provisioned under `target/` from the committed
+`tools/chrome-for-testing/SHA256SUMS`. Selenium 3.14.0 arrives transitively
+with Galen, so the Java adapter adds no new runtime dependency. 2026-12-12. The
+Verus proof is generated from the production module by
+`scripts/render_width_proof.py`, which fails closed on a missing or duplicated
+signature and reproduces executable bodies verbatim. `verification/` holds the
+independent interval specification and lemmas; `target/width-verification/`
+holds only generated output. `make verify-width` is host-only and is not part
+of the ordinary gate graph.
 
 ## Outcomes & retrospective
 
-Planning only. No product, proof, live comparison or roadmap completion is
-claimed. Record measured outcomes and remaining gaps after each milestone.
+M0–M2 delivered the reference lane, the admitted compiler, the production
+evaluator and its proof. The live oracle agrees on every comparable corpus
+answer. The browser reference lane and the Verus lane are host-only and must be
+rerun on the final tree. M3 and M4 remain open; no roadmap item is ticked and
+no Python result is claimed.
 
 ## Revision note
 

@@ -1,0 +1,53 @@
+// Independent set specification and arithmetic lemmas for the width kernel.
+//
+// The executable classifier's obligations are injected into the production
+// functions by `scripts/render_width_proof.py`. The definitions here describe
+// the closed integer interval independently of the classifier's branches, so
+// the postconditions relate the executable result to a stated set rather than
+// restating the code.
+
+/// Membership in the closed integer interval, stated over mathematical ints.
+pub open spec fn inclusive_upper_holds(lower: u32, upper: u32, measured: u32) -> bool {
+    (lower as int) <= (measured as int) && (measured as int) <= (upper as int)
+}
+
+/// Membership in the same interval with the upper bound made exclusive.
+pub open spec fn exclusive_upper_holds(lower: u32, upper: u32, measured: u32) -> bool {
+    (lower as int) <= (measured as int) && (measured as int) < (upper as int)
+}
+
+/// The inclusive and exclusive-upper predicates differ exactly at the upper
+/// bound, including when the interval is a singleton.
+pub proof fn lemma_inclusive_and_exclusive_upper_differ_exactly_at_the_bound(
+    lower: u32,
+    upper: u32,
+    measured: u32,
+)
+    requires
+        lower <= upper,
+    ensures
+        (inclusive_upper_holds(lower, upper, measured)
+            != exclusive_upper_holds(lower, upper, measured)) <==> measured == upper,
+{
+}
+
+/// A violation's distance is positive, so zero can never mean a violation.
+pub proof fn lemma_violation_distances_are_positive(lower: u32, upper: u32, measured: u32)
+    requires
+        lower <= upper,
+    ensures
+        measured < lower ==> (lower as int) - (measured as int) > 0,
+        measured > upper ==> (measured as int) - (upper as int) > 0,
+{
+}
+
+/// The classifier's three outcomes partition every admitted measurement.
+pub proof fn lemma_the_outcomes_partition_the_domain(lower: u32, upper: u32, measured: u32)
+    requires
+        lower <= upper,
+    ensures
+        inclusive_upper_holds(lower, upper, measured)
+            || (measured as int) < (lower as int)
+            || (measured as int) > (upper as int),
+{
+}

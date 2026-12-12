@@ -34,5 +34,50 @@
     "licence": "ISC",
     "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #object\n\n= Main section =\n    object:\n        sparkle\n"},
     "prediction": {"kind": "syntax_rejected", "line": 6}
+  },
+  {
+    "id": "page-trailing-garbage",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #object\n\n= Main section =\n    object:\n        visible\ntrailing garbage\n"},
+    "prediction": {"kind": "syntax_rejected", "line": 7}
+  },
+  {
+    "id": "page-duplicate-object",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    object css #first\n    object css #second\n\n= Main section =\n    object:\n        width 240 to 720 px\n"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "page", "objects": [{"name": "object", "locator_type": "css", "locator_value": "#second"}], "sections": [{"name": "Main section", "objects": [{"name": "object", "specs": [{"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}]}], "sections": []}]}}
+  },
+  {
+    "id": "page-empty",
+    "disposition": "core",
+    "tags": ["page", "structure"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "\n"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "page", "objects": [], "sections": []}}
+  },
+  {
+    "id": "page-nested-section",
+    "disposition": "core",
+    "tags": ["page", "structure", "nested"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    checkout css #checkout\n\n= Outer =\n    checkout:\n        width 240 to 720 px\n\n    = Inner =\n        checkout:\n            width 100 to 200 px\n"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "page", "objects": [{"name": "checkout", "locator_type": "css", "locator_value": "#checkout"}], "sections": [{"name": "Outer", "objects": [{"name": "checkout", "specs": [{"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}]}], "sections": [{"name": "Inner", "objects": [{"name": "checkout", "specs": [{"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "100", "precision": 0, "inclusive": true}, "upper": {"value": "200", "precision": 0, "inclusive": true}}]}], "sections": []}]}]}}
+  },
+  {
+    "id": "page-width-only",
+    "disposition": "core",
+    "tags": ["page", "structure", "width"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "page", "source": "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 to 720 px\n"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "page", "objects": [{"name": "checkout", "locator_type": "css", "locator_value": "#checkout"}], "sections": [{"name": "Checkout", "objects": [{"name": "checkout", "specs": [{"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "240", "precision": 0, "inclusive": true}, "upper": {"value": "720", "precision": 0, "inclusive": true}}]}], "sections": []}]}}
   }
 ]

@@ -10,6 +10,9 @@ keywords = ["rust", "template"]
 categories = ["development-tools"]
 
 [dependencies]
+chumsky = "0.14.2"
+logos = "0.15.1"
+thiserror = "2.0.21"
 
 # The harness is a directory-based integration-test target. Naming it
 # explicitly keeps the `--test conformance` selectors in the Makefile and
@@ -18,9 +21,8 @@ categories = ["development-tools"]
 name = "conformance"
 path = "tests/conformance/main.rs"
 
-# The conformance harness is a test-only component: the library itself still
-# depends on nothing. These crates are used by tests/conformance and the BDD
-# lane; nothing under src/ may use them.
+# The conformance harness is a test-only component. These crates are used by
+# tests/conformance and the BDD lane; nothing under src/ may use them.
 [dev-dependencies]
 camino = "1.2.6"
 cap-std = "4.0.3"
@@ -35,7 +37,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
 tempfile = "3.27.0"
-thiserror = "2.0.21"
 wait-timeout = "0.2.1"
 
 # Development builds keep neither incremental state nor debug information, so
