@@ -177,6 +177,9 @@ fn probe_fixture(paths: &ProbePaths, server: &FixtureServer, fixture: &Fixture) 
     let child = launch(paths, &run_dir);
     let (pid, status) = wait_for(child, &run_dir);
     if !status.success() {
+        // The Java main has exited, but a failed driver.quit() can leave
+        // Chrome descendants in the probe's process group.
+        kill_process_group(pid);
         let stderr = read_text(&run_dir, "stderr.log");
         panic!("the real-page probe failed with {status}: {stderr}");
     }

@@ -12,14 +12,35 @@
 //! let source = "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        \
 //!               width 240 to 720 px\n";
 //! let contract = Contract::from_galen(source, "galen-core-v1")?;
-//! assert_eq!(contract.object().as_str(), "checkout");
-//! assert_eq!(contract.section().as_str(), "Checkout");
-//! assert_eq!(contract.selector().as_str(), "#checkout");
-//! assert_eq!(contract.width().lower().get(), 240);
-//! assert_eq!(contract.width().upper().get(), 720);
+//! assert_eq!(
+//!     contract.object().as_str(),
+//!     "checkout",
+//!     "the object name must come from @objects"
+//! );
+//! assert_eq!(
+//!     contract.section().as_str(),
+//!     "Checkout",
+//!     "the section name must omit its = decoration"
+//! );
+//! assert_eq!(
+//!     contract.selector().as_str(),
+//!     "#checkout",
+//!     "the selector must keep its leading #"
+//! );
+//! assert_eq!(
+//!     contract.width().lower().get(),
+//!     240,
+//!     "the lower bound must be 240 pixels"
+//! );
+//! assert_eq!(
+//!     contract.width().upper().get(),
+//!     720,
+//!     "the upper bound must be 720 pixels"
+//! );
 //! assert_eq!(
 //!     contract.rule_span().text(source),
-//!     Some("width 240 to 720 px")
+//!     Some("width 240 to 720 px"),
+//!     "the rule span must cover the predicate text"
 //! );
 //! # Ok::<(), gallus::contract::ContractError>(())
 //! ```
@@ -54,6 +75,14 @@ pub enum Profile {
 
 impl Profile {
     /// Resolves a profile name.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: the compatibility profile name to resolve.
+    ///
+    /// # Returns
+    ///
+    /// The implemented profile, or `None` for an unknown name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         if name == "galen-core-v1" {
@@ -64,6 +93,10 @@ impl Profile {
     }
 
     /// Returns the profile name.
+    ///
+    /// # Returns
+    ///
+    /// The stable profile name accepted by [`Profile::from_name`].
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -90,6 +123,15 @@ pub struct Contract {
 impl Contract {
     /// Compiles one source under the named profile.
     ///
+    /// # Parameters
+    ///
+    /// - `source`: the complete Galen source, at most [`MAX_SOURCE_BYTES`].
+    /// - `profile`: the compatibility profile name; only `galen-core-v1` is implemented.
+    ///
+    /// # Returns
+    ///
+    /// The one contract selected by the source, or a located error.
+    ///
     /// # Errors
     ///
     /// Returns [`ContractError::UnsupportedProfile`] for an unknown profile,
@@ -113,62 +155,122 @@ impl Contract {
     }
 
     /// Returns the profile that compiled this contract.
+    ///
+    /// # Returns
+    ///
+    /// The profile recorded during compilation.
     #[must_use]
     pub const fn profile(&self) -> Profile { self.profile }
 
     /// Returns the object name.
+    ///
+    /// # Returns
+    ///
+    /// The name declared in `@objects`.
     #[must_use]
     pub const fn object(&self) -> &ObjectName { &self.object }
 
     /// Returns the section name.
+    ///
+    /// # Returns
+    ///
+    /// The section header without its `=` decoration.
     #[must_use]
     pub const fn section(&self) -> &SectionName { &self.section }
 
     /// Returns the CSS ID selector.
+    ///
+    /// # Returns
+    ///
+    /// The selector text, including its leading `#`.
     #[must_use]
     pub const fn selector(&self) -> &CssSelector { &self.selector }
 
     /// Returns the admitted width interval.
+    ///
+    /// # Returns
+    ///
+    /// The inclusive integer pixel interval.
     #[must_use]
     pub const fn width(&self) -> WidthRange { self.width }
 
     /// Returns the source form of the width range.
+    ///
+    /// # Returns
+    ///
+    /// Whether the source wrote an exact value or a bounded range.
     #[must_use]
     pub const fn form(&self) -> WidthForm { self.form }
 
     /// Returns the axis. Only width is admitted in this profile.
+    ///
+    /// # Returns
+    ///
+    /// [`Axis::Width`].
     #[must_use]
     pub const fn axis(&self) -> Axis { Axis::Width }
 
     /// Returns the unit. Only whole CSS pixels are admitted.
+    ///
+    /// # Returns
+    ///
+    /// [`Unit::CssPx`].
     #[must_use]
     pub const fn unit(&self) -> Unit { Unit::CssPx }
 
     /// Returns the precision of both bounds. Only zero is admitted.
+    ///
+    /// # Returns
+    ///
+    /// Zero, because the profile admits whole pixels.
     #[must_use]
     pub const fn precision(&self) -> u32 { 0 }
 
     /// Reports whether the lower bound is inclusive. It always is here.
+    ///
+    /// # Returns
+    ///
+    /// `true`.
     #[must_use]
     pub const fn is_lower_inclusive(&self) -> bool { true }
 
     /// Reports whether the upper bound is inclusive. It always is here.
+    ///
+    /// # Returns
+    ///
+    /// `true`.
     #[must_use]
     pub const fn is_upper_inclusive(&self) -> bool { true }
 
     /// Returns the span of the width rule text.
+    ///
+    /// # Returns
+    ///
+    /// The half-open byte interval of the predicate text.
     #[must_use]
     pub const fn rule_span(&self) -> Span { self.rule }
 
     /// Returns the one-based line of the width rule.
+    ///
+    /// # Returns
+    ///
+    /// The rule's line number in the original source.
     #[must_use]
     pub const fn rule_line(&self) -> u32 { self.rule_line }
 
     /// Returns the span of the lower bound digits.
+    ///
+    /// # Returns
+    ///
+    /// The half-open byte interval of the lower bound.
     #[must_use]
     pub const fn lower_span(&self) -> Span { self.lower }
 
     /// Returns the span of the upper bound digits.
+    ///
+    /// # Returns
+    ///
+    /// The half-open byte interval of the upper bound.
     #[must_use]
     pub const fn upper_span(&self) -> Span { self.upper }
 }
@@ -178,6 +280,14 @@ impl Contract {
 /// This is the line-mode entry point used when a caller already holds a
 /// compiled page and asks the production classifier about one predicate. It
 /// applies the same admission and bound rules as whole-page compilation.
+///
+/// # Parameters
+///
+/// - `line`: one expanded predicate line, such as `width 240 to 720 px`.
+///
+/// # Returns
+///
+/// The admitted interval, or a located error.
 ///
 /// # Errors
 ///

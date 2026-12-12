@@ -11,13 +11,12 @@ use std::{process::Command, thread, time::Duration};
 use cap_std::{ambient_authority, fs::Dir};
 
 /// Returns the living processes whose command line names the namespace.
-pub(crate) fn survivors(namespace: &str) -> Vec<u32> {
-    let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
-        return Vec::new();
-    };
-    let Ok(entries) = proc_dir.entries() else {
-        return Vec::new();
-    };
+pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
+    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
+        .map_err(|error| format!("cannot open /proc: {error}"))?;
+    let entries = proc_dir
+        .entries()
+        .map_err(|error| format!("cannot list /proc: {error}"))?;
     let own_pid = std::process::id();
     let needle = namespace.as_bytes();
     let mut found = Vec::new();
@@ -46,7 +45,7 @@ pub(crate) fn survivors(namespace: &str) -> Vec<u32> {
     }
     found.sort_unstable();
     found.dedup();
-    found
+    Ok(found)
 }
 
 /// Sends TERM to the processes, then KILL to any that survive a short grace.
@@ -55,8 +54,10 @@ pub(crate) fn terminate(namespace: &str, processes: &[u32]) {
         signal("-TERM", *pid);
     }
     thread::sleep(Duration::from_millis(200));
-    for pid in survivors(namespace) {
-        signal("-KILL", pid);
+    if let Ok(remaining) = survivors(namespace) {
+        for pid in remaining {
+            signal("-KILL", pid);
+        }
     }
 }
 

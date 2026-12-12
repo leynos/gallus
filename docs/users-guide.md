@@ -35,7 +35,8 @@ bounds and duplicate declarations.
 
 To use an installed build:
 
-- Python 3.12 or later.
+- Python 3.14 or later for the development lanes. The extension uses the
+  stable ABI and supports Python 3.12 or later at runtime.
 - `agent-browser` 0.45.0 and a Chromium build it can drive. The repository pins
   Chrome for Testing 159.0.8154.6 and its matching driver for the development
   lanes.
@@ -54,13 +55,13 @@ From the repository root:
 make width-extension
 ```
 
-The target creates `target/python-venv` with Python 3.12, installs maturin
-1.16.0 and pytest 9.2.0, and builds the extension into the local virtual
-environment. Nothing is installed globally and nothing in this build uses Java
-or the Galen oracle. To use a different environment, run:
+The target creates `target/python-venv` with Python 3.14, installs maturin
+1.16.0, pytest 9.2.0 and Cyclopts, and builds the extension into the local
+virtual environment. Nothing is installed globally and nothing in this build
+uses Java or the Galen oracle. To use a different environment, run:
 
 ```sh
-uv venv --python 3.12 target/python-venv
+uv venv --python 3.14 target/python-venv
 uv pip install --python target/python-venv/bin/python \
   -r python/requirements-dev.txt
 CARGO_TARGET_DIR="$PWD/target/python" \
@@ -126,19 +127,29 @@ the system temporary directory.
 - `storage_sentinel`: the observed sentinel value, when one was read.
 
 `assert_passed()` returns only when every required predicate passed on valid
-evidence. Otherwise it raises:
+evidence. Otherwise it raises one of the result exceptions:
 
-| Exception            | Raised when                                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `LayoutViolation`    | A valid measurement establishes a violation.                                                                       |
-| `InconclusiveCheck`  | Required evidence or a capability is unavailable.                                                                  |
-| `RunError`           | Readiness, transport, protocol, or cleanup failed.                                                                 |
-| `RunCancelled`       | A pending interrupt stopped the check; it is a `KeyboardInterrupt` subclass carrying a partial result in `report`. |
-| `UnsupportedFeature` | A recognized Galen form is outside the profile.                                                                    |
-| `InvalidContract`    | The source is not in the admitted grammar.                                                                         |
-| `ConfigurationError` | A scenario, viewport, or pool setting is invalid.                                                                  |
+| Exception           | Raised when                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `LayoutViolation`   | A valid measurement establishes a violation.                                                                       |
+| `InconclusiveCheck` | Required evidence or a capability is unavailable.                                                                  |
+| `RunError`          | Readiness, transport, protocol, or cleanup failed.                                                                 |
+| `RunCancelled`      | A pending interrupt stopped the check; it is a `KeyboardInterrupt` subclass carrying a partial result in `report`. |
 
-The first three exceptions carry the result in their `result` attribute.
+Table 1: Exceptions raised by `assert_passed()` for a completed check.
+
+These exceptions carry the result in their `result` attribute.
+
+Compilation and configuration fail before a result exists:
+
+| Exception            | Raised when                                                                       |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `UnsupportedFeature` | A recognized Galen form is outside the profile, or a pool setting is unsupported. |
+| `InvalidContract`    | The source is not in the admitted grammar.                                        |
+| `ConfigurationError` | A scenario, viewport, or pool setting is invalid.                                 |
+
+Table 2: Exceptions raised before a check produces a result.
+
 Contract exceptions carry `line` and `span`.
 
 ## Interpret a failure

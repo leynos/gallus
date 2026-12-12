@@ -216,8 +216,10 @@ fn os_release() -> String {
         |_| "unavailable".to_owned(),
         |mut file| {
             let mut text = String::new();
-            drop(file.read_to_string(&mut text));
-            text
+            match file.read_to_string(&mut text) {
+                Ok(_) => text,
+                Err(error) => format!("unavailable: {:?}", error.kind()),
+            }
         },
     )
 }

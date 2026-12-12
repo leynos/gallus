@@ -309,7 +309,7 @@ width-browser:
 # source into an ignored local virtual environment, so ordinary Rust gates do
 # not link Python and the package is never installed globally.
 PYTHON_VENV ?= target/python-venv
-PYTHON_VERSION ?= 3.12
+PYTHON_VERSION ?= 3.14
 PYTHON_DEV_DEPS ?= python/requirements-dev.txt
 PYTHON_TARGET ?= target/python
 MATURIN ?= $(PYTHON_VENV)/bin/maturin
@@ -361,7 +361,7 @@ verify-width: ## Verify the production width kernel with Verus
 	  echo "Z3 is required; install Z3 4.16 or set VERUS_Z3_PATH=<path>" >&2; \
 	  exit 1; \
 	fi
-	$(PYTHON) scripts/render_width_proof.py --repo-root .
+	$(UV) run --script scripts/render_width_proof.py --repo-root .
 	VERUS_Z3_PATH="$(VERUS_Z3_PATH)" "$(VERUS)" --crate-type lib "$(WIDTH_PROOF_ENTRY)"
 
 typecheck: check-build-tools ## Type-check without building

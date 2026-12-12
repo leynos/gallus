@@ -91,6 +91,8 @@ final class RealPageProbe {
         options.addArguments(arguments);
 
         WebDriver driver = null;
+        Map<String, Object> response = null;
+        RuntimeException failure = null;
         try {
             driver = new ChromeDriver(options);
             establishViewport(driver, request.viewport);
@@ -98,28 +100,35 @@ final class RealPageProbe {
             waitForReady(driver, request.readySelector, request.deadlineMillis);
             awaitStableGeometry(driver, request.objectSelector);
             Map<String, Object> viewport = verifyViewport(driver, request.viewport);
-            Map<String, Object> response = new LinkedHashMap<>();
+            response = new LinkedHashMap<>();
             response.put("protocol", RealPageRequest.PROTOCOL);
             response.put("browser", browserIdentity(driver));
             response.put("runtime", runtimeIdentity());
             response.put("requested_viewport", requestedViewport(request.viewport));
             response.put("observed_viewport", viewport);
             response.putAll(measure(driver, request));
-            return response;
-        } catch (ProbeFailure failure) {
-            throw failure;
-        } catch (RuntimeException failure) {
-            throw new ProbeFailure("real-page probe failed: " + failure, failure);
+        } catch (ProbeFailure problem) {
+            failure = problem;
+        } catch (RuntimeException problem) {
+            failure = new ProbeFailure("real-page probe failed: " + problem, problem);
         } finally {
             if (driver != null) {
                 try {
                     driver.quit();
-                } catch (RuntimeException ignored) {
-                    // A failed quit is reported separately by the harness; the
-                    // process still ends, and no verdict may depend on it.
+                } catch (RuntimeException quitFailure) {
+                    if (failure != null) {
+                        failure.addSuppressed(quitFailure);
+                    } else {
+                        failure = new ProbeFailure(
+                                "driver.quit() failed: " + quitFailure, quitFailure);
+                    }
                 }
             }
         }
+        if (failure != null) {
+            throw failure;
+        }
+        return response;
     }
 
     private static void establishViewport(WebDriver driver, RealPageRequest.Viewport viewport) {

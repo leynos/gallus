@@ -2,6 +2,8 @@
 //!
 //! These tests use the parent module's synthesising runner and helpers.
 
+use std::sync::{Arc, Mutex, mpsc};
+
 use super::*;
 
 #[test]
@@ -109,32 +111,50 @@ fn distinct_cases_use_distinct_sessions_and_generations() {
 }
 
 struct BlockingRunner {
-    started: Arc<Barrier>,
-    release: Arc<Barrier>,
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
 }
 
 impl ProcessRunner for BlockingRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
-        if spec.arguments.iter().any(|argument| argument == "close") {
+        if spec
+            .arguments
+            .iter()
+            .any(|argument| argument == std::ffi::OsStr::new("close"))
+        {
             return Ok(ProcessOutput {
                 status: Some(0),
                 stdout: Vec::new(),
-                stderr: Vec::new(),
                 is_truncated: false,
             });
         }
-        self.started.wait();
-        self.release.wait();
-        Err(MeasurementFailure::Transport("released".to_owned()))
+        if self.started.send(()).is_err() {
+            // The test stopped listening; its deadline reports the failure.
+        }
+        let released = self
+            .release
+            .lock()
+            .map_err(|_| MeasurementFailure::Transport("release lock poisoned".to_owned()))?
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_ok();
+        if released {
+            Err(MeasurementFailure::Transport("released".to_owned()))
+        } else {
+            Err(MeasurementFailure::Transport(
+                "release timed out".to_owned(),
+            ))
+        }
     }
 }
 
 #[test]
 fn a_busy_adapter_rejects_immediately() {
     let root = TempDir::new().expect("the scratch root should exist");
+    let (started, started_events) = mpsc::channel();
+    let (release, release_events) = mpsc::channel();
     let blocking = Arc::new(BlockingRunner {
-        started: Arc::new(Barrier::new(2)),
-        release: Arc::new(Barrier::new(2)),
+        started,
+        release: Mutex::new(release_events),
     });
     let runner: Arc<dyn ProcessRunner> = Arc::clone(&blocking) as Arc<dyn ProcessRunner>;
     let adapter = AgentBrowserAdapter::with_runner(
@@ -146,19 +166,71 @@ fn a_busy_adapter_rejects_immediately() {
     );
     std::thread::scope(|scope| {
         let first = scope.spawn(|| measure(&adapter));
-        blocking.started.wait();
-        let busy = measure(&adapter);
+        started_events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first case should reach the runner");
+        let (busy_sender, busy_events) = mpsc::channel();
+        let contender_adapter = &adapter;
+        let contender = scope.spawn(move || {
+            let reason = measure(contender_adapter).reason().name().to_owned();
+            if busy_sender.send(reason).is_err() {
+                // The test stopped listening; its deadline reports the failure.
+            }
+        });
+        // Bound the contender's own handshake so a blocked slot cannot hang
+        // the test. The first worker is released before any assertion runs.
+        let busy_reason = busy_events.recv_timeout(std::time::Duration::from_secs(10));
+        release.send(()).expect("the release should be delivered");
+        let first_result = first.join().expect("the first case should finish");
+        contender.join().expect("the contender should finish");
         assert_eq!(
-            busy.reason().name(),
+            busy_reason.expect("the contender should report within its deadline"),
             "busy",
             "an occupied slot must reject immediately"
         );
-        blocking.release.wait();
-        let first_result = first.join().expect("the first case should finish");
         assert_eq!(
             first_result.status(),
             CaseStatus::Error,
             "the released runner reports a transport failure"
         );
     });
+}
+
+#[test]
+fn a_missing_count_is_not_absence() {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.omit_count = true;
+    settings.fail_at = Some(6);
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "an omitted count is a protocol failure, not an absent object"
+    );
+}
+
+#[test]
+fn an_unrelated_probe_failure_is_not_absence() {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.fail_at = Some(10);
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a failed viewport probe must not be converted into absence"
+    );
+}
+
+#[test]
+fn a_client_dimension_change_is_unstable() {
+    let mut settings = well_formed();
+    settings.viewport_after = Some(vec![1280, 800, 1, 0, 0, 1279, 800]);
+    let result = run(settings);
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "a changing client width must invalidate the epoch"
+    );
 }

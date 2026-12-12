@@ -6,6 +6,7 @@
 //! parser. Raw and error modes cover responses the synthesis cannot produce.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -43,7 +44,7 @@ pub(super) const CENTRAL: &str = "@objects\n    checkout css #checkout\n\n= Chec
 /// One recorded process request.
 #[derive(Debug, Clone)]
 pub(super) struct Recorded {
-    pub(super) arguments: Vec<String>,
+    pub(super) arguments: Vec<OsString>,
     pub(super) stdin: Vec<u8>,
 }
 
@@ -68,6 +69,7 @@ pub(super) struct WellFormed {
     pub(super) viewport: Vec<u64>,
     pub(super) viewport_after: Option<Vec<u64>>,
     pub(super) count: u64,
+    pub(super) omit_count: bool,
     pub(super) visible: bool,
     pub(super) sentinel: Option<String>,
     pub(super) fail_at: Option<usize>,
@@ -83,6 +85,7 @@ impl WellFormed {
             viewport: vec![1280, 800, 1, 0, 0, 1280, 800],
             viewport_after: None,
             count: 1,
+            omit_count: false,
             visible: true,
             sentinel: None,
             fail_at: None,
@@ -138,11 +141,6 @@ impl ProcessRunner for FakeRunner {
             return Ok(ProcessOutput {
                 status: Some(i32::from(self.close_failure)),
                 stdout: Vec::new(),
-                stderr: if self.close_failure {
-                    b"close failed".to_vec()
-                } else {
-                    Vec::new()
-                },
                 is_truncated: false,
             });
         }
@@ -160,7 +158,6 @@ impl ProcessRunner for FakeRunner {
             } => Ok(ProcessOutput {
                 status,
                 stdout,
-                stderr: Vec::new(),
                 is_truncated: truncated,
             }),
             Mode::WellFormed(settings) => Ok(synthesise(&spec.stdin, &settings)),
@@ -172,6 +169,7 @@ fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
     let commands: Vec<Vec<String>> = serde_json::from_slice(stdin).unwrap_or_default();
     let mut rows = Vec::new();
     let mut box_reads = 0_u32;
+    let mut viewport_reads = 0_u32;
     for (index, command) in commands.iter().enumerate() {
         if settings.fail_at == Some(index) {
             rows.push(row(command, false, &Value::Null, Some("command failed")));
@@ -180,7 +178,7 @@ fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
         rows.push(row(
             command,
             true,
-            &result_for(command, settings, &mut box_reads),
+            &result_for(command, settings, &mut box_reads, &mut viewport_reads),
             None,
         ));
     }
@@ -204,7 +202,6 @@ fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
     ProcessOutput {
         status,
         stdout,
-        stderr: Vec::new(),
         is_truncated: false,
     }
 }
@@ -218,37 +215,59 @@ fn row(command: &[String], success: bool, result: &Value, error: Option<&str>) -
     })
 }
 
-fn result_for(command: &[String], settings: &WellFormed, box_reads: &mut u32) -> Value {
+fn result_for(
+    command: &[String],
+    settings: &WellFormed,
+    box_reads: &mut u32,
+    viewport_reads: &mut u32,
+) -> Value {
     match command.first().map(String::as_str) {
         Some("open") => json!({"launched": true}),
         Some("set") => json!({"mobile": false, "deviceScaleFactor": 1}),
         Some("navigate" | "wait") => json!({}),
         Some("get") if command.get(1).map(String::as_str) == Some("count") => {
-            json!({"count": settings.count})
+            count_result(settings)
         }
         Some("get") if command.get(1).map(String::as_str) == Some("box") => {
-            *box_reads = box_reads.saturating_add(1);
-            let width = if *box_reads > 1 {
-                settings.second_width.unwrap_or(settings.width)
-            } else {
-                settings.width
-            };
-            json!({"x": 0, "y": 0, "width": width, "height": 100})
+            box_result(settings, box_reads)
         }
         Some("is") => json!({"visible": settings.visible}),
-        Some("eval") => eval_result(command, settings),
+        Some("eval") => eval_result(command, settings, viewport_reads),
         _ => Value::Null,
     }
 }
 
-fn eval_result(command: &[String], settings: &WellFormed) -> Value {
+fn count_result(settings: &WellFormed) -> Value {
+    if settings.omit_count {
+        json!({})
+    } else {
+        json!({"count": settings.count})
+    }
+}
+
+fn box_result(settings: &WellFormed, box_reads: &mut u32) -> Value {
+    *box_reads = box_reads.saturating_add(1);
+    let width = if *box_reads > 1 {
+        settings.second_width.unwrap_or(settings.width)
+    } else {
+        settings.width
+    };
+    json!({"x": 0, "y": 0, "width": width, "height": 100})
+}
+
+fn eval_result(command: &[String], settings: &WellFormed, viewport_reads: &mut u32) -> Value {
     let script = command.get(1).map_or("", String::as_str);
     if script.starts_with("[window.innerWidth") {
-        let viewport = settings
-            .viewport_after
-            .clone()
-            .unwrap_or_else(|| settings.viewport.clone());
-        json!({"result": viewport})
+        *viewport_reads = viewport_reads.saturating_add(1);
+        let values = if *viewport_reads > 1 {
+            settings
+                .viewport_after
+                .clone()
+                .unwrap_or_else(|| settings.viewport.clone())
+        } else {
+            settings.viewport.clone()
+        };
+        json!({"result": values})
     } else if script.starts_with("(async") {
         json!({"result": true})
     } else if script.contains("localStorage") {

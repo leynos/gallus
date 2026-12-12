@@ -20,6 +20,7 @@ use crate::{
     ConfigurationError,
     Contract,
     RunCancelled,
+    RunError,
     Scenario,
     UnsupportedFeature,
     Viewport,
@@ -82,9 +83,11 @@ impl BrowserViewPool {
         _exception_type: Option<&Bound<'_, PyAny>>,
         _exception_value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
-    ) -> bool {
-        self.remove_scratch();
-        false
+    ) -> PyResult<bool> {
+        self.remove_scratch().map_err(|error| {
+            RunError::new_err(format!("cannot remove the scratch root: {error}"))
+        })?;
+        Ok(false)
     }
 
     /// Checks one scenario against one contract at one viewport.
@@ -124,25 +127,38 @@ impl BrowserViewPool {
 }
 
 impl BrowserViewPool {
-    fn remove_scratch(&mut self) {
+    fn remove_scratch(&mut self) -> Result<(), String> {
         if !self.owns_scratch {
-            return;
+            return Ok(());
         }
-        self.owns_scratch = false;
         let Some(parent) = self.scratch.parent() else {
-            return;
+            return Err("the scratch root has no parent".to_owned());
         };
         let Some(name) = self.scratch.file_name().and_then(|name| name.to_str()) else {
-            return;
+            return Err("the scratch root name is not UTF-8".to_owned());
         };
-        if let Ok(directory) = Dir::open_ambient_dir(parent, ambient_authority()) {
-            drop(directory.remove_dir_all(name));
+        let directory = Dir::open_ambient_dir(parent, ambient_authority())
+            .map_err(|error| format!("cannot open {}: {error}", parent.display()))?;
+        match directory.remove_dir_all(name) {
+            Ok(()) => {
+                self.owns_scratch = false;
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.owns_scratch = false;
+                Ok(())
+            }
+            Err(error) => Err(format!("cannot remove {}: {error}", self.scratch.display())),
         }
     }
 }
 
 impl Drop for BrowserViewPool {
-    fn drop(&mut self) { self.remove_scratch(); }
+    fn drop(&mut self) {
+        if self.remove_scratch().is_err() {
+            // Drop is best effort; an explicit scope exit reports the error.
+        }
+    }
 }
 
 fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf> {

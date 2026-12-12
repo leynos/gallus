@@ -1,10 +1,15 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# dependencies = ["cyclopts>=4.3,<5"]
+# ///
+
 """Attach Verus specifications to the production width kernel.
 
 The generated proof file contains the executable bodies of ``src/width.rs``
 verbatim. Signatures gain specifications and the two kernel data types gain
 public fields so specifications can name their contents; no executable
-statement changes. the renderer fails
+statement changes. The renderer fails
 closed if a signature it must annotate is missing or appears more than once,
 so a production edit cannot silently leave verification disconnected from the
 code Cargo runs. Generated output belongs under ``target/width-verification``
@@ -13,20 +18,24 @@ and is rewritten on every proof run.
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
+
+from cyclopts import App
+
+app = App(name="render-width-proof", help=__doc__)
+DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SIGNATURE_MARKER = "#[cfg(test)]"
 
-SPEC_NEW_PIXELS = '''    pub const fn new(value: u32) -> (result: Option<Self>)
+SPEC_NEW_PIXELS = """    pub const fn new(value: u32) -> (result: Option<Self>)
         ensures
             match result {
                 Some(pixels) => value <= MAX_CSS_PIXELS && pixels.spec_value() == value,
                 None => value > MAX_CSS_PIXELS,
             },
-    {'''
+    {"""
 
-SPEC_NEW_RANGE = '''    pub const fn new(lower: CssPixels, upper: CssPixels) -> (result: Option<Self>)
+SPEC_NEW_RANGE = """    pub const fn new(lower: CssPixels, upper: CssPixels) -> (result: Option<Self>)
         ensures
             match result {
                 Some(range) => lower.spec_value() <= upper.spec_value()
@@ -34,9 +43,9 @@ SPEC_NEW_RANGE = '''    pub const fn new(lower: CssPixels, upper: CssPixels) -> 
                     && range.spec_upper() == upper.spec_value(),
                 None => lower.0 > upper.0,
             },
-    {'''
+    {"""
 
-SPEC_CLASSIFY = '''    pub const fn classify(self, measured: CssPixels) -> (verdict: WidthVerdict)
+SPEC_CLASSIFY = """    pub const fn classify(self, measured: CssPixels) -> (verdict: WidthVerdict)
         ensures
             match verdict {
                 WidthVerdict::BelowLower { deficit } =>
@@ -49,7 +58,7 @@ SPEC_CLASSIFY = '''    pub const fn classify(self, measured: CssPixels) -> (verd
                     measured.spec_value() > self.spec_upper()
                     && (excess as int) == (measured.spec_value() as int) - (self.spec_upper() as int),
             },
-    {'''
+    {"""
 
 REPLACEMENTS = [
     (
@@ -203,19 +212,22 @@ def render(repo_root: Path) -> Path:
     return destination
 
 
-def main() -> None:
-    """Render the proof file from the repository root."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--repo-root",
-        type=Path,
-        default=Path(__file__).resolve().parent.parent,
-        help="repository root (default: the script's parent repository)",
-    )
-    args = parser.parse_args()
-    destination = render(args.repo_root.resolve())
+@app.default
+def main(
+    *,
+    repo_root: Path = DEFAULT_REPO_ROOT,
+) -> None:
+    """Render the proof file from the repository root.
+
+    Parameters
+    ----------
+    repo_root : Path
+        Repository root containing ``src`` and ``verification``; defaults to
+        the script's parent repository.
+    """
+    destination = render(repo_root.resolve())
     print(destination)
 
 
 if __name__ == "__main__":
-    main()
+    app()

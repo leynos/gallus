@@ -23,15 +23,15 @@ public final class RealPageRequest {
     public String spec;
     public String chromeBinary;
     public String chromeDriver;
-    public Viewport viewport = new Viewport();
+    public Viewport viewport;
     public long deadlineMillis = 30_000L;
 
     /** The requested layout viewport and device pixel ratio. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static final class Viewport {
-        public int width = 1280;
-        public int height = 800;
-        public double dpr = 1.0;
+        public Integer width;
+        public Integer height;
+        public Double dpr;
     }
 
     /** Throws when a required field is missing or unusable. */
@@ -46,9 +46,11 @@ public final class RealPageRequest {
         require(spec, "spec");
         require(chromeBinary, "chromeBinary");
         require(chromeDriver, "chromeDriver");
-        if (viewport == null || viewport.width <= 0 || viewport.height <= 0
+        if (viewport == null || viewport.width == null || viewport.height == null
+                || viewport.dpr == null || viewport.width <= 0 || viewport.height <= 0
                 || !(viewport.dpr > 0.0) || Double.isInfinite(viewport.dpr)) {
-            throw new IllegalArgumentException("viewport must have positive finite dimensions");
+            throw new IllegalArgumentException(
+                    "request must supply a viewport with positive finite dimensions");
         }
         if (deadlineMillis <= 0) {
             throw new IllegalArgumentException("deadlineMillis must be positive");

@@ -82,6 +82,11 @@ pub enum ContractError {
 
 impl ContractError {
     /// Returns the source line when the error has one.
+    ///
+    /// # Returns
+    ///
+    /// The one-based line, or `None` for profile, size and empty-selection
+    /// failures.
     #[must_use]
     pub const fn line(&self) -> Option<u32> {
         match *self {
@@ -95,6 +100,11 @@ impl ContractError {
     }
 
     /// Returns the offending span when the error has one.
+    ///
+    /// # Returns
+    ///
+    /// The offending byte span, or `None` for profile, size and
+    /// empty-selection failures.
     #[must_use]
     pub const fn span(&self) -> Option<Span> {
         match *self {

@@ -19,6 +19,14 @@ pub struct CssPixels(u32);
 
 impl CssPixels {
     /// Admits a value in `0..=MAX_CSS_PIXELS`.
+    ///
+    /// # Parameters
+    ///
+    /// - `value`: the candidate pixel count.
+    ///
+    /// # Returns
+    ///
+    /// The checked value, or `None` when it exceeds [`MAX_CSS_PIXELS`].
     #[must_use]
     pub const fn new(value: u32) -> Option<Self> {
         if value <= MAX_CSS_PIXELS {
@@ -29,6 +37,10 @@ impl CssPixels {
     }
 
     /// Returns the admitted value.
+    ///
+    /// # Returns
+    ///
+    /// The pixel count inside the domain.
     #[must_use]
     pub const fn get(self) -> u32 { self.0 }
 }
@@ -45,6 +57,15 @@ pub struct WidthRange {
 
 impl WidthRange {
     /// Builds an interval when `lower <= upper`.
+    ///
+    /// # Parameters
+    ///
+    /// - `lower`: the inclusive lower bound.
+    /// - `upper`: the inclusive upper bound.
+    ///
+    /// # Returns
+    ///
+    /// The ordered interval, or `None` when the bounds are reversed.
     #[must_use]
     pub const fn new(lower: CssPixels, upper: CssPixels) -> Option<Self> {
         if lower.get() <= upper.get() {
@@ -55,10 +76,18 @@ impl WidthRange {
     }
 
     /// Returns the inclusive lower bound.
+    ///
+    /// # Returns
+    ///
+    /// The lower bound.
     #[must_use]
     pub const fn lower(self) -> CssPixels { self.lower }
 
     /// Returns the inclusive upper bound.
+    ///
+    /// # Returns
+    ///
+    /// The upper bound.
     #[must_use]
     pub const fn upper(self) -> CssPixels { self.upper }
 
@@ -66,6 +95,15 @@ impl WidthRange {
     ///
     /// The distance is always positive in the violating variant, so a caller
     /// never has to reinterpret a zero as a violation.
+    ///
+    /// # Parameters
+    ///
+    /// - `measured`: the whole-pixel measurement to classify.
+    ///
+    /// # Returns
+    ///
+    /// The inclusive placement and, outside the interval, the positive
+    /// distance to the nearest bound.
     #[must_use]
     pub const fn classify(self, measured: CssPixels) -> WidthVerdict {
         let value = measured.get();
@@ -104,6 +142,10 @@ pub enum WidthVerdict {
 
 impl WidthVerdict {
     /// Reports whether the measurement satisfies the interval.
+    ///
+    /// # Returns
+    ///
+    /// `true` for [`WidthVerdict::Inside`] only.
     #[must_use]
     pub const fn is_inside(self) -> bool { matches!(self, Self::Inside) }
 }

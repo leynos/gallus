@@ -1,19 +1,30 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# dependencies = ["cyclopts>=4.3,<5"]
+# ///
+
 """Serve the committed width fixtures on an ephemeral loopback port.
 
 The script prints one JSON object naming the fixture URLs and then serves until
 it receives SIGTERM or SIGINT. It is used by the Python lane and the
 browser-correspondence lane, so both read exactly the same served bytes.
+
+The correspondence lane imports :func:`create_server` and runs the server
+in-process; that lane therefore launches no external command. This CLI entry
+point remains available for manual inspection and for the Python test lane.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import signal
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Literal
+
+from cyclopts import App
 
 FIXTURES = {
     "control": "control.html",
@@ -21,6 +32,9 @@ FIXTURES = {
     "sentinel": "sentinel.html",
     "ambiguous": "ambiguous.html",
 }
+
+app = App(name="serve-width-fixtures", help=__doc__)
+DEFAULT_DIRECTORY = Path(__file__).resolve().parent.parent / "tests/fixtures/width"
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -36,8 +50,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
         try:
             body = (self.root / name).read_bytes()
-        except OSError:
+        except FileNotFoundError:
             self.send_error(404)
+            return
+        except OSError:
+            self.send_error(500)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -49,31 +66,62 @@ class FixtureHandler(BaseHTTPRequestHandler):
         """Silence per-request logging."""
 
 
-def main() -> None:
-    """Serve the fixtures until a termination signal arrives."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--directory",
-        type=Path,
-        default=Path(__file__).resolve().parent.parent / "tests/fixtures/width",
-        help="fixture directory (default: tests/fixtures/width)",
-    )
-    parser.add_argument(
-        "--announce",
-        choices=["json", "none"],
-        default="json",
-        help="announce the fixture URLs on standard output",
-    )
-    args = parser.parse_args()
-    FixtureHandler.root = args.directory
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
-    port = server.server_address[1]
-    if args.announce == "json":
-        urls = {
-            name: f"http://127.0.0.1:{port}/{file}"
-            for name, file in FIXTURES.items()
-        }
-        print(json.dumps(urls), flush=True)
+def create_server(directory: Path) -> ThreadingHTTPServer:
+    """Builds a loopback fixture server rooted at ``directory``.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory holding the committed fixture files.
+
+    Returns
+    -------
+    ThreadingHTTPServer
+        A bound server whose socket is ready to serve; the caller owns
+        ``shutdown`` and ``server_close``.
+    """
+
+    class BoundFixtureHandler(FixtureHandler):
+        root = directory
+
+    return ThreadingHTTPServer(("127.0.0.1", 0), BoundFixtureHandler)
+
+
+def fixture_urls(server: ThreadingHTTPServer) -> dict[str, str]:
+    """Returns the served fixture URLs for a bound server.
+
+    Parameters
+    ----------
+    server : ThreadingHTTPServer
+        A server returned by :func:`create_server`.
+
+    Returns
+    -------
+    dict[str, str]
+        One absolute loopback URL per fixture variant.
+    """
+    host, port = server.server_address[:2]
+    return {name: f"http://{host}:{port}/{file}" for name, file in FIXTURES.items()}
+
+
+@app.default
+def main(
+    *,
+    directory: Path = DEFAULT_DIRECTORY,
+    announce: Literal["json", "none"] = "json",
+) -> None:
+    """Serve the fixtures until a termination signal arrives.
+
+    Parameters
+    ----------
+    directory : Path
+        Fixture directory; defaults to ``tests/fixtures/width``.
+    announce : Literal["json", "none"]
+        Whether to announce the fixture URLs on standard output.
+    """
+    server = create_server(directory)
+    if announce == "json":
+        print(json.dumps(fixture_urls(server)), flush=True)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -81,7 +129,8 @@ def main() -> None:
     thread.start()
     stop.wait()
     server.shutdown()
+    server.server_close()
 
 
 if __name__ == "__main__":
-    main()
+    app()

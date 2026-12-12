@@ -49,14 +49,10 @@ pub(crate) enum ProtocolError {
     #[error("malformed batch response: {0}")]
     Malformed(String),
     /// A row answered a different command or arrived out of order.
-    #[error("batch row {index} answered {found:?}, expected {expected:?}")]
+    #[error("batch row {index} answered a different command")]
     OutOfOrder {
         /// The zero-based row index.
         index: usize,
-        /// The echoed command.
-        found: Vec<String>,
-        /// The requested command.
-        expected: Vec<String>,
     },
     /// The rows did not cover the request and the batch did not report failure.
     #[error("the batch returned {found} rows for {expected} commands without a failure")]
@@ -159,14 +155,24 @@ pub(crate) fn parse(
     for (index, value) in values.iter().enumerate() {
         rows.push(parse_row(index, value, expected)?);
     }
-    if exit == Some(0) && rows.len() != expected.len() {
-        return Err(ProtocolError::Partial {
-            found: rows.len(),
-            expected: expected.len(),
-        });
-    }
-    if exit != Some(0) && rows.iter().all(Row::is_success) {
-        return Err(ProtocolError::InconsistentExit { exit });
+    match exit {
+        Some(0) => {
+            if rows.len() != expected.len() {
+                return Err(ProtocolError::Partial {
+                    found: rows.len(),
+                    expected: expected.len(),
+                });
+            }
+            if !rows.iter().all(Row::is_success) {
+                return Err(ProtocolError::InconsistentExit { exit });
+            }
+        }
+        Some(_) => {
+            if rows.iter().all(Row::is_success) {
+                return Err(ProtocolError::InconsistentExit { exit });
+            }
+        }
+        None => return Err(ProtocolError::InconsistentExit { exit }),
     }
     Ok(rows)
 }
@@ -193,11 +199,7 @@ fn parse_row(index: usize, value: &Value, expected: &[CommandArgs]) -> Result<Ro
         )));
     };
     if command != expected_command.as_slice() {
-        return Err(ProtocolError::OutOfOrder {
-            index,
-            found: command,
-            expected: expected_command.as_slice().to_vec(),
-        });
+        return Err(ProtocolError::OutOfOrder { index });
     }
     let success = object
         .get("success")
@@ -293,6 +295,47 @@ mod width_protocol {
             parse(&vec![b' '; MAX_BATCH_BYTES + 1], &commands, Some(0), false),
             Err(ProtocolError::Oversized(MAX_BATCH_BYTES)),
             "a response above the cap is not evidence"
+        );
+    }
+}
+
+#[cfg(test)]
+mod width_protocol_exit {
+    //! Exit-status checks for failed or signalled frames.
+
+    use super::{CommandArgs, ProtocolError, parse};
+
+    fn command(parts: &[&str]) -> CommandArgs {
+        CommandArgs::new(parts.iter().map(|part| (*part).to_owned()))
+            .expect("the test command should be valid")
+    }
+
+    fn row(command: &CommandArgs, success: bool) -> String {
+        format!(
+            "{{\"command\":{},\"success\":{success},\"result\":{{}},\"error\":null}}",
+            serde_json::to_string(command.as_slice()).expect("the command encodes")
+        )
+    }
+
+    #[test]
+    fn a_success_exit_with_a_failed_row_is_contradictory() {
+        let commands = [command(&["open"]), command(&["get", "box", "#checkout"])];
+        let stdout = format!("[{},{}]", row(&commands[0], true), row(&commands[1], false));
+        assert_eq!(
+            parse(stdout.as_bytes(), &commands, Some(0), false),
+            Err(ProtocolError::InconsistentExit { exit: Some(0) }),
+            "exit zero must mean every row succeeded"
+        );
+    }
+
+    #[test]
+    fn a_signalled_exit_is_contradictory() {
+        let commands = [command(&["open"])];
+        let stdout = format!("[{}]", row(&commands[0], false));
+        assert_eq!(
+            parse(stdout.as_bytes(), &commands, None, false),
+            Err(ProtocolError::InconsistentExit { exit: None }),
+            "a signalled child cannot supply a batch verdict"
         );
     }
 }

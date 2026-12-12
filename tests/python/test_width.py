@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
@@ -17,14 +19,12 @@ import time
 from pathlib import Path
 
 import pytest
-
 from gallus import (
     BrowserViewPool,
     Contract,
     InconclusiveCheck,
     InvalidContract,
     LayoutViolation,
-    RunCancelled,
     RunError,
     Scenario,
     UnsupportedFeature,
@@ -241,6 +241,7 @@ try:
         chrome_path=os.environ["GALLUS_CHROME"],
         scratch_root=os.environ["GALLUS_SCRATCH"],
     ) as pool:
+        print("READY", flush=True)
         pool.check(
             scenario=scenario,
             contract=contract,
@@ -252,7 +253,11 @@ except BaseException as error:
     report = getattr(error, "report", None)
     if report is not None:
         evidence = report.evidence or {{}}
-        print("SESSION=" + str(evidence.get("session")), flush=True)
+        session = evidence.get("session")
+        if isinstance(session, str) and session:
+            print("SESSION=" + session, flush=True)
+        else:
+            print("SESSION_MISSING", flush=True)
 """
 
 
@@ -269,8 +274,27 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
         text=True,
         env=os.environ.copy(),
     )
+    startup = []
+    is_ready = False
     try:
-        time.sleep(1.0)
+        assert process.stdout is not None, "the child stdout pipe must be open"
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            readable, _, _ = select.select(
+                [process.stdout], [], [], max(0.0, deadline - time.monotonic())
+            )
+            if not readable:
+                break
+            line = process.stdout.readline()
+            if not line:
+                break
+            if line.strip() == "READY":
+                is_ready = True
+                break
+            startup.append(line)
+        assert is_ready, (
+            f"the child must signal readiness before SIGINT; stdout so far {startup!r}"
+        )
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=40)
     finally:
@@ -279,12 +303,21 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
             process.wait(timeout=5)
     assert "RunCancelled" in stdout, f"expected RunCancelled, got {stdout!r} {stderr!r}"
     elapsed = time.monotonic() - started
-    assert elapsed < 35, f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
+    assert elapsed < 35, (
+        f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
+    )
     session = next(
-        (line.split("=", 1)[1] for line in stdout.splitlines() if line.startswith("SESSION=")),
+        (
+            line.split("=", 1)[1]
+            for line in stdout.splitlines()
+            if line.startswith("SESSION=")
+        ),
         "",
     )
     assert session, "RunCancelled must carry a partial report with session evidence"
+    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
+        f"the partial report must carry a real session identifier, got {session!r}"
+    )
     assert not surviving_processes(session)
 
 

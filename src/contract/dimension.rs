@@ -87,15 +87,18 @@ fn recognized_unsupported(tokens: &[SpannedToken<'_>]) -> Result<Option<&'static
             });
         }
     }
-    for (token, token_span) in tokens {
+    if let Some((_token, error_span)) = tokens
+        .iter()
+        .find(|(token, _)| matches!(token, Token::Error))
+    {
+        return Err(Failure {
+            range: error_span.clone(),
+            message: "unknown text in the width predicate".to_owned(),
+        });
+    }
+    for (token, _span) in tokens {
         if let Some(feature) = unsupported_feature(token) {
             return Ok(Some(feature));
-        }
-        if matches!(token, Token::Error) {
-            return Err(Failure {
-                range: token_span.clone(),
-                message: "unknown text in the width predicate".to_owned(),
-            });
         }
     }
     Ok(None)

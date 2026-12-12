@@ -12,9 +12,10 @@ mod fake;
 #[path = "width_driver_process.rs"]
 mod process_tests;
 
-use std::sync::{Arc, Barrier};
+use std::sync::Arc;
 
 use fake::{FakeRunner, Mode, Recorded, WellFormed, adapter, is_empty, measure};
+use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{
@@ -165,39 +166,22 @@ fn an_ambiguous_selection_is_inconclusive() {
     );
 }
 
-#[test]
-fn a_wrong_dpr_cannot_pass() {
+#[rstest]
+#[case(vec![1280, 800, 2, 0, 0, 1280, 800], "a mismatched device pixel ratio cannot pass")]
+#[case(vec![1279, 800, 1, 0, 0, 1279, 800], "a mismatched layout width cannot pass")]
+#[case(
+    vec![1280, 800, 1, 3, 0, 1280, 800],
+    "a scrolled page is not the requested measurement epoch"
+)]
+fn a_viewport_mismatch_cannot_pass(#[case] viewport: Vec<u64>, #[case] diagnostic: &str) {
     let mut settings = well_formed();
-    settings.viewport = vec![1280, 800, 2, 0, 0, 1280, 800];
+    settings.viewport = viewport;
     let result = run(settings);
+    assert_eq!(result.status(), CaseStatus::Inconclusive, "{diagnostic}");
     assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "a mismatched device pixel ratio cannot pass"
-    );
-}
-
-#[test]
-fn a_viewport_mismatch_cannot_pass() {
-    let mut settings = well_formed();
-    settings.viewport = vec![1279, 800, 1, 0, 0, 1279, 800];
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "a mismatched layout width cannot pass"
-    );
-}
-
-#[test]
-fn a_scrolled_page_cannot_pass() {
-    let mut settings = well_formed();
-    settings.viewport = vec![1280, 800, 1, 3, 0, 1280, 800];
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "a scrolled page is not the requested measurement epoch"
+        result.reason().name(),
+        "viewport_mismatch",
+        "a viewport or scroll mismatch must be named for the caller"
     );
 }
 

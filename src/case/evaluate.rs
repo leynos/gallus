@@ -24,51 +24,148 @@ pub fn check(port: &impl MeasurementPort, request: &CaseRequest<'_>) -> CaseResu
     outcome_case(request, &outcome)
 }
 
+/// The execution failures that can accompany one measurement.
+struct FailureSet {
+    primary: Option<(CaseStatus, CaseReason)>,
+    measurement: Option<(CaseStatus, CaseReason)>,
+    cleanup: Option<(CaseStatus, CaseReason)>,
+}
+
 fn outcome_case(request: &CaseRequest<'_>, outcome: &MeasurementOutcome) -> CaseResult {
-    let Some(measurement) = &outcome.measurement else {
-        let primary = outcome.failure.as_ref().or(outcome.cleanup.as_ref());
-        let mut result = failure_case(request, primary, outcome.evidence.as_ref());
-        if let (Some(failure), Some(cleanup)) = (&outcome.failure, &outcome.cleanup) {
-            let (_, reason) = failure_status(failure);
-            let (_, cleanup_reason) = failure_status(cleanup);
-            if reason != cleanup_reason {
-                result.subordinate.push(cleanup_reason);
-            }
-        }
-        return result;
+    let failure = outcome.failure.as_ref().map(failure_status);
+    let cleanup = outcome.cleanup.as_ref().map(failure_status);
+    let failures = FailureSet {
+        primary: choose_primary(failure.clone(), cleanup.clone()),
+        measurement: failure,
+        cleanup,
     };
-    let base = evaluate(request, measurement);
-    let primary = outcome.failure.as_ref().or(outcome.cleanup.as_ref());
-    let Some(failure) = primary else { return base };
-    let (status, reason) = failure_status(failure);
-    let mut subordinate = vec![base.reason];
-    if let (Some(_failure), Some(cleanup)) = (&outcome.failure, &outcome.cleanup) {
-        let (_, cleanup_reason) = failure_status(cleanup);
-        subordinate.push(cleanup_reason);
+    if let Some(measurement) = &outcome.measurement {
+        return measured_case(request, measurement, failures);
     }
+    missing_case(request, failures, outcome.evidence.as_ref())
+}
+
+fn measured_case(
+    request: &CaseRequest<'_>,
+    measurement: &Measurement,
+    failures: FailureSet,
+) -> CaseResult {
+    let base = evaluate(request, measurement);
+    let Some((status, primary_reason)) = failures.primary else {
+        return base;
+    };
+    let mut subordinate = vec![base.reason.clone()];
+    push_other_reasons(
+        &mut subordinate,
+        [failures.measurement, failures.cleanup],
+        &primary_reason,
+    );
     CaseResult {
         status,
-        reason,
+        reason: primary_reason,
         subordinate,
         ..base
     }
 }
 
-fn failure_case(
+fn missing_case(
     request: &CaseRequest<'_>,
-    failure: Option<&MeasurementFailure>,
+    failures: FailureSet,
     evidence: Option<&SessionEvidence>,
 ) -> CaseResult {
-    let (status, reason) = failure.map_or_else(
+    let (status, primary_reason) = failures.primary.unwrap_or_else(|| {
+        (
+            CaseStatus::Error,
+            CaseReason::Protocol("no measurement and no failure".to_owned()),
+        )
+    });
+    let mut result = failure_case(request, Some(&primary_reason), evidence);
+    result.status = status;
+    push_other_reasons(
+        &mut result.subordinate,
+        [failures.measurement, failures.cleanup],
+        &primary_reason,
+    );
+    result
+}
+
+fn push_other_reasons(
+    subordinate: &mut Vec<CaseReason>,
+    candidates: [Option<(CaseStatus, CaseReason)>; 2],
+    primary_reason: &CaseReason,
+) {
+    for other in candidates.into_iter().flatten() {
+        if other.1 != *primary_reason {
+            subordinate.push(other.1);
+        }
+    }
+}
+
+fn choose_primary(
+    left: Option<(CaseStatus, CaseReason)>,
+    right: Option<(CaseStatus, CaseReason)>,
+) -> Option<(CaseStatus, CaseReason)> {
+    match (left, right) {
+        (None, other) | (other, None) => other,
+        (Some((left_status, left_reason)), Some((right_status, right_reason))) => {
+            if severity(right_status) > severity(left_status) {
+                Some((right_status, right_reason))
+            } else {
+                Some((left_status, left_reason))
+            }
+        }
+    }
+}
+
+const fn severity(status: CaseStatus) -> u8 {
+    match status {
+        CaseStatus::Passed => 0,
+        CaseStatus::Failed => 1,
+        CaseStatus::Inconclusive => 2,
+        CaseStatus::Error => 3,
+    }
+}
+
+fn failure_case(
+    request: &CaseRequest<'_>,
+    reason: Option<&CaseReason>,
+    evidence: Option<&SessionEvidence>,
+) -> CaseResult {
+    let (status, primary_reason) = reason.map_or_else(
         || {
             (
                 CaseStatus::Error,
                 CaseReason::Protocol("no measurement and no failure".to_owned()),
             )
         },
-        failure_status,
+        |given_reason| {
+            let status = match given_reason {
+                CaseReason::Busy
+                | CaseReason::Quarantined(_)
+                | CaseReason::Unavailable(_)
+                | CaseReason::Transport(_)
+                | CaseReason::Timeout(_)
+                | CaseReason::Protocol(_)
+                | CaseReason::Readiness(_)
+                | CaseReason::Cleanup(_) => CaseStatus::Error,
+                CaseReason::ViewportMismatch(_)
+                | CaseReason::UnstableGeometry
+                | CaseReason::FractionalWidth(_)
+                | CaseReason::WidthOutOfDomain(_)
+                | CaseReason::EvidenceMismatch(_)
+                | CaseReason::Unstable(_)
+                | CaseReason::Capability(_)
+                | CaseReason::Selection { .. } => CaseStatus::Inconclusive,
+                CaseReason::BelowLower { .. }
+                | CaseReason::AboveUpper { .. }
+                | CaseReason::Absent
+                | CaseReason::NotVisible => CaseStatus::Failed,
+                CaseReason::Passed => CaseStatus::Passed,
+            };
+            (status, given_reason.clone())
+        },
     );
-    base_result(request, status, reason, evidence)
+    base_result(request, status, primary_reason, evidence)
 }
 
 fn failure_status(failure: &MeasurementFailure) -> (CaseStatus, CaseReason) {

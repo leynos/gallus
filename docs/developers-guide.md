@@ -215,10 +215,10 @@ specifications, and fails closed if a required signature is missing or
 duplicated. The independent interval model and lemmas are in
 `verification/width_obligations.vrs`. The pinned Verus release is
 0.2026.09.06.8dea4a2 with Z3 4.16.0 on this host; provide `VERUS` and
-`VERUS_Z3_PATH` if the installation is elsewhere. The 1.1.2 run reports 14
-verified obligations and 0 errors. Changing the production upper comparison to
-exclusive or corrupting only the excess distance must make both the proof and
-the focused width tests fail; restore the tree and rerun afterwards.
+`VERUS_Z3_PATH` if the installation is elsewhere. Changing the production upper
+comparison to exclusive or corrupting only the excess distance must make both
+the proof and the focused width tests fail; restore the tree and rerun
+afterwards.
 
 ## Width browser and Python lanes
 
@@ -235,7 +235,7 @@ The live lanes are development-only and require the pinned toolchains:
   cases, a storage sentinel, a missing readiness marker, and a deliberately
   reused session that must expose the sentinel.
 - `make width-extension` builds the Python extension from source into
-  `target/python-venv` with maturin 1.16.0 on Python 3.12. It never installs
+  `target/python-venv` with maturin 1.16.0 on Python 3.14. It never installs
   globally.
 - `make width-python` runs the Python tests.
 - `make width-correspondence` reruns the Selenium reference, captures the Python

@@ -1,6 +1,6 @@
 //! Process runner tests for caps, timeouts, and missing executables.
 
-use std::time::Duration;
+use std::{ffi::OsString, time::Duration};
 
 use crate::{
     agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
@@ -12,9 +12,9 @@ fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> Proces
         program: std::path::PathBuf::from(program),
         arguments: arguments
             .iter()
-            .map(|argument| (*argument).to_owned())
+            .map(|argument| OsString::from(*argument))
             .collect(),
-        environment: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+        environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
         working_directory: None,
         stdin: Vec::new(),
         deadline,

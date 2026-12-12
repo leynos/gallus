@@ -97,10 +97,12 @@ fn is_single_id(selector: &str) -> bool {
     let Some(rest) = selector.strip_prefix('#') else {
         return false;
     };
-    !rest.is_empty()
-        && rest
-            .chars()
-            .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
+    let mut characters = rest.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    (first.is_alphabetic() || first == '_')
+        && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 fn single_section(sections: &[LocatedSection]) -> Result<&LocatedSection, ContractError> {

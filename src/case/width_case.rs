@@ -19,7 +19,7 @@ use super::{
     Url,
     Viewport,
 };
-use crate::width::WidthRange;
+use crate::{contract::Contract, width::WidthRange};
 
 #[path = "width_case_support.rs"]
 mod support;
@@ -288,6 +288,31 @@ fn the_input_constructors_enforce_their_boundaries() {
     assert!(
         Url::new("ftp://example.com/").is_none(),
         "only HTTP(S) is admitted"
+    );
+    assert!(
+        Url::new("http://example.com?contact=a@b").is_some(),
+        "an @ in the query is not user information"
+    );
+    assert!(
+        Url::new("http://?contact=a@b").is_none(),
+        "an empty host is not admitted"
+    );
+    assert!(
+        Contract::from_galen(
+            "@objects\n    checkout css #_checkout\n\n= Checkout =\n    checkout:\n        width \
+             1 px\n",
+            "galen-core-v1"
+        )
+        .is_ok(),
+        "an identifier may start with an underscore"
+    );
+    assert!(
+        Contract::from_galen(
+            "@objects\n    checkout css #123\n\n= Checkout =\n    checkout:\n        width 1 px\n",
+            "galen-core-v1"
+        )
+        .is_err(),
+        "an unescaped numeric id is not a valid selector"
     );
     assert!(
         Selector::new("bad\u{0}selector").is_none(),

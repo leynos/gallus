@@ -15,6 +15,15 @@ pub struct Span {
 
 impl Span {
     /// Builds a span, returning `None` when the interval is reversed.
+    ///
+    /// # Parameters
+    ///
+    /// - `start`: the first byte offset.
+    /// - `end`: the one-past-the-end byte offset.
+    ///
+    /// # Returns
+    ///
+    /// An ordered span, or `None` when `start > end`.
     #[must_use]
     pub const fn new(start: usize, end: usize) -> Option<Self> {
         if start <= end {
@@ -28,14 +37,31 @@ impl Span {
     pub(crate) const fn ordered(start: usize, end: usize) -> Self { Self { start, end } }
 
     /// Returns the first byte offset.
+    ///
+    /// # Returns
+    ///
+    /// The span's start offset.
     #[must_use]
     pub const fn start(self) -> usize { self.start }
 
     /// Returns the one-past-the-end byte offset.
+    ///
+    /// # Returns
+    ///
+    /// The span's exclusive end offset.
     #[must_use]
     pub const fn end(self) -> usize { self.end }
 
     /// Returns the covered text when the span lies on character boundaries.
+    ///
+    /// # Parameters
+    ///
+    /// - `source`: the original UTF-8 source the span indexes.
+    ///
+    /// # Returns
+    ///
+    /// The covered text, or `None` when an endpoint is out of bounds or not on
+    /// a character boundary.
     #[must_use]
     pub fn text(self, source: &str) -> Option<&str> { source.get(self.start..self.end) }
 }
@@ -55,6 +81,10 @@ pub enum Axis {
 
 impl Axis {
     /// Returns the axis name.
+    ///
+    /// # Returns
+    ///
+    /// The Galen axis name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -72,6 +102,10 @@ pub enum Unit {
 
 impl Unit {
     /// Returns the unit name used in diagnostics.
+    ///
+    /// # Returns
+    ///
+    /// The diagnostic unit name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -91,6 +125,10 @@ pub enum WidthForm {
 
 impl WidthForm {
     /// Returns the Galen structure name for the form.
+    ///
+    /// # Returns
+    ///
+    /// The Galen specification structure name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -111,10 +149,18 @@ impl ObjectName {
     pub(crate) const fn new(name: String, span: Span) -> Self { Self { name, span } }
 
     /// Returns the name.
+    ///
+    /// # Returns
+    ///
+    /// The declared object name.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.name }
 
     /// Returns the declaration span.
+    ///
+    /// # Returns
+    ///
+    /// The object's declaration byte span.
     #[must_use]
     pub const fn span(&self) -> Span { self.span }
 }
@@ -130,10 +176,18 @@ impl SectionName {
     pub(crate) const fn new(name: String, span: Span) -> Self { Self { name, span } }
 
     /// Returns the section name without its `=` decoration.
+    ///
+    /// # Returns
+    ///
+    /// The plain section name.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.name }
 
     /// Returns the section header span.
+    ///
+    /// # Returns
+    ///
+    /// The section's header byte span.
     #[must_use]
     pub const fn span(&self) -> Span { self.span }
 }
@@ -149,10 +203,18 @@ impl CssSelector {
     pub(crate) const fn new(selector: String, span: Span) -> Self { Self { selector, span } }
 
     /// Returns the selector text, including its leading `#`.
+    ///
+    /// # Returns
+    ///
+    /// The admitted CSS ID selector.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.selector }
 
     /// Returns the selector's source span.
+    ///
+    /// # Returns
+    ///
+    /// The selector's byte span.
     #[must_use]
     pub const fn span(&self) -> Span { self.span }
 }

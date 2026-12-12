@@ -150,13 +150,17 @@ impl ReuseSession {
     }
 }
 
+impl Drop for ReuseSession {
+    fn drop(&mut self) {
+        self.close();
+        self.cleanup();
+    }
+}
+
 pub(super) fn reused_session(paths: &Paths, server: &FixtureServer) -> Option<String> {
     let reuse = ReuseSession::new(paths);
     let output = reuse.run(server);
-    reuse.close();
-    let sentinel = parse_reuse_sentinel(&output.stdout);
-    reuse.cleanup();
-    sentinel
+    parse_reuse_sentinel(&output.stdout)
 }
 
 fn parse_reuse_sentinel(stdout: &[u8]) -> Option<String> {

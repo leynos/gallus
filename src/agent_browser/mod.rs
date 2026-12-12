@@ -8,6 +8,7 @@
 //! state. JSON, process handles, and session names stay outside the domain.
 
 mod cleanup;
+mod lease;
 mod process;
 mod protocol;
 mod rows;
@@ -15,6 +16,7 @@ mod rows;
 mod width_driver;
 
 use std::{
+    ffi::OsString,
     path::PathBuf,
     sync::{
         Arc,
@@ -28,6 +30,7 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
+use lease::{Lease, environment};
 use process::{ProcessRunner, ProcessSpec, SystemRunner};
 use protocol::CommandArgs;
 
@@ -38,7 +41,6 @@ use crate::case::{
     MeasurementFailure,
     MeasurementOutcome,
     MeasurementPort,
-    SessionEvidence,
 };
 
 const VIEWPORT_SCRIPT: &str =
@@ -68,6 +70,17 @@ pub struct AgentBrowserConfig {
 
 impl AgentBrowserConfig {
     /// Builds a configuration with the slice's finite budgets.
+    ///
+    /// # Parameters
+    ///
+    /// - `executable`: the absolute agent-browser executable path.
+    /// - `scratch_root`: an existing or creatable root for owned case directories.
+    ///
+    /// # Returns
+    ///
+    /// A configuration with a 25-second measurement budget, a 5-second cleanup
+    /// budget, a 15-second readiness budget, no pinned browser, and no browser
+    /// launch.
     #[must_use]
     pub const fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
         Self {
@@ -81,6 +94,14 @@ impl AgentBrowserConfig {
     }
 
     /// Selects a pinned browser executable.
+    ///
+    /// # Parameters
+    ///
+    /// - `chrome`: the absolute browser executable path.
+    ///
+    /// # Returns
+    ///
+    /// This configuration with the pinned browser set.
     #[must_use]
     pub fn with_chrome(mut self, chrome: PathBuf) -> Self {
         self.chrome = Some(chrome);
@@ -106,6 +127,15 @@ pub struct AgentBrowserAdapter {
 
 impl AgentBrowserAdapter {
     /// Builds an adapter that launches real processes.
+    ///
+    /// # Parameters
+    ///
+    /// - `config`: the executable, optional pinned browser, scratch root, and finite budgets.
+    ///
+    /// # Returns
+    ///
+    /// An adapter owning the single active-case slot. Construction launches no
+    /// browser; each measurement acquires its own lease and session.
     #[must_use]
     pub fn new(config: AgentBrowserConfig) -> Self {
         Self::with_runner(config, Arc::new(SystemRunner))
@@ -156,64 +186,7 @@ impl MeasurementPort for AgentBrowserAdapter {
     }
 }
 
-/// The owned identities of one case.
-struct Lease {
-    session: String,
-    namespace: String,
-    name: String,
-    base: PathBuf,
-    home: PathBuf,
-    runtime: PathBuf,
-    runtime_name: String,
-    generation: u64,
-}
-
-impl Lease {
-    fn evidence(&self, batch_exit: Option<i32>) -> SessionEvidence {
-        SessionEvidence {
-            session: self.session.clone(),
-            namespace: self.namespace.clone(),
-            generation: self.generation,
-            batch_exit,
-        }
-    }
-}
-
 impl AgentBrowserAdapter {
-    fn lease(&self, generation: u64) -> Result<Lease, MeasurementFailure> {
-        let serial = self.serial.fetch_add(1, Ordering::Relaxed);
-        let unique = format!("{}-{}-{generation}-{serial}", std::process::id(), self.id);
-        let session = format!("gallus-{unique}");
-        let namespace = format!("gallus-{unique}");
-        let name = format!("case-{unique}");
-        let base = self.config.scratch_root.join(&name);
-        let home = base.join("home");
-        // agent-browser limits a session socket path to 103 bytes. The case
-        // scratch directory under the worktree is far too long, so the daemon
-        // socket lives in a short, owned directory under the system temporary
-        // directory.
-        let runtime_name = format!("gallus-{unique}");
-        let runtime = std::env::temp_dir().join(&runtime_name);
-        for directory in [&base, &home, &runtime] {
-            Dir::create_ambient_dir_all(directory, ambient_authority()).map_err(|error| {
-                MeasurementFailure::Unavailable(format!(
-                    "cannot create {}: {error}",
-                    directory.display()
-                ))
-            })?;
-        }
-        Ok(Lease {
-            session,
-            namespace,
-            name,
-            base,
-            home,
-            runtime,
-            runtime_name,
-            generation,
-        })
-    }
-
     fn execute(
         &self,
         lease: &Lease,
@@ -278,31 +251,15 @@ impl AgentBrowserAdapter {
         Ok(commands)
     }
 
-    fn arguments(&self, lease: &Lease) -> Vec<String> {
-        let mut arguments = vec![
-            "--session".to_owned(),
-            lease.session.clone(),
-            "--namespace".to_owned(),
-            lease.namespace.clone(),
-            "--no-auto-connect".to_owned(),
-        ];
-        if let Some(chrome) = &self.config.chrome {
-            arguments.push("--executable-path".to_owned());
-            arguments.push(chrome.display().to_string());
-        }
-        arguments.extend(["batch".to_owned(), "--json".to_owned(), "--bail".to_owned()]);
-        arguments
-    }
-
     fn cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
         let spec = ProcessSpec {
             program: self.config.executable.clone(),
             arguments: vec![
-                "--session".to_owned(),
-                lease.session.clone(),
-                "--namespace".to_owned(),
-                lease.namespace.clone(),
-                "close".to_owned(),
+                OsString::from("--session"),
+                OsString::from(&lease.session),
+                OsString::from("--namespace"),
+                OsString::from(&lease.namespace),
+                OsString::from("close"),
             ],
             environment: environment(lease),
             working_directory: Some(lease.base.clone()),
@@ -312,17 +269,12 @@ impl AgentBrowserAdapter {
         let close_failure = match self.runner.run(&spec) {
             Ok(output) if output.status == Some(0) => None,
             Ok(output) => Some(MeasurementFailure::Cleanup(format!(
-                "close exited with {:?}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
+                "close exited with status {:?}; diagnostics suppressed",
+                output.status
             ))),
             Err(error) => Some(MeasurementFailure::Cleanup(error.to_string())),
         };
-        let survivors = cleanup::survivors(&lease.namespace);
-        if !survivors.is_empty() {
-            cleanup::terminate(&lease.namespace, &survivors);
-        }
-        let remaining = cleanup::survivors(&lease.namespace);
+        let survivor_failure = inspect_survivors(&lease.namespace);
         let removal = Dir::open_ambient_dir(&self.config.scratch_root, ambient_authority())
             .and_then(|dir| dir.remove_dir_all(&lease.name))
             .map_err(|error| error.to_string());
@@ -332,14 +284,7 @@ impl AgentBrowserAdapter {
         let base = lease.base.display();
         let runtime = lease.runtime.display();
         close_failure
-            .or_else(|| {
-                (!remaining.is_empty()).then(|| {
-                    MeasurementFailure::Cleanup(format!(
-                        "{} owned processes survived close",
-                        remaining.len()
-                    ))
-                })
-            })
+            .or(survivor_failure)
             .or_else(|| {
                 removal.err().map(|error| {
                     MeasurementFailure::Cleanup(format!("cannot remove {base}: {error}"))
@@ -367,13 +312,27 @@ fn commands_as_json(commands: &[CommandArgs]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn environment(lease: &Lease) -> Vec<(String, String)> {
-    let runtime = lease.runtime.display().to_string();
-    vec![
-        ("HOME".to_owned(), lease.home.display().to_string()),
-        ("TMPDIR".to_owned(), lease.runtime.display().to_string()),
-        ("XDG_RUNTIME_DIR".to_owned(), runtime.clone()),
-        ("AGENT_BROWSER_SOCKET_DIR".to_owned(), runtime),
-        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-    ]
+fn inspect_survivors(namespace: &str) -> Option<MeasurementFailure> {
+    let processes = match cleanup::survivors(namespace) {
+        Ok(processes) => processes,
+        Err(error) => {
+            return Some(MeasurementFailure::Cleanup(format!(
+                "cannot inspect owned processes: {error}"
+            )));
+        }
+    };
+    if processes.is_empty() {
+        return None;
+    }
+    cleanup::terminate(namespace, &processes);
+    match cleanup::survivors(namespace) {
+        Ok(remaining) if remaining.is_empty() => None,
+        Ok(remaining) => Some(MeasurementFailure::Cleanup(format!(
+            "{} owned processes survived close",
+            remaining.len()
+        ))),
+        Err(error) => Some(MeasurementFailure::Cleanup(format!(
+            "cannot re-inspect owned processes: {error}"
+        ))),
+    }
 }

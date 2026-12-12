@@ -199,6 +199,12 @@ fn assert_storage_isolation(adapter: &AgentBrowserAdapter, server: &FixtureServe
         "sentinel",
     );
     assert_eq!(
+        sentinel.status(),
+        CaseStatus::Passed,
+        "the sentinel page must complete a measurement: {:?}",
+        sentinel.reason()
+    );
+    assert_eq!(
         sentinel.storage_sentinel(),
         Some("1"),
         "the sentinel page must write its marker"
@@ -208,6 +214,12 @@ fn assert_storage_isolation(adapter: &AgentBrowserAdapter, server: &FixtureServe
         server.url("control.html"),
         "[data-test-ready]",
         "after-sentinel",
+    );
+    assert_eq!(
+        after.status(),
+        CaseStatus::Passed,
+        "the second page must complete a measurement: {:?}",
+        after.reason()
     );
     assert_eq!(
         after.storage_sentinel(),
@@ -243,21 +255,20 @@ fn assert_missing_marker(adapter: &AgentBrowserAdapter, server: &FixtureServer) 
 
 fn assert_no_survivors(sessions: &[String]) {
     for name in sessions {
+        let processes = survivors(name).expect("process inspection must be available");
         assert!(
-            survivors(name).is_empty(),
-            "the owned session {name} left surviving processes: {:?}",
-            survivors(name)
+            processes.is_empty(),
+            "the owned session {name} left surviving processes: {processes:?}"
         );
     }
 }
 
-fn survivors(namespace: &str) -> Vec<u32> {
-    let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
-        return Vec::new();
-    };
-    let Ok(entries) = proc_dir.entries() else {
-        return Vec::new();
-    };
+fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
+    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
+        .map_err(|error| format!("cannot open /proc: {error}"))?;
+    let entries = proc_dir
+        .entries()
+        .map_err(|error| format!("cannot list /proc: {error}"))?;
     let needle = namespace.as_bytes();
     let mut found = Vec::new();
     for entry in entries.flatten() {
@@ -283,5 +294,5 @@ fn survivors(namespace: &str) -> Vec<u32> {
             found.push(pid);
         }
     }
-    found
+    Ok(found)
 }

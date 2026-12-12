@@ -125,8 +125,14 @@ impl Url {
         let rest = text
             .strip_prefix("http://")
             .or_else(|| text.strip_prefix("https://"))?;
-        let authority = rest.split('/').next().unwrap_or("");
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+        let host = authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _port)| host);
+        if host.is_empty() {
             return None;
         }
         Some(Self(text))

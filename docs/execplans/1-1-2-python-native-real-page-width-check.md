@@ -517,6 +517,25 @@ and evidence before declaring completion.
   `rstest-bdd` scenarios cover the valid control, the excessive width and a
   driver failure. The Rust suite is 203 tests. ADR 0002, the design record,
   both guides and the layout index are updated. The roadmap task is ticked.
+- [x] 2026-12-12 UTC. Remediated the independent CodeRabbit CLI review.
+  Process execution now separates wait errors from expired deadlines, bounds
+  pipe collection by the remaining deadline, preserves exclusive lease
+  acquisition, and reports `/proc` inspection failures instead of treating them
+  as clean. Protocol and row parsing reject contradictory exits, signalled
+  children, missing counts and unrelated probe failures without exposing
+  command arguments or close diagnostics. The Python scope retains cleanup
+  ownership until removal succeeds and the SIGINT test synchronizes on native
+  readiness with a validated session identifier. The Java probe requires an
+  explicit viewport and fails when `driver.quit()` fails; the Rust reference
+  lane kills a failed probe's process group. The three development scripts use
+  PEP 723 metadata and Cyclopts, and the correspondence lane runs the fixture
+  server in-process instead of launching a subprocess. Public API docs,
+  parameter structs, rstest case tables and the user/developer guides were
+  updated. The corpus adapter pin was refreshed after the Java edits. All eight
+  deterministic gates pass. The live lanes were rerun on Python 3.14: nine
+  Python tests pass, the real-page correspondence agrees and rejects the
+  722-pixel perturbation, the fresh-session browser lane passes, and the Verus
+  proof reports 14 verified obligations with 0 errors.
 
 ## Surprises & discoveries
 

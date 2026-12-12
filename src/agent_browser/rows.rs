@@ -77,6 +77,11 @@ pub(super) fn measurement_from_rows(
             )));
         }
     }
+    if failure == Some(4) {
+        return Err(MeasurementFailure::Protocol(
+            "the viewport probe failed".to_owned(),
+        ));
+    }
     let viewport = viewport_from(row(rows, 4)?)?;
     let set_row = row(rows, 1)?;
     let mobile = set_row
@@ -95,12 +100,8 @@ pub(super) fn measurement_from_rows(
     let Some(failed) = failure else {
         return complete_measurement(rows, observed_viewport, evidence);
     };
-    let count = rows
-        .get(5)
-        .filter(|row| row.is_success())
-        .and_then(|row| row.integer("count").ok())
-        .unwrap_or(0);
-    if count == 0 && failed >= 6 {
+    let count = selection_count(rows)?;
+    if count == 0 && is_object_probe(rows, failed) {
         return Ok(absent_measurement(observed_viewport, evidence));
     }
     let detail = rows
@@ -153,6 +154,32 @@ fn complete_measurement(
         },
         storage_sentinel: StorageSentinel(sentinel),
         evidence,
+    })
+}
+
+fn selection_count(rows: &[Row]) -> Result<u64, MeasurementFailure> {
+    let row = row(rows, 5)?;
+    if !row.is_success() {
+        return Err(MeasurementFailure::Protocol(
+            "the selection count command failed".to_owned(),
+        ));
+    }
+    let count = row
+        .integer("count")
+        .map_err(|error| protocol_failure(&error))?;
+    u64::try_from(count)
+        .map_err(|_| MeasurementFailure::Protocol("a negative selection count".to_owned()))
+}
+
+fn is_object_probe(rows: &[Row], index: usize) -> bool {
+    if index < 6 {
+        return false;
+    }
+    rows.get(index).is_some_and(|row| {
+        let command = row.command();
+        command.first().map(String::as_str) == Some("is")
+            || (command.first().map(String::as_str) == Some("get")
+                && command.get(1).map(String::as_str) == Some("box"))
     })
 }
 
@@ -302,6 +329,8 @@ fn same_raw(left: &RawRect, right: &RawRect) -> bool {
 fn same_viewport(left: &ObservedViewport, right: &ViewportValues) -> bool {
     left.width == right.width
         && left.height == right.height
+        && left.client_width == right.client_width
+        && left.client_height == right.client_height
         && left.dpr.total_cmp(&right.dpr).is_eq()
         && left.scroll_x.total_cmp(&right.scroll_x).is_eq()
         && left.scroll_y.total_cmp(&right.scroll_y).is_eq()
