@@ -214,11 +214,12 @@ returns an inclusive verdict and a positive distance. Corpus evidence for the
 oracle's acceptance of zero, the maximum, overflow rejection, and reversed
 bounds is recorded in `tests/conformance/corpus/galen-core-v1/`.
 
-`make verify-width` is a host-only acceptance lane and is not part of
-`make test`, `make lint`, or `make all`. It runs
-`scripts/render_width_proof.py`, which copies the executable bodies of
-`src/width.rs` into `target/width-verification/width.rs`, attaches
-specifications, and fails closed if a required signature is missing or
+See [ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) for
+the profile, proof linkage and browser-ownership decision. `make verify-width`
+is a host-only acceptance lane and is not part of `make test`, `make lint`, or
+`make all`. It runs `scripts/render_width_proof.py`, which copies the
+executable bodies of `src/width.rs` into `target/width-verification/width.rs`,
+attaches specifications, and fails closed if a required signature is missing or
 duplicated. The independent interval model and lemmas are in
 `verification/width_obligations.vrs`. The pinned Verus release is
 0.2026.09.06.8dea4a2 with Z3 4.16.0 on this host; provide `VERUS` and
@@ -228,6 +229,9 @@ the proof and the focused width tests fail; restore the tree and rerun
 afterwards.
 
 ## Width browser and Python lanes
+
+See [ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) for
+the width and ownership decisions exercised by these lanes.
 
 The live lanes are development-only and require the pinned toolchains:
 
@@ -250,6 +254,12 @@ The live lanes are development-only and require the pinned toolchains:
   and verdict, and then requires a perturbed 722-pixel reading to fail the
   geometry comparison.
 
+The width targets accept `AGENT_BROWSER`, `AGENT_BROWSER_DIR`,
+`CHROME_FOR_TESTING_ROOT`, `PYTHON_VENV`, `VERUS` and `VERUS_Z3_PATH`. The
+Makefile sets `GALLUS_AGENT_BROWSER`, `GALLUS_CHROME` and `GALLUS_SCRATCH` in
+`WIDTH_PYTHON_ENV` for the Python and correspondence lanes; a developer may
+override the tool and root variables when the pinned defaults are elsewhere.
+
 The adapter gives each case a unique session, namespace, and short owned socket
 directory under a runtime root, because agent-browser caps a session socket
 path at 103 bytes and Chrome caps its singleton socket path.
@@ -263,7 +273,20 @@ diagnosed with `agent-browser session list --namespace <name>` and by scanning
 processes. The `ProcessTable` trait isolates `/proc` scanning and `kill`; the
 production `SystemProcessTable` is injected through the adapter constructor,
 and tests substitute a fake table for cleanup, quarantine and survivor
-transitions.
+transitions. `DirectoryOps` isolates case and runtime directory removal, and
+`AgentBrowserConfig` carries the survivor grace.
+
+The adapter emits bounded `tracing` spans named `agent_browser.case`,
+`agent_browser.batch` and `agent_browser.cleanup`, plus events for lease
+acquisition and failure, busy rejection, batch and cleanup outcome, quarantine
+entry and survivor-scan failures. It also emits the counters
+`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
+`gallus.browser.busy` and `gallus.browser.survivor_scan.failures`, and the
+`gallus.browser.{case,batch,cleanup}.duration_ms` histograms. Labels are
+limited to bounded categories and phases; event fields add the adapter
+identity, generation and elapsed milliseconds. The library uses only the
+tracing and metrics facades and installs neither a subscriber nor a recorder.
+See [design §11](gallus-design.md#11-browser-pool-and-execution).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one

@@ -503,20 +503,22 @@ and evidence before declaring completion.
   deliberately reused session exposes the sentinel. The whole library suite is
   91 tests, and `make test` passes.
 - [x] 2026-12-12 UTC. M4. The Python extension is built from source with
-  maturin 1.16.0 on Python 3.12. Nine Python tests pass: the control page
-  passes, the seeded page fails at line 6 with 721 against 240-720 and a
-  one-pixel excess, `LayoutViolation` carries that evidence, the control
-  repeats, a fresh case does not see the previous storage, an ambiguous
-  selector raises `InconclusiveCheck`, a closed port raises `RunError`,
-  unsupported and invalid configuration fail before browser start, and a SIGINT
-  during readiness raises `RunCancelled` with a partial report and no surviving
-  session. `make width-correspondence` agrees on source and fixture hashes,
-  requested and observed viewport, selection, presence, displayed state,
-  geometry and verdict for both variants; a perturbed 722-pixel Gallus reading
-  still fails both verdicts but is rejected as a geometry mismatch. Three
-  `rstest-bdd` scenarios cover the valid control, the excessive width and a
-  driver failure. The Rust suite is 203 tests. ADR 0002, the design record,
-  both guides and the layout index are updated. The roadmap task is ticked.
+  maturin 1.16.0. The initial M4 run used Python 3.12 and nine tests; the final
+  tree uses Python 3.14 and twelve tests. The control page passes, the seeded
+  page fails at line 6 with 721 against 240-720 and a one-pixel excess,
+  `LayoutViolation` carries that evidence, the control repeats, a fresh case
+  does not see the previous storage, an ambiguous selector raises
+  `InconclusiveCheck`, a closed port raises `RunError`, unsupported and invalid
+  configuration fail before browser start, and a SIGINT during readiness raises
+  `RunCancelled` with a partial report and no surviving session.
+  `make width-correspondence` agrees on source and fixture hashes, requested
+  and observed viewport, selection, presence, displayed state, geometry and
+  verdict for both variants; a perturbed 722-pixel Gallus reading still fails
+  both verdicts but is rejected as a geometry mismatch. Three `rstest-bdd`
+  scenarios cover the valid control, the excessive width and a driver failure.
+  The Rust suite was 203 tests at M4 and 226 in the final tree. ADR 0002, the
+  design record, both guides and the layout index are updated. The roadmap task
+  is ticked.
 - [x] 2026-12-12 UTC. Remediated the independent CodeRabbit CLI review.
   Process execution now separates wait errors from expired deadlines, bounds
   pipe collection by the remaining deadline, preserves exclusive lease
@@ -532,7 +534,7 @@ and evidence before declaring completion.
   server in-process instead of launching a subprocess. Public API docs,
   parameter structs, rstest case tables and the user/developer guides were
   updated. The corpus adapter pin was refreshed after the Java edits. All eight
-  deterministic gates pass. The live lanes were rerun on Python 3.14: nine
+  deterministic gates pass. The live lanes were rerun on Python 3.14: twelve
   Python tests pass, the real-page correspondence agrees and rejects the
   722-pixel perturbation, the fresh-session browser lane passes, and the Verus
   proof reports 14 verified obligations with 0 errors.
@@ -541,7 +543,20 @@ and evidence before declaring completion.
   phases, lease acquisition and failure, busy rejection, quarantine entry and
   survivor-scan failures. Fields are limited to the adapter identity,
   generation, stable category and elapsed milliseconds; the library installs no
-  subscriber. Metrics and caller-visible phase timing remain with roadmap 1.2.2.
+  subscriber. The adapter also emits the `gallus.browser.case.outcomes`,
+  `gallus.browser.quarantine`, `gallus.browser.busy` and
+  `gallus.browser.survivor_scan.failures` counters, plus the
+  `gallus.browser.{case,batch,cleanup}.duration_ms` histograms, labelled only
+  by bounded categories or phases. Caller-visible phase timing in the result
+  remains with roadmap 1.2.2.
+- [x] 2026-12-12 UTC. Completed the hosted pre-merge remediation. The final
+  tree adds cleanup-precedence, exclusive lease, `/proc` survivor, bounded
+  stream and Python scope-cleanup tests; injects the runtime root, process
+  table, directory-removal seam and survivor grace; reports lease rollback
+  failures; removes filesystem mutation from `Drop`; and adds contract and
+  adapter property tests together with bounded tracing and metrics. The final
+  counts are 226 Rust tests and 12 Python tests, with all deterministic gates
+  green.
 
 ## Surprises & discoveries
 
