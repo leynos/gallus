@@ -212,14 +212,7 @@ fn terminate(child: &mut Child) -> bool {
     #[cfg(unix)]
     {
         let pid = child.id();
-        drop(
-            Command::new("kill")
-                .arg("-KILL")
-                .arg(format!("-{pid}"))
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status(),
-        );
+        super::termination::kill_group(pid);
     }
     drop(child.kill());
     child.wait_timeout(REAP_GRACE).ok().flatten().is_some()

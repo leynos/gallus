@@ -8,49 +8,40 @@
 //! state. JSON, process handles, and session names stay outside the domain.
 
 mod cleanup;
+mod commands;
+mod execute;
 mod lease;
 mod process;
 mod protocol;
 mod rows;
+mod termination;
+mod trace;
 #[cfg(test)]
 mod width_driver;
 
 use std::{
-    ffi::OsString,
     path::PathBuf,
     sync::{
         Arc,
         Mutex,
+        MutexGuard,
         TryLockError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
 
-use cap_std::{ambient_authority, fs::Dir};
-
+// Adapters can be constructed concurrently in tests, so a process-wide
+// counter is the identity source that keeps their leases distinct. It carries
+// no domain state; the value is used only in generated session and directory
+// names.
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 use cleanup::{ProcessTable, SystemProcessTable};
-use lease::{Lease, environment};
-use process::{ProcessRunner, ProcessSpec, SystemRunner};
-use protocol::CommandArgs;
+use lease::Lease;
+use process::{ProcessRunner, SystemRunner};
+use trace::failure_category;
 
-use crate::case::{
-    CaseRequest,
-    Dpr,
-    Measurement,
-    MeasurementFailure,
-    MeasurementOutcome,
-    MeasurementPort,
-};
-
-const VIEWPORT_SCRIPT: &str =
-    "[window.innerWidth, window.innerHeight, window.devicePixelRatio, window.scrollX, \
-     window.scrollY, document.documentElement.clientWidth, document.documentElement.clientHeight]";
-const TWO_FRAMES_SCRIPT: &str = "(async () => { await new Promise((resolve) => \
-                                 requestAnimationFrame(resolve)); await new Promise((resolve) => \
-                                 requestAnimationFrame(resolve)); return true; })()";
-const STORAGE_SCRIPT: &str = "localStorage.getItem('gallus-sentinel')";
+use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
 
 /// The adapter's configuration.
 #[derive(Debug, Clone)]
@@ -67,6 +58,8 @@ pub struct AgentBrowserConfig {
     pub measurement_budget: Duration,
     /// The cleanup deadline.
     pub cleanup_budget: Duration,
+    /// The grace between TERM and KILL for owned survivors.
+    pub survivor_grace: Duration,
     /// The readiness wait passed to the `wait` command.
     pub readiness_budget: Duration,
 }
@@ -82,8 +75,9 @@ impl AgentBrowserConfig {
     /// # Returns
     ///
     /// A configuration with the system temporary directory as its runtime root,
-    /// a 25-second measurement budget, a 5-second cleanup budget, a 15-second
-    /// readiness budget, no pinned browser, and no browser launch.
+    /// a 25-second measurement budget, a 5-second cleanup budget, a 200 ms
+    /// survivor grace, a 15-second readiness budget, no pinned browser, and no
+    /// browser launch.
     #[must_use]
     pub fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
         Self {
@@ -93,6 +87,7 @@ impl AgentBrowserConfig {
             runtime_root: std::env::temp_dir(),
             measurement_budget: Duration::from_secs(25),
             cleanup_budget: Duration::from_secs(5),
+            survivor_grace: Duration::from_millis(200),
             readiness_budget: Duration::from_secs(15),
         }
     }
@@ -172,185 +167,98 @@ impl AgentBrowserAdapter {
 
 impl MeasurementPort for AgentBrowserAdapter {
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
-        let mut slot = match self.slot.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => {
-                return rows::failure_outcome(MeasurementFailure::Busy);
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                return rows::failure_outcome(MeasurementFailure::Quarantined(
-                    "the adapter lock is poisoned".to_owned(),
-                ));
-            }
+        let (mut slot, generation) = match self.open_case() {
+            Ok(opened) => opened,
+            Err(outcome) => return *outcome,
         };
-        if let Some(reason) = &slot.quarantined {
-            return rows::failure_outcome(MeasurementFailure::Quarantined(reason.clone()));
-        }
-        slot.generation = slot.generation.saturating_add(1);
-        let generation = slot.generation;
-        let lease = match self.lease(generation) {
+        let span = tracing::info_span!("agent_browser.case", adapter_id = self.id, generation);
+        let _case_span = span.enter();
+        let lease = match self.acquire_lease(generation) {
             Ok(lease) => lease,
-            Err(failure) => return rows::failure_outcome(failure),
+            Err(outcome) => return *outcome,
         };
         let measured = self.execute(&lease, request);
         let cleanup = self.cleanup(&lease);
         let outcome = rows::assemble(measured, cleanup, &lease);
-        if let Some(failure) = &outcome.cleanup {
-            slot.quarantined = Some(failure.to_string());
-        }
+        self.record_quarantine(&mut slot, &outcome, generation);
         outcome
     }
 }
 
 impl AgentBrowserAdapter {
-    fn execute(
-        &self,
-        lease: &Lease,
-        request: &CaseRequest<'_>,
-    ) -> Result<Measurement, MeasurementFailure> {
-        let commands = self.commands(request)?;
-        let arguments = self.arguments(lease);
-        let input = serde_json::to_vec(&commands_as_json(&commands)).map_err(|error| {
-            MeasurementFailure::Protocol(format!("cannot encode the batch request: {error}"))
-        })?;
-        if input.len() > protocol::MAX_BATCH_BYTES {
-            return Err(MeasurementFailure::Protocol(
-                "the batch request exceeds its byte cap".to_owned(),
-            ));
-        }
-        let spec = ProcessSpec {
-            program: self.config.executable.clone(),
-            arguments,
-            environment: environment(lease),
-            working_directory: Some(lease.base.clone()),
-            stdin: input,
-            deadline: self.config.measurement_budget,
-        };
-        let output = self.runner.run(&spec)?;
-        let exit = output.status;
-        let rows = protocol::parse(&output.stdout, &commands, exit, output.is_truncated)
-            .map_err(|error| MeasurementFailure::Protocol(error.to_string()))?;
-        let evidence = lease.evidence(exit);
-        rows::measurement_from_rows(&rows, evidence)
+    fn open_case(&self) -> Result<(MutexGuard<'_, Slot>, u64), Box<MeasurementOutcome>> {
+        let mut slot = self.try_lock_slot()?;
+        self.ensure_healthy(&slot)?;
+        slot.generation = slot.generation.saturating_add(1);
+        let generation = slot.generation;
+        Ok((slot, generation))
     }
 
-    fn commands(&self, request: &CaseRequest<'_>) -> Result<Vec<CommandArgs>, MeasurementFailure> {
-        let viewport = request.viewport;
-        let readiness = self.config.readiness_budget.as_millis().to_string();
-        let commands = vec![
-            command(&["open"])?,
-            command(&[
-                "set",
-                "viewport",
-                &viewport.width().to_string(),
-                &viewport.height().to_string(),
-                &dpr_text(viewport.dpr()),
-            ])?,
-            command(&["navigate", request.scenario.url().as_str()])?,
-            command(&[
-                "wait",
-                request.scenario.ready_selector().as_str(),
-                "--state",
-                "visible",
-                "--timeout",
-                &readiness,
-            ])?,
-            command(&["eval", VIEWPORT_SCRIPT])?,
-            command(&["get", "count", request.contract.selector().as_str()])?,
-            command(&["is", "visible", request.contract.selector().as_str()])?,
-            command(&["get", "box", request.contract.selector().as_str()])?,
-            command(&["eval", TWO_FRAMES_SCRIPT])?,
-            command(&["get", "box", request.contract.selector().as_str()])?,
-            command(&["eval", VIEWPORT_SCRIPT])?,
-            command(&["eval", STORAGE_SCRIPT])?,
-        ];
-        Ok(commands)
+    fn try_lock_slot(&self) -> Result<MutexGuard<'_, Slot>, Box<MeasurementOutcome>> {
+        match self.slot.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::WouldBlock) => Err(self.busy_outcome()),
+            Err(TryLockError::Poisoned(_)) => Err(self.poisoned_outcome()),
+        }
     }
 
-    fn cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        let spec = ProcessSpec {
-            program: self.config.executable.clone(),
-            arguments: vec![
-                OsString::from("--session"),
-                OsString::from(&lease.session),
-                OsString::from("--namespace"),
-                OsString::from(&lease.namespace),
-                OsString::from("close"),
-            ],
-            environment: environment(lease),
-            working_directory: Some(lease.base.clone()),
-            stdin: Vec::new(),
-            deadline: self.config.cleanup_budget,
-        };
-        let close_failure = match self.runner.run(&spec) {
-            Ok(output) if output.status == Some(0) => None,
-            Ok(output) => Some(MeasurementFailure::Cleanup(format!(
-                "close exited with status {:?}; diagnostics suppressed",
-                output.status
-            ))),
-            Err(error) => Some(MeasurementFailure::Cleanup(error.to_string())),
-        };
-        let survivor_failure = self.inspect_survivors(&lease.namespace);
-        let removal = Dir::open_ambient_dir(&self.config.scratch_root, ambient_authority())
-            .and_then(|dir| dir.remove_dir_all(&lease.name))
-            .map_err(|error| error.to_string());
-        let runtime_removal = Dir::open_ambient_dir(&self.config.runtime_root, ambient_authority())
-            .and_then(|dir| dir.remove_dir_all(&lease.runtime_name))
-            .map_err(|error| error.to_string());
-        let base = lease.base.display();
-        let runtime = lease.runtime.display();
-        close_failure
-            .or(survivor_failure)
-            .or_else(|| {
-                removal.err().map(|error| {
-                    MeasurementFailure::Cleanup(format!("cannot remove {base}: {error}"))
-                })
-            })
-            .or_else(|| {
-                runtime_removal.err().map(|error| {
-                    MeasurementFailure::Cleanup(format!("cannot remove {runtime}: {error}"))
-                })
-            })
+    fn busy_outcome(&self) -> Box<MeasurementOutcome> {
+        tracing::debug!(
+            adapter_id = self.id,
+            category = "busy",
+            "browser adapter rejected a concurrent case"
+        );
+        Box::new(rows::failure_outcome(MeasurementFailure::Busy))
     }
-}
 
-fn command(arguments: &[&str]) -> Result<CommandArgs, MeasurementFailure> {
-    CommandArgs::new(arguments.iter().map(|argument| (*argument).to_owned()))
-        .map_err(|error| MeasurementFailure::Protocol(error.to_string()))
-}
+    fn poisoned_outcome(&self) -> Box<MeasurementOutcome> {
+        tracing::error!(
+            adapter_id = self.id,
+            category = "quarantined",
+            "browser adapter lock is poisoned"
+        );
+        Box::new(rows::failure_outcome(MeasurementFailure::Quarantined(
+            "the adapter lock is poisoned".to_owned(),
+        )))
+    }
 
-fn dpr_text(dpr: Dpr) -> String { dpr.to_string() }
-
-fn commands_as_json(commands: &[CommandArgs]) -> Vec<Vec<String>> {
-    commands
-        .iter()
-        .map(|command| command.as_slice().to_vec())
-        .collect()
-}
-
-impl AgentBrowserAdapter {
-    fn inspect_survivors(&self, namespace: &str) -> Option<MeasurementFailure> {
-        let processes = match self.processes.survivors(namespace) {
-            Ok(processes) => processes,
-            Err(error) => {
-                return Some(MeasurementFailure::Cleanup(format!(
-                    "cannot inspect owned processes: {error}"
-                )));
-            }
+    fn ensure_healthy(&self, slot: &Slot) -> Result<(), Box<MeasurementOutcome>> {
+        let Some(reason) = &slot.quarantined else {
+            return Ok(());
         };
-        if processes.is_empty() {
-            return None;
-        }
-        self.processes.terminate(namespace, &processes);
-        match self.processes.survivors(namespace) {
-            Ok(remaining) if remaining.is_empty() => None,
-            Ok(remaining) => Some(MeasurementFailure::Cleanup(format!(
-                "{} owned processes survived close",
-                remaining.len()
-            ))),
-            Err(error) => Some(MeasurementFailure::Cleanup(format!(
-                "cannot re-inspect owned processes: {error}"
-            ))),
-        }
+        tracing::warn!(
+            adapter_id = self.id,
+            generation = slot.generation,
+            category = "quarantined",
+            "browser adapter rejected a case in quarantine"
+        );
+        Err(Box::new(rows::failure_outcome(
+            MeasurementFailure::Quarantined(reason.clone()),
+        )))
+    }
+
+    fn acquire_lease(&self, generation: u64) -> Result<Lease, Box<MeasurementOutcome>> {
+        tracing::debug!(adapter_id = self.id, generation, "browser lease requested");
+        self.lease(generation).map_err(|failure| {
+            tracing::warn!(
+                adapter_id = self.id,
+                generation,
+                category = failure_category(&failure),
+                "browser lease failed"
+            );
+            Box::new(rows::failure_outcome(failure))
+        })
+    }
+    fn record_quarantine(&self, slot: &mut Slot, outcome: &MeasurementOutcome, generation: u64) {
+        let Some(failure) = &outcome.cleanup else {
+            return;
+        };
+        slot.quarantined = Some(failure.to_string());
+        tracing::warn!(
+            adapter_id = self.id,
+            generation,
+            category = failure_category(failure),
+            "browser adapter entered quarantine"
+        );
     }
 }

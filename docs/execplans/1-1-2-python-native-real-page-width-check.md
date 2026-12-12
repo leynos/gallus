@@ -536,11 +536,12 @@ and evidence before declaring completion.
   Python tests pass, the real-page correspondence agrees and rejects the
   722-pixel perturbation, the fresh-session browser lane passes, and the Verus
   proof reports 14 verified obligations with 0 errors.
-- [x] 2026-12-12 UTC. Recorded the observability boundary. The 1.1.2 browser
-  adapter reports typed outcomes and session evidence but emits no tracing or
-  metrics; design §11 records that the fixed-case result and lifecycle contract
-  in roadmap 1.2.2 owns phase timing and quarantine/cleanup events. The
-  deferral is a slice boundary, not an omission from this plan.
+- [x] 2026-12-12 UTC. Implemented the 1.1.2 observability boundary. The browser
+  adapter emits bounded tracing spans and events for case, batch and cleanup
+  phases, lease acquisition and failure, busy rejection, quarantine entry and
+  survivor-scan failures. Fields are limited to the adapter identity,
+  generation, stable category and elapsed milliseconds; the library installs no
+  subscriber. Metrics and caller-visible phase timing remain with roadmap 1.2.2.
 
 ## Surprises & discoveries
 

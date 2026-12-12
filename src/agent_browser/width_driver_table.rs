@@ -37,7 +37,7 @@ fn a_known_survivor_is_found_and_terminated() {
         found.contains(&child.id()),
         "the scan must find the process whose command line names the namespace: {found:?}"
     );
-    table.terminate(&namespace, &found);
+    table.terminate(&namespace, &found, Duration::from_millis(200));
     let status = child
         .wait_timeout(Duration::from_secs(5))
         .expect("the terminated survivor should be reapable");
@@ -53,7 +53,7 @@ fn a_known_survivor_is_found_and_terminated() {
 
 struct FakeProcessTable {
     scans: Mutex<Vec<Result<Vec<u32>, String>>>,
-    terminated: Mutex<Vec<Vec<u32>>>,
+    terminated: Mutex<Vec<(Vec<u32>, Duration)>>,
 }
 
 impl FakeProcessTable {
@@ -64,7 +64,7 @@ impl FakeProcessTable {
         }
     }
 
-    fn terminated(&self) -> Vec<Vec<u32>> {
+    fn terminated(&self) -> Vec<(Vec<u32>, Duration)> {
         self.terminated
             .lock()
             .map_or_else(|_| Vec::new(), |terminated| terminated.clone())
@@ -85,9 +85,9 @@ impl ProcessTable for FakeProcessTable {
         )
     }
 
-    fn terminate(&self, _namespace: &str, processes: &[u32]) {
+    fn terminate(&self, _namespace: &str, processes: &[u32], grace: Duration) {
         if let Ok(mut terminated) = self.terminated.lock() {
-            terminated.push(processes.to_vec());
+            terminated.push((processes.to_vec(), grace));
         }
     }
 }
@@ -112,19 +112,19 @@ fn adapter_with_table(
     vec![Ok(vec![42]), Ok(Vec::new())],
     CaseStatus::Passed,
     "passed",
-    vec![vec![42]]
+    vec![(vec![42], Duration::from_millis(200))]
 )]
 #[case(
     vec![Ok(vec![42]), Ok(vec![42])],
     CaseStatus::Error,
     "cleanup",
-    vec![vec![42]]
+    vec![(vec![42], Duration::from_millis(200))]
 )]
 fn survivor_scans_drive_cleanup(
     #[case] scans: Vec<Result<Vec<u32>, String>>,
     #[case] status: CaseStatus,
     #[case] reason: &str,
-    #[case] terminated: Vec<Vec<u32>>,
+    #[case] terminated: Vec<(Vec<u32>, Duration)>,
 ) {
     let root = TempDir::new().expect("the scratch root should exist");
     let table = Arc::new(FakeProcessTable::new(scans));
@@ -197,5 +197,24 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
     assert!(
         is_empty(runtime.path()),
         "the runtime directory must be removed from the injected root"
+    );
+}
+
+#[tracing_test::traced_test]
+#[test]
+fn a_cleanup_failure_emits_a_quarantine_event() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::with_close_failure(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let adapter = adapter_with_table(&root, runner, table);
+    let result = measure(&adapter);
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the close failure must be a cleanup error"
+    );
+    assert!(
+        logs_contain("browser adapter entered quarantine"),
+        "a cleanup failure must emit a quarantine event"
     );
 }

@@ -31,6 +31,8 @@ use crate::{
     Viewport,
 };
 
+// Pools can be constructed concurrently in tests, so a process-wide counter
+// keeps their temporary scratch names distinct. It carries no domain state.
 static NEXT_POOL: AtomicU64 = AtomicU64::new(0);
 
 /// A resource scope for one synchronous browser worker.
@@ -82,6 +84,10 @@ impl BrowserViewPool {
 
     /// Enters the resource scope.
     fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> { slf }
+
+    /// Returns the scratch root this pool uses.
+    #[getter]
+    fn scratch_root(&self) -> String { self.scratch.display().to_string() }
 
     /// Leaves the resource scope and removes an owned scratch root.
     #[pyo3(signature = (_exception_type, _exception_value, _traceback))]
@@ -165,7 +171,10 @@ impl BrowserViewPool {
 impl Drop for BrowserViewPool {
     fn drop(&mut self) {
         if self.remove_scratch().is_err() {
-            // Drop is best effort; an explicit scope exit reports the error.
+            tracing::error!(
+                category = "cleanup",
+                "cannot remove an owned scratch root during drop"
+            );
         }
     }
 }

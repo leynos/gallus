@@ -12,6 +12,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -237,6 +238,24 @@ def test_scope_exit_removes_an_owned_scratch_root() -> None:
         "an owned scratch root must be removed on scope exit;"
         f" before={sorted(before)!r}, after={sorted(after)!r}"
     )
+
+
+def test_scope_exit_reports_a_removal_failure() -> None:
+    """An explicit scope exit surfaces a failed scratch removal."""
+    pool = BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=AGENT_BROWSER,
+        chrome_path=CHROME,
+    )
+    root = Path(pool.scratch_root)
+    shutil.rmtree(root)
+    root.write_text("not a directory", encoding="utf-8")
+    try:
+        with pytest.raises(RunError):
+            pool.__exit__(None, None, None)
+    finally:
+        root.unlink(missing_ok=True)
 
 
 def test_scope_exit_retains_a_caller_supplied_scratch_root(tmp_path: Path) -> None:

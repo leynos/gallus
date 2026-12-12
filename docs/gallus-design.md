@@ -826,11 +826,14 @@ IDs, queue time, setup/readiness/probe time, shrink count, cache decisions, and
 quarantine/cleanup events. Libraries emit bounded structured telemetry without
 installing a global subscriber or exporting data on the caller's behalf.
 
-The 1.1.2 slice deliberately defers those events: the browser adapter returns
-typed outcomes and session evidence to its caller but emits no tracing or
-metrics. The fixed-case result and lifecycle contract in 1.2.2 owns the
-telemetry surface, including phase timing and quarantine/cleanup events. This
-is a recorded slice boundary, not a claim that the events already exist.
+The 1.1.2 browser adapter implements the tracing half of that surface: spans
+cover each case, batch probe and cleanup, and bounded events record lease
+acquisition and failure, batch and cleanup outcome, busy rejection, quarantine
+entry and survivor-scan failures. Each event carries the adapter identity, the
+lease generation, a stable category and elapsed milliseconds; command
+arguments, page content and free-form error text stay out of the fields. The
+library does not install a subscriber. Metrics and caller-visible phase timing
+remain with the fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 

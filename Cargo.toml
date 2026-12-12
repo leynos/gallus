@@ -15,6 +15,7 @@ chumsky = "0.14.2"
 logos = "0.15.1"
 serde_json = "1.0.157"
 thiserror = "2.0.21"
+tracing = "0.1.44"
 wait-timeout = "0.2.1"
 
 # The harness is a directory-based integration-test target. Naming it
@@ -38,6 +39,7 @@ rstest-bdd-macros = "0.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
 tempfile = "3.27.0"
+tracing-test = "0.2.6"
 
 # Development builds keep neither incremental state nor debug information, so
 # the target directory stays small and Cranelift rebuilds stay fast. Set
