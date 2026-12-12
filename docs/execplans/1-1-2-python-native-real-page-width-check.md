@@ -502,7 +502,21 @@ and evidence before declaring completion.
   marker fails as an error within the budget, no owned process survives, and a
   deliberately reused session exposes the sentinel. The whole library suite is
   91 tests, and `make test` passes.
-- [ ] M4. Demonstrate Python and oracle agreement and reconcile documents.
+- [x] 2026-12-12 UTC. M4. The Python extension is built from source with
+  maturin 1.16.0 on Python 3.12. Nine Python tests pass: the control page
+  passes, the seeded page fails at line 6 with 721 against 240-720 and a
+  one-pixel excess, `LayoutViolation` carries that evidence, the control
+  repeats, a fresh case does not see the previous storage, an ambiguous
+  selector raises `InconclusiveCheck`, a closed port raises `RunError`,
+  unsupported and invalid configuration fail before browser start, and a SIGINT
+  during readiness raises `RunCancelled` with a partial report and no surviving
+  session. `make width-correspondence` agrees on source and fixture hashes,
+  requested and observed viewport, selection, presence, displayed state,
+  geometry and verdict for both variants; a perturbed 722-pixel Gallus reading
+  still fails both verdicts but is rejected as a geometry mismatch. Three
+  `rstest-bdd` scenarios cover the valid control, the excessive width and a
+  driver failure. The Rust suite is 203 tests. ADR 0002, the design record,
+  both guides and the layout index are updated. The roadmap task is ticked.
 
 ## Surprises & discoveries
 
@@ -570,11 +584,16 @@ of the ordinary gate graph.
 
 ## Outcomes & retrospective
 
-M0–M2 delivered the reference lane, the admitted compiler, the production
-evaluator and its proof. The live oracle agrees on every comparable corpus
-answer. The browser reference lane and the Verus lane are host-only and must be
-rerun on the final tree. M3 and M4 remain open; no roadmap item is ticked and
-no Python result is claimed.
+M0–M4 delivered the reference lane, the admitted compiler, the production
+evaluator and its proof, the fresh-session browser adapter, and the Python
+boundary. The live oracle agrees on every comparable corpus answer; the live
+Selenium and agent-browser lanes agree on selection, presence, displayed state,
+geometry and verdict; the Python call passes the control fixture and identifies
+the seeded violation with its source line and one-pixel excess. The host-only
+lanes and the Verus proof were run on the final tree. Roadmap task 1.1.2 is
+ticked. The profile still excludes height, visibility, fractional ranges, other
+engines, warm reuse, parallel scheduling and distribution; those remain later
+roadmap work.
 
 ## Revision note
 

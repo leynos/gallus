@@ -118,11 +118,16 @@ fn base_result(
         requested_viewport: request.viewport,
         observed_viewport: None,
         rule_span: request.contract.rule_span(),
+        rule_line: request.contract.rule_line(),
         object: request.contract.object().as_str().to_owned(),
         selector: request.contract.selector().as_str().to_owned(),
         expected: request.contract.width(),
         measured: None,
         raw_width: None,
+        observed_rect: None,
+        selection_count: 0,
+        present: false,
+        displayed: false,
         reason,
         subordinate: Vec::new(),
         evidence: evidence.cloned(),
@@ -147,6 +152,10 @@ fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> CaseResult 
     );
     result.observed_viewport = Some(measurement.observed_viewport);
     result.raw_width = Some(measurement.object.raw_rect.width);
+    result.observed_rect = Some(measurement.object.rect);
+    result.selection_count = measurement.object.selection_count;
+    result.present = measurement.object.present;
+    result.displayed = measurement.object.displayed;
     result
         .storage_sentinel
         .clone_from(&measurement.storage_sentinel.0);

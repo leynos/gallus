@@ -44,7 +44,7 @@ the language, IR, or measurement boundary before more syntax enters it.
   - Success: the harness distinguishes acceptance, rejection, and its own
     execution failures; inclusive-bound witnesses reject the deliberately
     incorrect exclusive-bound evaluator.
-- [ ] 1.1.2. Deliver a width check through the proposed Python API and native
+- [x] 1.1.2. Deliver a width check through the proposed Python API and native
   core against a controlled real-page fixture.
   - Requires 1.1.1. See
     [design §§3–6](gallus-design.md#3-python-library-experience)

@@ -1,6 +1,6 @@
 //! Case status, reasons, and the bounded result object.
 
-use super::{ObservedViewport, SessionEvidence, Viewport};
+use super::{ObservedViewport, Rect, SessionEvidence, Viewport};
 use crate::{contract::Span, width::WidthRange};
 
 /// A case's aggregate status.
@@ -165,11 +165,16 @@ pub struct CaseResult {
     pub(super) requested_viewport: Viewport,
     pub(super) observed_viewport: Option<ObservedViewport>,
     pub(super) rule_span: Span,
+    pub(super) rule_line: u32,
     pub(super) object: String,
     pub(super) selector: String,
     pub(super) expected: WidthRange,
     pub(super) measured: Option<u32>,
     pub(super) raw_width: Option<f64>,
+    pub(super) observed_rect: Option<Rect>,
+    pub(super) selection_count: u64,
+    pub(super) present: bool,
+    pub(super) displayed: bool,
     pub(super) reason: CaseReason,
     pub(super) subordinate: Vec<CaseReason>,
     pub(super) evidence: Option<SessionEvidence>,
@@ -192,6 +197,10 @@ impl CaseResult {
     /// Returns the rule span.
     #[must_use]
     pub const fn rule_span(&self) -> Span { self.rule_span }
+
+    /// Returns the one-based line of the width rule.
+    #[must_use]
+    pub const fn rule_line(&self) -> u32 { self.rule_line }
     /// Returns the object name.
     #[must_use]
     pub fn object(&self) -> &str { &self.object }
@@ -207,6 +216,22 @@ impl CaseResult {
     /// Returns the raw subpixel width.
     #[must_use]
     pub const fn raw_width(&self) -> Option<f64> { self.raw_width }
+
+    /// Returns the observed integer rectangle.
+    #[must_use]
+    pub const fn observed_rect(&self) -> Option<Rect> { self.observed_rect }
+
+    /// Returns the number of matching elements.
+    #[must_use]
+    pub const fn selection_count(&self) -> u64 { self.selection_count }
+
+    /// Reports whether the object is present.
+    #[must_use]
+    pub const fn present(&self) -> bool { self.present }
+
+    /// Reports whether the object is displayed.
+    #[must_use]
+    pub const fn displayed(&self) -> bool { self.displayed }
     /// Returns the primary reason.
     #[must_use]
     pub const fn reason(&self) -> &CaseReason { &self.reason }

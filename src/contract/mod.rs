@@ -82,6 +82,7 @@ pub struct Contract {
     width: WidthRange,
     form: WidthForm,
     rule: Span,
+    rule_line: u32,
     lower: Span,
     upper: Span,
 }
@@ -158,6 +159,10 @@ impl Contract {
     /// Returns the span of the width rule text.
     #[must_use]
     pub const fn rule_span(&self) -> Span { self.rule }
+
+    /// Returns the one-based line of the width rule.
+    #[must_use]
+    pub const fn rule_line(&self) -> u32 { self.rule_line }
 
     /// Returns the span of the lower bound digits.
     #[must_use]

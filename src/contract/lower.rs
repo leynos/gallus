@@ -45,6 +45,7 @@ pub(crate) fn lower(profile: Profile, page: &LocatedPage) -> Result<Contract, Co
         width,
         form,
         rule: rule_span,
+        rule_line: predicate.line,
         lower: lower_span,
         upper: upper_span,
     })

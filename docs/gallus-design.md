@@ -2,11 +2,11 @@
 
 Taking the swagger out of fragile CSS
 
-Status: draft v0.1; proposed architecture, not implemented functionality.
-Scope: the Python library experience and its Rust core for declaring layout
-contracts, exploring viewport cases, and retaining reproducible
-counterexamples. Revision: 2026-12-06. Audience: library implementers,
-maintainers, and reviewers. Precedence: the
+Status: draft v0.2; the 1.1.2 width slice is implemented, and the remaining
+architecture is proposed. Scope: the Python library experience and its Rust
+core for declaring layout contracts, exploring viewport cases, and retaining
+reproducible counterexamples. Revision: 2026-12-12. Audience: library
+implementers, maintainers, and reviewers. Precedence: the
 [terms of reference](terms-of-reference.md) govern requirements and success
 criteria; the [domain context](context.md) fixes vocabulary; accepted
 architectural decision records take precedence over this draft where they
@@ -885,6 +885,19 @@ so 1.1.2 must first decide from oracle evidence the measurement domain over
 which an exact rational model and Galen's floating computation agree. No
 `assume`, `admit`, or trusted proof body is introduced before that milestone.
 
+The 1.1.2 implementation resolves the integer part of that question. The live
+oracle accepts inclusive integer bounds from zero through 2,147,483,647 and
+rejects 2,147,483,648 while parsing. The production kernel therefore admits
+only zero-precision, inclusive values in that range; fractional and approximate
+forms stay outside the evaluated domain and are excluded rather than rounded.
+`make verify-width` runs Verus over a generated file whose executable bodies
+are copied verbatim from `src/width.rs`. It reports 14 verified obligations
+covering the checked constructors, the classifier refinement to the independent
+interval model, the inclusive/exclusive-upper distinction, positive violation
+distances, and partition totality.
+[ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) records
+the linkage and its limits.
+
 Cross-product risks include viewport/DPR, fresh/reset/history modes, presence
 and displayed state, static/dynamic expansion, cancellation phase, and cache
 hit/miss. Exercise full combinations for small semantic partitions and selected
@@ -962,6 +975,54 @@ upstream requirements. If an experiment contradicts an architectural premise,
 preserve its result and revise the affected goal, design, roadmap, and
 execution plan explicitly. Do not weaken a golden expectation or silently
 expand scope to make a patch appear conformant.
+
+## 14. 1.1.2 implementation record
+
+The first Python width slice is implemented against the pinned browser and
+oracle. This section records the delivered subset and its limits; later
+sections remain proposals.
+
+- **Admission.** One `@objects` CSS-id declaration, one named section, one
+  object block, and one inclusive integer `width` range written as
+  `width L to U px` or `width L px`. Reversed bounds, overflow, fractional,
+  comparison, approximate, percentage, `height`, `visible`, nested and multiple
+  declarations, and empty selections are refused with a located error before a
+  browser starts.
+- **Numeric domain.** Whole CSS pixels in `0..=2,147,483,647`, inclusive.
+  Browser geometry outside that domain, including fractional or non-finite
+  rectangles, is an inconclusive capability result, not a rounded verdict.
+- **Proof linkage.** `src/width.rs` is the production kernel.
+  `scripts/render_width_proof.py` attaches specifications to the exact
+  production bodies and fails if a required signature is missing or duplicated.
+  `verification/width_obligations.vrs` holds the independent interval model and
+  lemmas. `make verify-width` is host-only.
+- **Ports and evaluation.** The pure `case` module validates a measurement
+  epoch, presence, displayed state, unique selection, and integer geometry,
+  then evaluates the production classifier. A result retains a confirmed
+  violation when a later cleanup failure raises the aggregate status to error.
+- **Adapter protocol.** The `agent_browser` adapter owns one unique session,
+  namespace, short socket directory, home, daemon, and browser tree per case.
+  It sends one `batch --json --bail` request whose commands carry URLs and
+  selectors as arguments and whose scripts are fixed, verifies every echoed
+  command and success flag, performs one read-only probe pass, waits for two
+  stable frames, and closes within a five-second cleanup budget. Cleanup
+  failure quarantines the adapter; there is no queue, retry, or warm reuse.
+- **Python boundary.** A separate `python/` extension crate built by maturin
+  exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
+  `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a
+  partial result. The core library does not depend on PyO3.
+- **Evidence.** The corpus has 84 comparable cases, the production compiler
+  agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
+  validation witnesses, the live Selenium lane measures 720/pass and 721/fail,
+  the live adapter lane proves fresh-session isolation, the Python lane passes
+  its control, failure, inconclusive, error, and interruption checks, and the
+  correspondence lane matches the two readers across selection, readiness,
+  presence, displayed state, geometry, and verdict. A deliberately perturbed
+  722-pixel reading fails geometry comparison although both verdicts still fail.
+- **Still outside this slice.** Height and `visible` predicates, fractional and
+  approximate ranges, general selectors, frames, transforms, occlusion, other
+  engines, warm reuse, parallel scheduling, breakpoint search, shrinking,
+  replay, and distribution packaging remain later work.
 
 ## References
 

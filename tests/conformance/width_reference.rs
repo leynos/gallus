@@ -31,6 +31,12 @@ mod evidence;
 
 /// The pinned Chrome for Testing release.
 pub(super) const CHROME_VERSION: &str = "159.0.8154.6";
+/// The full contract source both readers must agree on.
+pub(super) const CONTRACT_SOURCE: &str =
+    "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 to \
+     720 px\n";
+/// The predicate line the Java reader validates.
+pub(super) const CONTRACT_SPEC: &str = "width 240 to 720 px";
 /// The reference layout viewport width in CSS pixels.
 pub(super) const VIEWPORT_WIDTH: i64 = 1280;
 /// The reference layout viewport height in CSS pixels.
@@ -209,7 +215,7 @@ fn request_document(paths: &ProbePaths, url: &str) -> Value {
         "objectName": "checkout",
         "objectSelector": "#checkout",
         "readySelector": "[data-test-ready]",
-        "spec": "width 240 to 720 px",
+        "spec": CONTRACT_SPEC,
         "chromeBinary": paths.chrome.as_str(),
         "chromeDriver": paths.driver.as_str(),
         "viewport": {

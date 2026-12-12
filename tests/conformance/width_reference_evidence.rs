@@ -8,6 +8,7 @@
 use std::{
     io::Read as _,
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use cap_std::{ambient_authority, fs::Dir};
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::{
     CHROME_VERSION,
+    CONTRACT_SOURCE,
     EVIDENCE_PATH,
     Fixture,
     ProbeOutcome,
@@ -24,7 +26,7 @@ use super::{
     VIEWPORT_WIDTH,
     repository_root,
 };
-use crate::test_support::required_option;
+use crate::{manifest::sha256_hex, test_support::required_option};
 
 pub(super) fn assert_control(response: &Value) {
     assert_viewport(response);
@@ -169,8 +171,13 @@ pub(super) fn evidence_document(
     control: &ProbeOutcome,
     seeded: &ProbeOutcome,
 ) -> Value {
+    let generated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
     json!({
         "format": "gallus.width-reference-evidence/1",
+        "generated_at": generated_at,
+        "contract_sha256": sha256_hex(CONTRACT_SOURCE.as_bytes()),
         "chrome_version": CHROME_VERSION,
         "chrome_binary": paths.chrome.as_str(),
         "driver_binary": paths.driver.as_str(),

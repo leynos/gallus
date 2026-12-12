@@ -19,6 +19,10 @@
     "sentinel": {
       "path": "sentinel.html",
       "sha256": "7b344e3fc45e904f89aca8abe4dca13bde904a35d87e90c39d8e3cbbeddd6103"
+    },
+    "ambiguous": {
+      "path": "ambiguous.html",
+      "sha256": "5c5077b0f4f7e31c4c3b556fa8b831904a05de2c973c0459ff932d54f588b53f"
     }
   }
 }

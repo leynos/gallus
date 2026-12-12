@@ -9,128 +9,22 @@ use rstest::rstest;
 
 use super::{
     CaseReason,
-    CaseRequest,
     CaseResult,
     CaseStatus,
     Dpr,
-    Measurement,
     MeasurementFailure,
     MeasurementOutcome,
-    MeasurementPort,
-    ObjectMeasurement,
-    ObservedViewport,
-    RawRect,
-    Rect,
     Scenario,
     Selector,
-    SessionEvidence,
-    StorageSentinel,
     Url,
     Viewport,
-    check,
 };
-use crate::{contract::Contract, width::WidthRange};
+use crate::width::WidthRange;
 
-const CENTRAL: &str =
-    "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 to \
-     720 px\n";
+#[path = "width_case_support.rs"]
+mod support;
 
-struct FakePort {
-    outcome: MeasurementOutcome,
-}
-
-impl MeasurementPort for FakePort {
-    fn measure(&self, _request: &CaseRequest<'_>) -> MeasurementOutcome { self.outcome.clone() }
-}
-
-fn contract() -> Contract {
-    Contract::from_galen(CENTRAL, "galen-core-v1").expect("the central contract should compile")
-}
-
-fn scenario() -> Scenario {
-    Scenario::new(
-        Url::new("http://127.0.0.1:8000/control.html").expect("the URL should be admitted"),
-        Selector::new("[data-test-ready]").expect("the selector should be admitted"),
-        "control",
-        "width-v1",
-    )
-    .expect("the scenario should be admitted")
-}
-
-fn viewport(dpr: f64) -> Viewport {
-    Viewport::new(
-        1280,
-        800,
-        Dpr::new(dpr).expect("the DPR should be admitted"),
-    )
-    .expect("the viewport should be admitted")
-}
-
-fn observed(dpr: f64) -> ObservedViewport {
-    ObservedViewport {
-        width: 1280,
-        height: 800,
-        dpr,
-        scroll_x: 0.0,
-        scroll_y: 0.0,
-        client_width: 1280,
-        client_height: 800,
-        mobile: false,
-    }
-}
-
-fn measurement(width: i64, dpr: f64) -> Measurement {
-    Measurement {
-        observed_viewport: observed(dpr),
-        object: ObjectMeasurement {
-            selection_count: 1,
-            present: true,
-            displayed: true,
-            rect: Rect {
-                left: 0,
-                top: 0,
-                width,
-                height: 100,
-            },
-            raw_rect: RawRect {
-                left: 0.0,
-                top: 0.0,
-                width: f64::from(u32::try_from(width).expect("the test width is non-negative")),
-                height: 100.0,
-            },
-        },
-        storage_sentinel: StorageSentinel(None),
-        evidence: SessionEvidence {
-            session: "gallus-test".to_owned(),
-            namespace: "gallus-test".to_owned(),
-            generation: 1,
-            batch_exit: Some(0),
-        },
-    }
-}
-
-fn outcome(measurement: Option<Measurement>) -> MeasurementOutcome {
-    MeasurementOutcome {
-        measurement,
-        failure: None,
-        cleanup: None,
-        evidence: None,
-    }
-}
-
-fn run_with(outcome: MeasurementOutcome, dpr: f64) -> CaseResult {
-    let contract = contract();
-    let scenario = scenario();
-    let viewport = viewport(dpr);
-    let request = CaseRequest {
-        contract: &contract,
-        scenario: &scenario,
-        viewport,
-    };
-    check(&FakePort { outcome }, &request)
-}
-
-fn run(measurement: Measurement) -> CaseResult { run_with(outcome(Some(measurement)), 1.0) }
+use support::{CENTRAL, measurement, outcome, run, run_with};
 
 #[rstest]
 #[case(239, CaseStatus::Failed, "below_lower", Some(1))]
@@ -163,6 +57,19 @@ fn the_central_witnesses_classify_exactly(
         result.measured(),
         u32::try_from(width).ok(),
         "the measured width should be retained"
+    );
+    assert_eq!(result.rule_line(), 6, "the result must carry the rule line");
+    assert_eq!(
+        result.selection_count(),
+        1,
+        "the unique selection count must be retained"
+    );
+    assert!(result.present(), "the object must be present");
+    assert!(result.displayed(), "the object must be displayed");
+    assert_eq!(
+        result.observed_rect().map(|rect| rect.width),
+        Some(width),
+        "the observed integer rectangle must be retained"
     );
 }
 

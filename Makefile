@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser verify-width
+.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser verify-width width-extension width-python width-correspondence
 
 SHELL := bash
 
@@ -201,6 +201,7 @@ lint-shell: ## Lint tracked shell scripts
 lint: check-build-tools lint-yaml lint-actions lint-shell ## Run Clippy with warnings denied
 	PATH="$(BUILD_TOOLS_PATH)" RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) doc --no-deps
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) clippy $(CLIPPY_FLAGS)
+	CARGO_TARGET_DIR="$(abspath target/python-check)" PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) clippy --manifest-path python/Cargo.toml --all-targets -- -D warnings
 	@echo "Whitaker binary: $(WHITAKER)"
 	PATH="$(USER_BIN_PATH):$(PATH)" RUSTFLAGS="$(WHITAKER_RUST_FLAGS)" $(WHITAKER) --all -- $(CARGO_FLAGS)
 
@@ -304,6 +305,36 @@ width-browser: export RUSTFLAGS := $(HOST_RUST_FLAGS)
 width-browser:
 	PATH="$(BUILD_TOOLS_PATH)" $(WIDTH_BROWSER_TEST)
 
+# The Python boundary is a separate workspace extension. It is built from
+# source into an ignored local virtual environment, so ordinary Rust gates do
+# not link Python and the package is never installed globally.
+PYTHON_VENV ?= target/python-venv
+PYTHON_VERSION ?= 3.12
+PYTHON_DEV_DEPS ?= python/requirements-dev.txt
+PYTHON_TARGET ?= target/python
+MATURIN ?= $(PYTHON_VENV)/bin/maturin
+WIDTH_PYTHON_ENV = GALLUS_AGENT_BROWSER="$(abspath $(AGENT_BROWSER))" GALLUS_CHROME="$(abspath $(CHROME_FOR_TESTING_DIR)/chrome-linux64/chrome)" GALLUS_SCRATCH="$(abspath target/python-cases)"
+
+width-extension: width-tools width-agent-browser ## Build the local Python extension
+	@if [ ! -x "$(PYTHON_VENV)/bin/python" ]; then \
+	  command -v $(UV) >/dev/null 2>&1 || { \
+	    echo "uv is required to create the Python development environment" >&2; \
+	    exit 1; \
+	  }; \
+	  $(UV) venv --python $(PYTHON_VERSION) "$(PYTHON_VENV)"; \
+	fi
+	@if [ ! -x "$(MATURIN)" ]; then \
+	  $(UV) pip install --python "$(PYTHON_VENV)/bin/python" -r $(PYTHON_DEV_DEPS); \
+	fi
+	CARGO_TARGET_DIR="$(abspath $(PYTHON_TARGET))" VIRTUAL_ENV="$(abspath $(PYTHON_VENV))" "$(MATURIN)" develop --manifest-path python/Cargo.toml
+
+width-python: width-extension ## Run the Python width checks
+	$(WIDTH_PYTHON_ENV) "$(PYTHON_VENV)/bin/python" -m pytest tests/python -q
+
+width-correspondence: width-reference width-extension ## Compare Python and Selenium readings
+	$(WIDTH_PYTHON_ENV) "$(PYTHON_VENV)/bin/python" scripts/width_correspondence.py --reference target/width-reference/evidence.json --output target/width-correspondence/report.json
+	$(WIDTH_PYTHON_ENV) "$(PYTHON_VENV)/bin/python" scripts/width_correspondence.py --reference target/width-reference/evidence.json --output target/width-correspondence/perturbed.json --perturb-width 722 --expect-failure
+
 width-reference: oracle-build width-tools check-build-tools ## Check a real page through pinned Galen/Selenium
 width-reference: export RUSTFLAGS := $(HOST_RUST_FLAGS)
 width-reference:
@@ -335,13 +366,16 @@ verify-width: ## Verify the production width kernel with Verus
 
 typecheck: check-build-tools ## Type-check without building
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check $(CARGO_FLAGS)
+	CARGO_TARGET_DIR="$(abspath target/python-check)" PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check --manifest-path python/Cargo.toml --all-targets
 
 fmt: check-rust-toolchain ## Format Rust and Markdown sources
 	$(CARGO) fmt --all
+	$(CARGO) fmt --manifest-path python/Cargo.toml --all
 	$(MDTABLEFIX) --in-place $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 check-fmt: check-rust-toolchain ## Verify formatting
 	$(CARGO) fmt --all -- --check
+	$(CARGO) fmt --manifest-path python/Cargo.toml --all -- --check
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 markdownlint: ## Lint Markdown files

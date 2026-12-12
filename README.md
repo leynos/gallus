@@ -2,15 +2,17 @@
 
 Taking the swagger out of fragile CSS
 
-Gallus is a planned Python library for testing responsive web layouts. Declare
-layout contracts, explore viewport dimensions and device pixel ratios, and
-reduce failures to cases that can be replayed. A Rust core will handle the
-language, case generation, and browser pool behind the Python interface.
+Gallus is a Python library for testing responsive web layouts. Declare layout
+contracts, explore viewport dimensions and device pixel ratios, and reduce
+failures to cases that can be replayed. A Rust core handles compilation,
+measurement classification, and browser ownership behind the Python interface.
 
-**Status: design stage.** The repository currently contains a Rust scaffold and
-the design documents. The Python API below is a proposed interface; it does not
-run against the current source. No Gallus Python package is available from this
-repository yet.
+**Status: first width slice implemented.** The Rust core compiles one
+Galen-compatible width contract, measures a fresh Chromium page, and exposes
+the result through a Python extension built from source. The supported subset
+is one CSS-id object, one section, and one inclusive integer `width` range. The
+wider Python API below remains proposed; see the
+[user guide](docs/users-guide.md) for the delivered workflow and its limits.
 
 ______________________________________________________________________
 
@@ -30,15 +32,12 @@ every possible layout works.
 
 ______________________________________________________________________
 
-## Python library experience
+## First delivered slice
 
-This **proposed example** shows the target workflow. It assumes a local fixture
-server exposes `/checkout`, an element with ID `checkout`, and a readiness
-marker named `data-test-ready`. The fixture and application revision identify
-the state that a replay must restore.
+The implemented workflow checks one page at one viewport:
 
 ```python
-from gallus import BrowserViewPool, Contract, Scenario, ViewportSpace
+from gallus import BrowserViewPool, Contract, Scenario, Viewport
 
 contract = Contract.from_galen(
     """@objects
@@ -46,7 +45,6 @@ contract = Contract.from_galen(
 
 = Checkout =
     checkout:
-        visible
         width 240 to 720 px
 """,
     profile="galen-core-v1",
@@ -57,26 +55,22 @@ scenario = Scenario(
     fixture_id="checkout-empty-v1",
     app_revision="demo-v1",
 )
-space = ViewportSpace(
-    width=(320, 1920),
-    height=(480, 1200),
-    dpr=(1.0, 1.5, 2.0),
-    breakpoints=(640, 768, 1024),
-)
 
-with BrowserViewPool(engine="chromium", workers=2) as pool:
-    report = pool.verify(
-        scenario=scenario, contract=contract, space=space, cases=200, seed=7
+with BrowserViewPool(engine="chromium", workers=1) as pool:
+    result = pool.check(
+        scenario=scenario,
+        contract=contract,
+        viewport=Viewport(width=1280, height=800, dpr=1.0),
     )
-    report.write("artifacts/checkout")
-    report.assert_passed()
+    result.assert_passed()
 ```
 
-`ViewportSpace` treats dimensions and device pixel ratio as a domain with its
-own generation and shrinking rules. The generated case budget supplements
-mandatory probes around the declared breakpoints. Galen's `visible` predicate
-retains its compatibility semantics; viewport containment and occlusion need
-separate checks.
+The profile rejects `visible`, `height`, fractional and comparison ranges,
+nested and multiple declarations, reversed bounds and overflow before any
+browser starts. `ViewportSpace`, `pool.verify`, shrinking, replay, warm reuse,
+and other engines are planned later slices; they are not in this build. The
+[user guide](docs/users-guide.md) covers prerequisites, the source build, the
+typed exceptions, and the development lanes.
 
 ______________________________________________________________________
 
@@ -100,9 +94,9 @@ make check-build-tools
 make test
 ```
 
-These tests verify the scaffold. The first implementation slice must provide a
-real browser check through Python before the project advertises layout testing
-as available.
+These tests verify the Rust core and harness without requiring Java, a browser,
+or Python. Build the local Python extension with `make width-extension` and run
+its live checks with `make width-python`.
 
 ______________________________________________________________________
 
