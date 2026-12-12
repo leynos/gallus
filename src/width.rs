@@ -199,29 +199,23 @@ mod width_eval {
     }
 
     #[rstest]
-    #[case(239, WidthVerdict::BelowLower { deficit: 1 })]
-    #[case(240, WidthVerdict::Inside)]
-    #[case(720, WidthVerdict::Inside)]
-    #[case(721, WidthVerdict::AboveUpper { excess: 1 })]
-    fn the_central_range_classifies_its_witnesses(
+    #[case(240, 720, 239, WidthVerdict::BelowLower { deficit: 1 })]
+    #[case(240, 720, 240, WidthVerdict::Inside)]
+    #[case(240, 720, 720, WidthVerdict::Inside)]
+    #[case(240, 720, 721, WidthVerdict::AboveUpper { excess: 1 })]
+    #[case(0, 0, 0, WidthVerdict::Inside)]
+    #[case(0, 0, 1, WidthVerdict::AboveUpper { excess: 1 })]
+    fn the_checked_ranges_classify_their_witnesses(
+        #[case] lower: u32,
+        #[case] upper: u32,
         #[case] measured: u32,
         #[case] expected: WidthVerdict,
     ) {
         assert_eq!(
-            range(240, 720).classify(pixels(measured)),
+            range(lower, upper).classify(pixels(measured)),
             expected,
-            "a {measured} pixel measurement against 240..=720 should classify as {expected:?}"
-        );
-    }
-
-    #[rstest]
-    #[case(0, WidthVerdict::Inside)]
-    #[case(1, WidthVerdict::AboveUpper { excess: 1 })]
-    fn a_singleton_at_zero_is_inclusive(#[case] measured: u32, #[case] expected: WidthVerdict) {
-        assert_eq!(
-            range(0, 0).classify(pixels(measured)),
-            expected,
-            "a {measured} pixel measurement against the singleton zero should be {expected:?}"
+            "a {measured} pixel measurement against {lower}..={upper} should classify as \
+             {expected:?}"
         );
     }
 

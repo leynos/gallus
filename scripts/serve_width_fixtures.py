@@ -37,6 +37,15 @@ app = App(name="serve-width-fixtures", help=__doc__)
 DEFAULT_DIRECTORY = Path(__file__).resolve().parent.parent / "tests/fixtures/width"
 
 
+def is_fixture_name(name: str) -> bool:
+    """Reports whether a request name is one plain fixture file name."""
+    if not name:
+        return False
+    if "/" in name:
+        return False
+    return ".." not in name
+
+
 class FixtureHandler(BaseHTTPRequestHandler):
     """Serves named fixture files and refuses path traversal."""
 
@@ -45,7 +54,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         """Answer one fixture request."""
         name = self.path.lstrip("/")
-        if not name or "/" in name or ".." in name:
+        if not is_fixture_name(name):
             self.send_error(404)
             return
         try:

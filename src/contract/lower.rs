@@ -65,14 +65,13 @@ fn single_object(objects: &[LocatedObject]) -> Result<&LocatedObject, ContractEr
             });
         }
     }
-    if let Some(second) = objects.get(1) {
-        return Err(unsupported(
+    exactly_one(objects, |second| {
+        unsupported(
             second.line,
             second.name_span,
             "more than one object declaration",
-        ));
-    }
-    objects.first().ok_or(ContractError::NoAssertions)
+        )
+    })
 }
 
 fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
@@ -105,47 +104,43 @@ fn is_single_id(selector: &str) -> bool {
         && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
 }
 
-fn single_section(sections: &[LocatedSection]) -> Result<&LocatedSection, ContractError> {
-    if sections.is_empty() {
+fn exactly_one<T>(
+    items: &[T],
+    duplicate: impl FnOnce(&T) -> ContractError,
+) -> Result<&T, ContractError> {
+    if items.is_empty() {
         return Err(ContractError::NoAssertions);
     }
-    if let Some(second) = sections.get(1) {
-        return Err(unsupported(
-            second.line,
-            second.span,
-            "more than one section",
-        ));
+    if let Some(second) = items.get(1) {
+        return Err(duplicate(second));
     }
-    sections.first().ok_or(ContractError::NoAssertions)
+    items.first().ok_or(ContractError::NoAssertions)
+}
+
+fn single_section(sections: &[LocatedSection]) -> Result<&LocatedSection, ContractError> {
+    exactly_one(sections, |second| {
+        unsupported(second.line, second.span, "more than one section")
+    })
 }
 
 fn single_block(section: &LocatedSection) -> Result<&LocatedBlock, ContractError> {
-    if section.blocks.is_empty() {
-        return Err(ContractError::NoAssertions);
-    }
-    if let Some(second) = section.blocks.get(1) {
-        return Err(unsupported(
+    exactly_one(&section.blocks, |second| {
+        unsupported(
             second.line,
             second.name_span,
             "more than one object block in a section",
-        ));
-    }
-    section.blocks.first().ok_or(ContractError::NoAssertions)
+        )
+    })
 }
 
 fn single_predicate(block: &LocatedBlock) -> Result<&LocatedPredicate, ContractError> {
-    let predicates = &block.predicates;
-    if predicates.is_empty() {
-        return Err(ContractError::NoAssertions);
-    }
-    if let Some(second) = predicates.get(1) {
-        return Err(unsupported(
+    exactly_one(&block.predicates, |second| {
+        unsupported(
             second.line,
             second.span,
             "more than one assertion in an object block",
-        ));
-    }
-    predicates.first().ok_or(ContractError::NoAssertions)
+        )
+    })
 }
 
 fn width_range(

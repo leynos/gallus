@@ -118,16 +118,21 @@ fn the_production_candidate_agrees_on_eligible_page_cases() {
 }
 
 fn render(eligible: &[String], excluded: &[String]) -> String {
-    let mut text = String::from("Production page report\n");
-    writeln!(text, "  eligible: {}", eligible.len()).expect("writing to a String cannot fail");
-    for line in eligible {
-        writeln!(text, "    {line}").expect("writing to a String cannot fail");
-    }
-    writeln!(text, "  excluded: {}", excluded.len()).expect("writing to a String cannot fail");
-    for line in excluded {
-        writeln!(text, "    {line}").expect("writing to a String cannot fail");
-    }
+    render_report("Production page report", eligible, excluded)
+}
+
+fn render_report(title: &str, eligible: &[String], excluded: &[String]) -> String {
+    let mut text = format!("{title}\n");
+    render_section(&mut text, "eligible", eligible);
+    render_section(&mut text, "excluded", excluded);
     text
+}
+
+fn render_section(text: &mut String, name: &str, lines: &[String]) {
+    writeln!(text, "  {name}: {}", lines.len()).expect("writing to a String cannot fail");
+    for line in lines {
+        writeln!(text, "    {line}").expect("writing to a String cannot fail");
+    }
 }
 
 /// A validation case's place in the evaluator's claim.
@@ -255,16 +260,7 @@ fn the_production_evaluator_agrees_on_eligible_validation_cases() {
 }
 
 fn render_validation(eligible: &[String], excluded: &[String]) -> String {
-    let mut text = String::from("Production validation report\n");
-    writeln!(text, "  eligible: {}", eligible.len()).expect("writing to a String cannot fail");
-    for line in eligible {
-        writeln!(text, "    {line}").expect("writing to a String cannot fail");
-    }
-    writeln!(text, "  excluded: {}", excluded.len()).expect("writing to a String cannot fail");
-    for line in excluded {
-        writeln!(text, "    {line}").expect("writing to a String cannot fail");
-    }
-    text
+    render_report("Production validation report", eligible, excluded)
 }
 
 #[test]

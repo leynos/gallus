@@ -213,9 +213,7 @@ final class RealPageProbe {
         double dpr = values.get(2).doubleValue();
         double scrollX = values.get(3).doubleValue();
         double scrollY = values.get(4).doubleValue();
-        if (width != requested.width || height != requested.height
-                || Math.abs(dpr - requested.dpr) > 1.0e-9
-                || scrollX != 0.0 || scrollY != 0.0) {
+        if (!matchesViewport(width, height, dpr, scrollX, scrollY, requested)) {
             throw new ProbeFailure(String.format(
                     "observed viewport %dx%d at DPR %s with scroll (%s, %s) does not match the"
                     + " requested %dx%d at DPR %s with zero scroll",
@@ -231,6 +229,24 @@ final class RealPageProbe {
         observed.put("client_width", values.get(5).intValue());
         observed.put("client_height", values.get(6).intValue());
         return observed;
+    }
+
+    private static boolean matchesViewport(
+            int width, int height, double dpr, double scrollX, double scrollY,
+            RealPageRequest.Viewport requested) {
+        if (width != requested.width) {
+            return false;
+        }
+        if (height != requested.height) {
+            return false;
+        }
+        if (!(Math.abs(dpr - requested.dpr) <= 1.0e-9)) {
+            return false;
+        }
+        if (scrollX != 0.0) {
+            return false;
+        }
+        return scrollY == 0.0;
     }
 
     @SuppressWarnings("unchecked")

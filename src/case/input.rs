@@ -115,24 +115,13 @@ impl Url {
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();
-        if text.len() > MAX_URL_BYTES
-            || text
-                .chars()
-                .any(|character| character.is_control() || character.is_whitespace())
-        {
+        if text.len() > MAX_URL_BYTES || has_forbidden_characters(&text) {
             return None;
         }
         let rest = text
             .strip_prefix("http://")
             .or_else(|| text.strip_prefix("https://"))?;
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.is_empty() || authority.contains('@') {
-            return None;
-        }
-        let host = authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, _port)| host);
-        if host.is_empty() {
+        if !has_valid_authority(rest) {
             return None;
         }
         Some(Self(text))
@@ -141,6 +130,22 @@ impl Url {
     /// Returns the URL.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.0 }
+}
+
+fn has_forbidden_characters(text: &str) -> bool {
+    text.chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+}
+
+fn has_valid_authority(rest: &str) -> bool {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _port)| host);
+    !host.is_empty()
 }
 
 /// A scenario under test.

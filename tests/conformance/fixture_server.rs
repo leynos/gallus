@@ -78,8 +78,7 @@ fn serve(listener: &TcpListener, root: &Path, stop: &AtomicBool) {
     }
 }
 
-fn handle(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
-    drop(stream.set_read_timeout(Some(Duration::from_secs(5))));
+fn read_request(stream: &TcpStream) -> std::io::Result<String> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     reader.read_line(&mut request_line)?;
@@ -89,13 +88,29 @@ fn handle(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
             break;
         }
     }
+    Ok(request_line)
+}
+
+fn fixture_name(path: &str) -> Option<&str> {
+    let name = path.trim_start_matches('/');
+    if name.is_empty() {
+        return None;
+    }
+    if name.contains('/') {
+        return None;
+    }
+    Some(name)
+}
+
+fn handle(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
+    drop(stream.set_read_timeout(Some(Duration::from_secs(5))));
+    let request_line = read_request(&stream)?;
     let Some(path) = request_line.split_whitespace().nth(1) else {
         return respond(&mut stream, 400, "text/plain", b"bad request\n");
     };
-    let name = path.trim_start_matches('/');
-    if name.is_empty() || name.contains('/') {
+    let Some(name) = fixture_name(path) else {
         return respond(&mut stream, 404, "text/plain", b"not found\n");
-    }
+    };
     if name.contains("..") {
         return respond(&mut stream, 400, "text/plain", b"bad path\n");
     }

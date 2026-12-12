@@ -150,46 +150,89 @@ def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
 def load_reference(path: Path) -> dict[str, object]:
     """Loads and freshness-checks the Selenium reference evidence."""
     evidence = json.loads(path.read_text(encoding="utf-8"))
+    generated = require_generated_at(evidence)
+    require_fresh(generated)
+    require_contract(evidence)
+    require_fixture_hashes(evidence)
+    require_browser(evidence)
+    require_runs(evidence)
+    return evidence
+
+
+def require_generated_at(evidence: dict[str, object]) -> int:
+    """Requires an integer generation timestamp."""
     generated = evidence.get("generated_at")
     if not isinstance(generated, int):
         raise SystemExit(
             "the reference evidence has no generated_at; rerun make width-reference"
         )
+    return generated
+
+
+def require_fresh(generated: int) -> None:
+    """Requires the reference evidence to be recorded within the window."""
     age = int(time.time()) - generated
-    if age < 0 or age > MAX_REFERENCE_AGE_SECONDS:
+    if age < 0:
+        raise SystemExit(
+            f"the reference evidence is dated in the future ({age}s);"
+            " rerun make width-reference"
+        )
+    if age > MAX_REFERENCE_AGE_SECONDS:
         raise SystemExit(
             f"the reference evidence is stale ({age}s old); rerun make width-reference"
         )
+
+
+def require_contract(evidence: dict[str, object]) -> None:
+    """Requires the evidence to describe the current contract source."""
     if evidence.get("contract_sha256") != sha256(SOURCE):
         raise SystemExit(
             "the reference evidence was recorded for a different contract source"
         )
+
+
+def require_fixture_hashes(evidence: dict[str, object]) -> None:
+    """Requires the evidence to describe the current fixture bytes."""
     recorded = {
         fixture["name"]: fixture["sha256"] for fixture in evidence.get("fixtures", [])
     }
     for variant, digest in fixture_hashes().items():
         if recorded.get(variant) != digest:
             raise SystemExit(f"the reference evidence used different {variant} bytes")
+
+
+def require_browser(evidence: dict[str, object]) -> None:
+    """Requires the evidence to come from the pinned browser release."""
     if evidence.get("chrome_version") != CHROME_VERSION:
         raise SystemExit(
-            f"the reference browser is {evidence.get('chrome_version')!r}; expected {CHROME_VERSION!r}"
+            f"the reference browser is {evidence.get('chrome_version')!r};"
+            f" expected {CHROME_VERSION!r}"
         )
+
+
+def require_runs(evidence: dict[str, object]) -> None:
+    """Requires at least one recorded reference run."""
     if not evidence.get("runs"):
         raise SystemExit("the reference evidence has no runs")
-    return evidence
 
 
 def reference_rows(evidence: dict[str, object]) -> dict[str, dict[str, object]]:
     """Indexes the Selenium reference runs by variant."""
-    rows = {}
-    for run in evidence["runs"]:
-        variant = run.get("fixture")
-        if variant in VARIANTS:
-            rows[variant] = run
-    for variant in VARIANTS:
-        if variant not in rows:
-            raise SystemExit(f"the reference evidence has no {variant} run")
+    rows = index_reference_runs(evidence["runs"])
+    require_variants(rows)
     return rows
+
+
+def index_reference_runs(runs: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Indexes runs that name one of the compared variants."""
+    return {run["fixture"]: run for run in runs if run.get("fixture") in VARIANTS}
+
+
+def require_variants(rows: dict[str, dict[str, object]]) -> None:
+    """Requires one reference run for every compared variant."""
+    missing = [variant for variant in VARIANTS if variant not in rows]
+    if missing:
+        raise SystemExit(f"the reference evidence has no {' or '.join(missing)} run")
 
 
 def check_identities(
@@ -313,14 +356,41 @@ def main(
         Require the perturbation to produce a geometry mismatch.
     """
     evidence = load_reference(reference)
-    with running_server() as urls:
-        rows = python_rows(urls)
-    if perturb_width is not None:
-        for row in rows:
-            if row["variant"] == "seeded" and row["rect"] is not None:
-                row["rect"]["width"] = perturb_width
-                row["raw_width"] = float(perturb_width)
+    rows = measured_rows()
+    apply_perturbation(rows, perturb_width)
     mismatches, summary = compare(evidence, rows)
+    write_report(output, reference, perturb_width, rows, summary)
+    report_outcome(mismatches, expect_failure)
+
+
+def measured_rows() -> list[dict[str, object]]:
+    """Serves the fixtures and returns one Python measurement per variant."""
+    with running_server() as urls:
+        return python_rows(urls)
+
+
+def apply_perturbation(rows: list[dict[str, object]], width: int | None) -> None:
+    """Corrupts the seeded Gallus reading when a perturbation is requested."""
+    if width is None:
+        return
+    for row in rows:
+        if row["variant"] != "seeded":
+            continue
+        rect = row["rect"]
+        if rect is None:
+            continue
+        rect["width"] = width
+        row["raw_width"] = float(width)
+
+
+def write_report(
+    output: Path,
+    reference: Path,
+    perturb_width: int | None,
+    rows: list[dict[str, object]],
+    summary: dict[str, object],
+) -> None:
+    """Writes the comparison report."""
     report = {
         "run_id": time.time_ns(),
         "source_sha256": sha256(SOURCE),
@@ -331,17 +401,31 @@ def main(
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def report_outcome(mismatches: list[str], expect_failure: bool) -> None:
+    """Prints the outcome and applies the lane's exit contract."""
     if expect_failure:
-        geometry = [item for item in mismatches if "geometry" in item]
-        if not mismatches or not geometry:
-            raise SystemExit("the perturbation did not produce a geometry mismatch")
-        print(f"perturbation rejected with {len(mismatches)} mismatches")
+        require_geometry_mismatch(mismatches)
         return
     if mismatches:
-        for item in mismatches:
-            print(item)
-        raise SystemExit(1)
+        fail_with(mismatches)
     print("Python and Selenium readings agree")
+
+
+def require_geometry_mismatch(mismatches: list[str]) -> None:
+    """Requires the perturbation to produce a geometry mismatch."""
+    geometry = [item for item in mismatches if "geometry" in item]
+    if not mismatches or not geometry:
+        raise SystemExit("the perturbation did not produce a geometry mismatch")
+    print(f"perturbation rejected with {len(mismatches)} mismatches")
+
+
+def fail_with(mismatches: list[str]) -> None:
+    """Prints each mismatch and exits non-zero."""
+    for item in mismatches:
+        print(item)
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":

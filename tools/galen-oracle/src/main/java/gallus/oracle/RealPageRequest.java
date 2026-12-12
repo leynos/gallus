@@ -36,9 +36,19 @@ public final class RealPageRequest {
 
     /** Throws when a required field is missing or unusable. */
     public void validate() {
+        validateProtocol();
+        validateRequiredFields();
+        validateViewport();
+        validateDeadline();
+    }
+
+    private void validateProtocol() {
         if (!PROTOCOL.equals(protocol)) {
             throw new IllegalArgumentException("unsupported protocol: " + protocol);
         }
+    }
+
+    private void validateRequiredFields() {
         require(url, "url");
         require(objectName, "objectName");
         require(objectSelector, "objectSelector");
@@ -46,12 +56,41 @@ public final class RealPageRequest {
         require(spec, "spec");
         require(chromeBinary, "chromeBinary");
         require(chromeDriver, "chromeDriver");
-        if (viewport == null || viewport.width == null || viewport.height == null
-                || viewport.dpr == null || viewport.width <= 0 || viewport.height <= 0
-                || !(viewport.dpr > 0.0) || Double.isInfinite(viewport.dpr)) {
+    }
+
+    private void validateViewport() {
+        if (!isValidViewport(viewport)) {
             throw new IllegalArgumentException(
                     "request must supply a viewport with positive finite dimensions");
         }
+    }
+
+    private static boolean isValidViewport(Viewport candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        if (candidate.width == null) {
+            return false;
+        }
+        if (candidate.height == null) {
+            return false;
+        }
+        if (candidate.dpr == null) {
+            return false;
+        }
+        if (candidate.width <= 0) {
+            return false;
+        }
+        if (candidate.height <= 0) {
+            return false;
+        }
+        if (!(candidate.dpr > 0.0)) {
+            return false;
+        }
+        return !Double.isInfinite(candidate.dpr);
+    }
+
+    private void validateDeadline() {
         if (deadlineMillis <= 0) {
             throw new IllegalArgumentException("deadlineMillis must be positive");
         }

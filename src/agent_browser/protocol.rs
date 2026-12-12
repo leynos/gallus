@@ -155,26 +155,42 @@ pub(crate) fn parse(
     for (index, value) in values.iter().enumerate() {
         rows.push(parse_row(index, value, expected)?);
     }
-    match exit {
-        Some(0) => {
-            if rows.len() != expected.len() {
-                return Err(ProtocolError::Partial {
-                    found: rows.len(),
-                    expected: expected.len(),
-                });
-            }
-            if !rows.iter().all(Row::is_success) {
-                return Err(ProtocolError::InconsistentExit { exit });
-            }
-        }
-        Some(_) => {
-            if rows.iter().all(Row::is_success) {
-                return Err(ProtocolError::InconsistentExit { exit });
-            }
-        }
-        None => return Err(ProtocolError::InconsistentExit { exit }),
-    }
+    validate_exit(&rows, expected.len(), exit)?;
     Ok(rows)
+}
+
+fn validate_exit(rows: &[Row], expected: usize, exit: Option<i32>) -> Result<(), ProtocolError> {
+    match exit {
+        Some(0) => require_complete_success(rows, expected, exit),
+        Some(_) => require_failed_row(rows, exit),
+        None => Err(ProtocolError::InconsistentExit { exit }),
+    }
+}
+
+fn require_complete_success(
+    rows: &[Row],
+    expected: usize,
+    exit: Option<i32>,
+) -> Result<(), ProtocolError> {
+    if rows.len() != expected {
+        return Err(ProtocolError::Partial {
+            found: rows.len(),
+            expected,
+        });
+    }
+    if rows.iter().all(Row::is_success) {
+        Ok(())
+    } else {
+        Err(ProtocolError::InconsistentExit { exit })
+    }
+}
+
+fn require_failed_row(rows: &[Row], exit: Option<i32>) -> Result<(), ProtocolError> {
+    if rows.iter().all(Row::is_success) {
+        Err(ProtocolError::InconsistentExit { exit })
+    } else {
+        Ok(())
+    }
 }
 
 fn parse_row(index: usize, value: &Value, expected: &[CommandArgs]) -> Result<Row, ProtocolError> {
