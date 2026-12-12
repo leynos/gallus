@@ -127,7 +127,8 @@ ______________________________________________________________________
   intermediate representation, oracle, pool, and failure semantics.
 - [GIST roadmap](docs/roadmap.md) – goals, ideas, steps, and tasks arranged as
   vertical slices.
-- [User guide](docs/users-guide.md) – current scaffold commands and tooling.
+- [User guide](docs/users-guide.md) – the Python width workflow, admitted Galen
+  subset, results and failure interpretation.
 - [Developer guide](docs/developers-guide.md) – contributor workflow and gates.
 - [Documentation contents](docs/contents.md) – the complete documentation index.
 
