@@ -1,24 +1,14 @@
-//! The Python `CaseResult` class and its exception mapping.
+//! The Python `CaseResult` data accessor.
 //!
-//! The wrapper reads the core `CaseResult` without adding policy: it exposes
-//! the bounded verdict, measurement and session evidence, and raises the
-//! exported exception classes for each core status. The native core remains
-//! the owner of evaluation precedence and diagnostic text.
+//! This module exposes the bounded verdict, measurement and session evidence.
+//! Readable diagnostics and exception mapping live in `errors.rs`; the native
+//! core remains the owner of evaluation precedence and diagnostic text.
 
-use gallus_core::case::{
-    CaseReason,
-    CaseResult as CoreResult,
-    CaseStatus,
-    ObservedViewport,
-    Rect,
-    Viewport,
-};
+use gallus_core::case::{CaseReason, CaseResult as CoreResult, ObservedViewport, Rect, Viewport};
 use pyo3::{
     prelude::*,
     types::{PyDict, PyList},
 };
-
-use crate::{InconclusiveCheck, LayoutViolation, RunError};
 
 /// One width check's bounded result.
 #[pyclass(name = "CaseResult", module = "gallus", frozen)]
@@ -158,40 +148,11 @@ impl CaseResult {
 
     /// Raises the typed exception for a non-passing result.
     fn assert_passed(&self, py: Python<'_>) -> PyResult<()> {
-        match self.inner.status() {
-            CaseStatus::Passed => Ok(()),
-            CaseStatus::Failed => Err(self.raise(py, LayoutViolation::new_err(self.message()))),
-            CaseStatus::Inconclusive => {
-                Err(self.raise(py, InconclusiveCheck::new_err(self.message())))
-            }
-            CaseStatus::Error => Err(self.raise(py, RunError::new_err(self.message()))),
-        }
+        crate::errors::assert_passed(py, self)
     }
 
     /// A readable summary.
-    fn __repr__(&self) -> String { self.message() }
-}
-
-impl CaseResult {
-    fn message(&self) -> String {
-        let range = self.inner.expected();
-        format!(
-            "width check {}: {} (expected {}..={}, measured {:?}, line {})",
-            self.inner.status().name(),
-            self.inner.reason().name(),
-            range.lower().get(),
-            range.upper().get(),
-            self.inner.measured(),
-            self.inner.rule_line()
-        )
-    }
-
-    fn raise(&self, py: Python<'_>, error: PyErr) -> PyErr {
-        if let Ok(result) = Py::new(py, self.clone()) {
-            drop(error.value(py).setattr("result", result));
-        }
-        error
-    }
+    fn __repr__(&self) -> String { crate::errors::message(self) }
 }
 
 fn viewport_dict(py: Python<'_>, viewport: Viewport) -> PyResult<Py<PyDict>> {

@@ -69,7 +69,7 @@ impl BrowserViewPool {
             )));
         }
         let executable = resolve_executable(py, executable_path)?;
-        let (scratch, owns_scratch) = resolve_scratch(scratch_root)?;
+        let (scratch, owns_scratch) = create_scratch_root(scratch_root)?;
         let mut config = AgentBrowserConfig::new(executable, scratch.clone());
         if let Some(chrome) = chrome_path {
             config = config.with_chrome(PathBuf::from(chrome));
@@ -97,10 +97,14 @@ impl BrowserViewPool {
         _exception_value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<bool> {
-        self.remove_scratch().map_err(|error| {
-            RunError::new_err(format!("cannot remove the scratch root: {error}"))
-        })?;
+        self.close()?;
         Ok(false)
+    }
+
+    /// Removes an owned scratch root explicitly.
+    fn close(&mut self) -> PyResult<()> {
+        self.remove_scratch()
+            .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
     }
 
     /// Checks one scenario against one contract at one viewport.
@@ -170,10 +174,10 @@ impl BrowserViewPool {
 
 impl Drop for BrowserViewPool {
     fn drop(&mut self) {
-        if self.remove_scratch().is_err() {
-            tracing::error!(
+        if self.owns_scratch {
+            tracing::warn!(
                 category = "cleanup",
-                "cannot remove an owned scratch root during drop"
+                "owned scratch root remains; leave the scope or call close explicitly"
             );
         }
     }
@@ -194,7 +198,7 @@ fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf
     Ok(PathBuf::from(found.extract::<String>()?))
 }
 
-fn resolve_scratch(given: Option<String>) -> PyResult<(PathBuf, bool)> {
+fn create_scratch_root(given: Option<String>) -> PyResult<(PathBuf, bool)> {
     let (root, owned) = given.map_or_else(
         || {
             let serial = NEXT_POOL.fetch_add(1, Ordering::Relaxed);

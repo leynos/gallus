@@ -76,6 +76,8 @@ profile can advertise without overstating compatibility.
   - Include observed viewport/DPR verification, readiness, finite execution
     and cleanup budgets, typed exceptions, source diagnostics, and empty
     selection handling.
+  - Reference the adapter's `gallus.browser.*` metric names when completing
+    the lifecycle contract.
   - Success: malformed input fails before navigation; an unsupported runtime
     capability, readiness timeout, and browser crash cannot pass
     `assert_passed()`; owned sessions close within the declared budget.

@@ -61,17 +61,21 @@ impl AgentBrowserAdapter {
             MeasurementFailure::Unavailable(format!("cannot open {name}: {error}"))
         })?;
         if let Err(error) = base_dir.create_dir("home") {
-            drop(scratch.remove_dir_all(&name));
-            return Err(MeasurementFailure::Unavailable(format!(
-                "cannot create the case home: {error}"
-            )));
+            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            return Err(rollback_failure(
+                format!("cannot create the case home: {error}"),
+                &name,
+                rollback,
+            ));
         }
         let temp = open_runtime_root(&self.config.runtime_root)?;
         if let Err(error) = temp.create_dir(&runtime_name) {
-            drop(scratch.remove_dir_all(&name));
-            return Err(MeasurementFailure::Unavailable(format!(
-                "cannot create the exclusive socket directory {runtime_name}: {error}"
-            )));
+            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            return Err(rollback_failure(
+                format!("cannot create the exclusive socket directory {runtime_name}: {error}"),
+                &name,
+                rollback,
+            ));
         }
         Ok(Lease {
             session,
@@ -120,6 +124,19 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
         (OsString::from("AGENT_BROWSER_SOCKET_DIR"), runtime),
         (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
     ]
+}
+
+fn rollback_failure(
+    primary: String,
+    name: &str,
+    rollback: Result<(), String>,
+) -> MeasurementFailure {
+    match rollback {
+        Ok(()) => MeasurementFailure::Unavailable(primary),
+        Err(error) => MeasurementFailure::Unavailable(format!(
+            "{primary}; rollback of {name} failed: {error}"
+        )),
+    }
 }
 
 fn open_runtime_root(path: &std::path::Path) -> Result<Dir, MeasurementFailure> {

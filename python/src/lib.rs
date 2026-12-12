@@ -17,6 +17,7 @@ pub use inputs::{Scenario, Viewport};
 pub use pool::BrowserViewPool;
 pub use result::CaseResult;
 
+mod errors;
 mod exceptions {
     use pyo3::create_exception;
 

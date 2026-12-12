@@ -13,7 +13,7 @@ use super::{
     process::{ProcessOutput, ProcessSpec},
     protocol,
     rows,
-    trace::{elapsed_millis, failure_category},
+    trace::{elapsed_millis, elapsed_millis_f64, failure_category},
 };
 use crate::case::{CaseRequest, Measurement, MeasurementFailure};
 
@@ -83,6 +83,11 @@ fn batch_input(commands: &[protocol::CommandArgs]) -> Result<Vec<u8>, Measuremen
 }
 
 fn emit_batch_completed(adapter_id: u64, generation: u64, status: Option<i32>, started: Instant) {
+    metrics::histogram!(
+        "gallus.browser.batch.duration_ms",
+        "phase" => "batch"
+    )
+    .record(elapsed_millis_f64(started));
     tracing::debug!(
         adapter_id,
         generation,

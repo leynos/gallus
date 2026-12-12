@@ -826,14 +826,19 @@ IDs, queue time, setup/readiness/probe time, shrink count, cache decisions, and
 quarantine/cleanup events. Libraries emit bounded structured telemetry without
 installing a global subscriber or exporting data on the caller's behalf.
 
-The 1.1.2 browser adapter implements the tracing half of that surface: spans
-cover each case, batch probe and cleanup, and bounded events record lease
-acquisition and failure, batch and cleanup outcome, busy rejection, quarantine
-entry and survivor-scan failures. Each event carries the adapter identity, the
-lease generation, a stable category and elapsed milliseconds; command
-arguments, page content and free-form error text stay out of the fields. The
-library does not install a subscriber. Metrics and caller-visible phase timing
-remain with the fixed-case result and lifecycle contract in 1.2.2.
+The 1.1.2 browser adapter implements the tracing and metrics parts of that
+surface. Spans cover each case, batch probe and cleanup, and bounded events
+record lease acquisition and failure, batch and cleanup outcome, busy
+rejection, quarantine entry and survivor-scan failures. Each event carries the
+adapter identity, the lease generation, a stable category and elapsed
+milliseconds; command arguments, page content and free-form error text stay out
+of the fields. Metrics are `gallus.browser.case.outcomes`,
+`gallus.browser.quarantine`, `gallus.browser.busy`,
+`gallus.browser.survivor_scan.failures`, and the
+`gallus.browser.{case,batch,cleanup}.duration_ms` histograms, labelled only by
+the bounded category or phase. The library installs neither a subscriber nor a
+metrics recorder. Caller-visible phase timing in the result remains with the
+fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 

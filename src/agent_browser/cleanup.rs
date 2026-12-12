@@ -8,7 +8,6 @@
 //! the injected `ProcessTable`.
 
 use std::{
-    ffi::OsString,
     thread,
     time::{Duration, Instant},
 };
@@ -17,9 +16,8 @@ use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
     AgentBrowserAdapter,
-    lease::{Lease, environment},
-    process::ProcessSpec,
-    trace::{elapsed_millis, failure_category},
+    lease::Lease,
+    trace::{elapsed_millis, elapsed_millis_f64, failure_category},
 };
 use crate::case::MeasurementFailure;
 
@@ -67,6 +65,12 @@ impl CleanupEvent {
         reason = "tracing macros expand to many branches; the two fixed levels share one field set"
     )]
     fn emit(self, adapter_id: u64, generation: u64, started: Instant) {
+        metrics::histogram!(
+            "gallus.browser.cleanup.duration_ms",
+            "phase" => "cleanup",
+            "category" => self.category
+        )
+        .record(elapsed_millis_f64(started));
         if self.failed {
             tracing::warn!(
                 adapter_id,
@@ -158,6 +162,11 @@ impl AgentBrowserAdapter {
 
     fn scan_survivors(&self, namespace: &str) -> Result<Vec<u32>, MeasurementFailure> {
         self.processes.survivors(namespace).map_err(|error| {
+            metrics::counter!(
+                "gallus.browser.survivor_scan.failures",
+                "category" => "scan"
+            )
+            .increment(1);
             tracing::warn!(
                 adapter_id = self.id,
                 category = "survivor_scan",
@@ -184,6 +193,11 @@ impl AgentBrowserAdapter {
             survivors = remaining.len(),
             "owned processes survived close"
         );
+        metrics::counter!(
+            "gallus.browser.survivor_scan.failures",
+            "category" => "survivor"
+        )
+        .increment(1);
         Some(MeasurementFailure::Cleanup(format!(
             "{} owned processes survived close",
             remaining.len()
@@ -208,55 +222,12 @@ impl AgentBrowserAdapter {
     fn compose_cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
         self.close_session(lease)
             .or_else(|| self.inspect_survivors(&lease.namespace))
-            .or_else(|| remove_case_directory(&self.config.scratch_root, &lease.name, &lease.base))
-            .or_else(|| {
-                remove_case_directory(
-                    &self.config.runtime_root,
-                    &lease.runtime_name,
-                    &lease.runtime,
-                )
-            })
+            .or_else(|| self.remove_case(lease))
+            .or_else(|| self.remove_runtime(lease))
     }
 
     fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {
         let event = CleanupEvent::new(failure);
         event.emit(self.id, lease.generation, started);
     }
-    fn close_session(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        let spec = ProcessSpec {
-            program: self.config.executable.clone(),
-            arguments: vec![
-                OsString::from("--session"),
-                OsString::from(&lease.session),
-                OsString::from("--namespace"),
-                OsString::from(&lease.namespace),
-                OsString::from("close"),
-            ],
-            environment: environment(lease),
-            working_directory: Some(lease.base.clone()),
-            stdin: Vec::new(),
-            deadline: self.config.cleanup_budget,
-        };
-        match self.runner.run(&spec) {
-            Ok(output) if output.status == Some(0) => None,
-            Ok(output) => Some(MeasurementFailure::Cleanup(format!(
-                "close exited with status {:?}; diagnostics suppressed",
-                output.status
-            ))),
-            Err(error) => Some(MeasurementFailure::Cleanup(error.to_string())),
-        }
-    }
-}
-
-fn remove_case_directory(
-    root: &std::path::Path,
-    name: &str,
-    label: &std::path::Path,
-) -> Option<MeasurementFailure> {
-    Dir::open_ambient_dir(root, ambient_authority())
-        .and_then(|directory| directory.remove_dir_all(name))
-        .err()
-        .map(|error| {
-            MeasurementFailure::Cleanup(format!("cannot remove {}: {error}", label.display()))
-        })
 }

@@ -8,8 +8,10 @@
 //! state. JSON, process handles, and session names stay outside the domain.
 
 mod cleanup;
+mod close;
 mod commands;
 mod execute;
+mod fs;
 mod lease;
 mod process;
 mod protocol;
@@ -37,9 +39,10 @@ use std::{
 // names.
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 use cleanup::{ProcessTable, SystemProcessTable};
+use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
 use process::{ProcessRunner, SystemRunner};
-use trace::failure_category;
+use trace::{failure_category, outcome_category};
 
 use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
 
@@ -77,7 +80,9 @@ impl AgentBrowserConfig {
     /// A configuration with the system temporary directory as its runtime root,
     /// a 25-second measurement budget, a 5-second cleanup budget, a 200 ms
     /// survivor grace, a 15-second readiness budget, no pinned browser, and no
-    /// browser launch.
+    /// browser launch. This constructor is the single ambient composition
+    /// point: callers that need isolation set `runtime_root` explicitly after
+    /// construction.
     #[must_use]
     pub fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
         Self {
@@ -119,6 +124,7 @@ struct Slot {
 pub struct AgentBrowserAdapter {
     runner: Arc<dyn ProcessRunner>,
     processes: Arc<dyn ProcessTable>,
+    directories: Arc<dyn DirectoryOps>,
     config: AgentBrowserConfig,
     slot: Mutex<Slot>,
     id: u64,
@@ -144,19 +150,26 @@ impl AgentBrowserAdapter {
     /// Builds an adapter with an injected process runner and process table.
     #[must_use]
     pub(crate) fn with_runner(config: AgentBrowserConfig, runner: Arc<dyn ProcessRunner>) -> Self {
-        Self::with_runner_and_processes(config, runner, Arc::new(SystemProcessTable))
+        Self::with_runner_and_processes(
+            config,
+            runner,
+            Arc::new(SystemProcessTable),
+            Arc::new(SystemDirectoryOps),
+        )
     }
 
-    /// Builds an adapter with all process-facing dependencies injected.
+    /// Builds an adapter with all process- and filesystem-facing dependencies injected.
     #[must_use]
     pub(crate) fn with_runner_and_processes(
         config: AgentBrowserConfig,
         runner: Arc<dyn ProcessRunner>,
         processes: Arc<dyn ProcessTable>,
+        directories: Arc<dyn DirectoryOps>,
     ) -> Self {
         Self {
             runner,
             processes,
+            directories,
             config,
             slot: Mutex::new(Slot::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
@@ -167,6 +180,7 @@ impl AgentBrowserAdapter {
 
 impl MeasurementPort for AgentBrowserAdapter {
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
+        let case_started = std::time::Instant::now();
         let (mut slot, generation) = match self.open_case() {
             Ok(opened) => opened,
             Err(outcome) => return *outcome,
@@ -181,6 +195,16 @@ impl MeasurementPort for AgentBrowserAdapter {
         let cleanup = self.cleanup(&lease);
         let outcome = rows::assemble(measured, cleanup, &lease);
         self.record_quarantine(&mut slot, &outcome, generation);
+        metrics::counter!(
+            "gallus.browser.case.outcomes",
+            "category" => outcome_category(&outcome)
+        )
+        .increment(1);
+        metrics::histogram!(
+            "gallus.browser.case.duration_ms",
+            "category" => outcome_category(&outcome)
+        )
+        .record(trace::elapsed_millis_f64(case_started));
         outcome
     }
 }
@@ -203,6 +227,7 @@ impl AgentBrowserAdapter {
     }
 
     fn busy_outcome(&self) -> Box<MeasurementOutcome> {
+        metrics::counter!("gallus.browser.busy").increment(1);
         tracing::debug!(
             adapter_id = self.id,
             category = "busy",
@@ -254,6 +279,11 @@ impl AgentBrowserAdapter {
             return;
         };
         slot.quarantined = Some(failure.to_string());
+        metrics::counter!(
+            "gallus.browser.quarantine",
+            "category" => failure_category(failure)
+        )
+        .increment(1);
         tracing::warn!(
             adapter_id = self.id,
             generation,
