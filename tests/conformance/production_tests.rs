@@ -113,23 +113,46 @@ fn the_production_candidate_agrees_on_eligible_page_cases() {
         !excluded.is_empty(),
         "the report must name the page cases outside the profile"
     );
-    let report = render(&eligible, &excluded);
+    let report = render(&ReportSections {
+        eligible: &eligible,
+        excluded: &excluded,
+    });
     insta::assert_snapshot!("production-page-report", report);
 }
 
-fn render(eligible: &[String], excluded: &[String]) -> String {
-    render_report("Production page report", eligible, excluded)
+struct ReportSections<'a> {
+    eligible: &'a [String],
+    excluded: &'a [String],
 }
 
-fn render_report(title: &str, eligible: &[String], excluded: &[String]) -> String {
+#[derive(Clone, Copy)]
+enum SectionLabel {
+    Eligible,
+    Excluded,
+}
+
+impl SectionLabel {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Eligible => "eligible",
+            Self::Excluded => "excluded",
+        }
+    }
+}
+
+fn render(sections: &ReportSections<'_>) -> String {
+    render_report("Production page report", sections)
+}
+
+fn render_report(title: &str, sections: &ReportSections<'_>) -> String {
     let mut text = format!("{title}\n");
-    render_section(&mut text, "eligible", eligible);
-    render_section(&mut text, "excluded", excluded);
+    render_section(&mut text, SectionLabel::Eligible, sections.eligible);
+    render_section(&mut text, SectionLabel::Excluded, sections.excluded);
     text
 }
 
-fn render_section(text: &mut String, name: &str, lines: &[String]) {
-    writeln!(text, "  {name}: {}", lines.len()).expect("writing to a String cannot fail");
+fn render_section(text: &mut String, label: SectionLabel, lines: &[String]) {
+    writeln!(text, "  {}: {}", label.name(), lines.len()).expect("writing to a String cannot fail");
     for line in lines {
         writeln!(text, "    {line}").expect("writing to a String cannot fail");
     }
@@ -255,12 +278,15 @@ fn the_production_evaluator_agrees_on_eligible_validation_cases() {
     );
     insta::assert_snapshot!(
         "production-validation-report",
-        render_validation(&eligible, &excluded)
+        render_validation(&ReportSections {
+            eligible: &eligible,
+            excluded: &excluded,
+        })
     );
 }
 
-fn render_validation(eligible: &[String], excluded: &[String]) -> String {
-    render_report("Production validation report", eligible, excluded)
+fn render_validation(sections: &ReportSections<'_>) -> String {
+    render_report("Production validation report", sections)
 }
 
 #[test]

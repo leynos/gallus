@@ -39,6 +39,8 @@ pub struct BrowserViewPool {
 #[pymethods]
 impl BrowserViewPool {
     /// Builds a pool for the Chromium backend and one worker.
+    // @codescene(disable:"Excess Number of Function Arguments") PyO3 supplies the
+    // implicit Python token; the keyword options are the documented public API.
     #[new]
     #[pyo3(signature = (engine = "chromium", workers = 1, executable_path = None, chrome_path = None, scratch_root = None))]
     fn new(
@@ -91,6 +93,8 @@ impl BrowserViewPool {
     }
 
     /// Checks one scenario against one contract at one viewport.
+    // @codescene(disable:"Excess Number of Function Arguments") PyO3 supplies the
+    // implicit Python token; scenario, contract and viewport are the public API.
     #[pyo3(signature = (scenario, contract, viewport))]
     fn check(
         &self,

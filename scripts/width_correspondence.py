@@ -359,7 +359,7 @@ def main(
     rows = measured_rows()
     apply_perturbation(rows, perturb_width)
     mismatches, summary = compare(evidence, rows)
-    write_report(output, reference, perturb_width, rows, summary)
+    write_report(output, build_report(reference, perturb_width, rows, summary))
     report_outcome(mismatches, expect_failure)
 
 
@@ -383,15 +383,14 @@ def apply_perturbation(rows: list[dict[str, object]], width: int | None) -> None
         row["raw_width"] = float(width)
 
 
-def write_report(
-    output: Path,
+def build_report(
     reference: Path,
     perturb_width: int | None,
     rows: list[dict[str, object]],
     summary: dict[str, object],
-) -> None:
-    """Writes the comparison report."""
-    report = {
+) -> dict[str, object]:
+    """Builds the comparison report."""
+    return {
         "run_id": time.time_ns(),
         "source_sha256": sha256(SOURCE),
         "reference": reference.as_posix(),
@@ -399,6 +398,10 @@ def write_report(
         "python": rows,
         "summary": summary,
     }
+
+
+def write_report(output: Path, report: dict[str, object]) -> None:
+    """Writes the comparison report."""
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 

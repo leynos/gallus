@@ -207,46 +207,55 @@ final class RealPageProbe {
     }
 
     private static Map<String, Object> verifyViewport(WebDriver driver, RealPageRequest.Viewport requested) {
-        List<Number> values = viewportValues(driver);
-        int width = values.get(0).intValue();
-        int height = values.get(1).intValue();
-        double dpr = values.get(2).doubleValue();
-        double scrollX = values.get(3).doubleValue();
-        double scrollY = values.get(4).doubleValue();
-        if (!matchesViewport(width, height, dpr, scrollX, scrollY, requested)) {
+        ViewportReading observed = readViewport(driver);
+        if (!matchesViewport(observed, requested)) {
             throw new ProbeFailure(String.format(
                     "observed viewport %dx%d at DPR %s with scroll (%s, %s) does not match the"
                     + " requested %dx%d at DPR %s with zero scroll",
-                    width, height, dpr, scrollX, scrollY,
+                    observed.width, observed.height, observed.dpr,
+                    observed.scrollX, observed.scrollY,
                     requested.width, requested.height, requested.dpr));
         }
-        Map<String, Object> observed = new LinkedHashMap<>();
-        observed.put("width", width);
-        observed.put("height", height);
-        observed.put("dpr", dpr);
-        observed.put("scroll_x", scrollX);
-        observed.put("scroll_y", scrollY);
-        observed.put("client_width", values.get(5).intValue());
-        observed.put("client_height", values.get(6).intValue());
-        return observed;
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("width", observed.width);
+        response.put("height", observed.height);
+        response.put("dpr", observed.dpr);
+        response.put("scroll_x", observed.scrollX);
+        response.put("scroll_y", observed.scrollY);
+        response.put("client_width", observed.clientWidth);
+        response.put("client_height", observed.clientHeight);
+        return response;
+    }
+
+    private static ViewportReading readViewport(WebDriver driver) {
+        List<Number> values = viewportValues(driver);
+        return new ViewportReading(
+                values.get(0).intValue(), values.get(1).intValue(),
+                values.get(2).doubleValue(), values.get(3).doubleValue(),
+                values.get(4).doubleValue(), values.get(5).intValue(),
+                values.get(6).intValue());
     }
 
     private static boolean matchesViewport(
+            ViewportReading observed, RealPageRequest.Viewport requested) {
+        if (observed.width != requested.width) {
+            return false;
+        }
+        if (observed.height != requested.height) {
+            return false;
+        }
+        if (!(Math.abs(observed.dpr - requested.dpr) <= 1.0e-9)) {
+            return false;
+        }
+        if (observed.scrollX != 0.0) {
+            return false;
+        }
+        return observed.scrollY == 0.0;
+    }
+
+    private record ViewportReading(
             int width, int height, double dpr, double scrollX, double scrollY,
-            RealPageRequest.Viewport requested) {
-        if (width != requested.width) {
-            return false;
-        }
-        if (height != requested.height) {
-            return false;
-        }
-        if (!(Math.abs(dpr - requested.dpr) <= 1.0e-9)) {
-            return false;
-        }
-        if (scrollX != 0.0) {
-            return false;
-        }
-        return scrollY == 0.0;
+            int clientWidth, int clientHeight) {
     }
 
     @SuppressWarnings("unchecked")

@@ -163,8 +163,8 @@ mod width_eval {
         CssPixels::new(value).expect("the test value should be an admitted pixel count")
     }
 
-    fn range(lower: u32, upper: u32) -> WidthRange {
-        WidthRange::new(pixels(lower), pixels(upper)).expect("the test range should be ordered")
+    fn range(lower: CssPixels, upper: CssPixels) -> WidthRange {
+        WidthRange::new(lower, upper).expect("the test range should be ordered")
     }
 
     #[rstest]
@@ -182,57 +182,62 @@ mod width_eval {
     }
 
     #[rstest]
-    #[case(0, 0, true)]
-    #[case(240, 720, true)]
-    #[case(MAX_CSS_PIXELS, MAX_CSS_PIXELS, true)]
-    #[case(720, 240, false)]
+    #[case(CssPixels(0), CssPixels(0), true)]
+    #[case(CssPixels(240), CssPixels(720), true)]
+    #[case(CssPixels(MAX_CSS_PIXELS), CssPixels(MAX_CSS_PIXELS), true)]
+    #[case(CssPixels(720), CssPixels(240), false)]
     fn the_range_constructor_requires_an_ordered_interval(
-        #[case] lower: u32,
-        #[case] upper: u32,
+        #[case] lower: CssPixels,
+        #[case] upper: CssPixels,
         #[case] admitted: bool,
     ) {
         assert_eq!(
-            WidthRange::new(pixels(lower), pixels(upper)).is_some(),
+            WidthRange::new(lower, upper).is_some(),
             admitted,
-            "a range {lower}..={upper} should admit={admitted}"
+            "a range {}..={} should admit={admitted}",
+            lower.get(),
+            upper.get()
         );
     }
 
     #[rstest]
-    #[case(240, 720, 239, WidthVerdict::BelowLower { deficit: 1 })]
-    #[case(240, 720, 240, WidthVerdict::Inside)]
-    #[case(240, 720, 720, WidthVerdict::Inside)]
-    #[case(240, 720, 721, WidthVerdict::AboveUpper { excess: 1 })]
-    #[case(0, 0, 0, WidthVerdict::Inside)]
-    #[case(0, 0, 1, WidthVerdict::AboveUpper { excess: 1 })]
+    #[case(CssPixels(240), CssPixels(720), CssPixels(239), WidthVerdict::BelowLower { deficit: 1 })]
+    #[case(CssPixels(240), CssPixels(720), CssPixels(240), WidthVerdict::Inside)]
+    #[case(CssPixels(240), CssPixels(720), CssPixels(720), WidthVerdict::Inside)]
+    #[case(CssPixels(240), CssPixels(720), CssPixels(721), WidthVerdict::AboveUpper { excess: 1 })]
+    #[case(CssPixels(0), CssPixels(0), CssPixels(0), WidthVerdict::Inside)]
+    #[case(CssPixels(0), CssPixels(0), CssPixels(1), WidthVerdict::AboveUpper { excess: 1 })]
     fn the_checked_ranges_classify_their_witnesses(
-        #[case] lower: u32,
-        #[case] upper: u32,
-        #[case] measured: u32,
+        #[case] lower: CssPixels,
+        #[case] upper: CssPixels,
+        #[case] measured: CssPixels,
         #[case] expected: WidthVerdict,
     ) {
         assert_eq!(
-            range(lower, upper).classify(pixels(measured)),
+            range(lower, upper).classify(measured),
             expected,
-            "a {measured} pixel measurement against {lower}..={upper} should classify as \
-             {expected:?}"
+            "a {} pixel measurement against {}..={} should classify as {expected:?}",
+            measured.get(),
+            lower.get(),
+            upper.get()
         );
     }
 
     #[test]
     fn the_maximum_bound_is_inclusive() {
         assert_eq!(
-            range(MAX_CSS_PIXELS, MAX_CSS_PIXELS).classify(pixels(MAX_CSS_PIXELS)),
+            range(CssPixels(MAX_CSS_PIXELS), CssPixels(MAX_CSS_PIXELS))
+                .classify(CssPixels(MAX_CSS_PIXELS)),
             WidthVerdict::Inside,
             "the maximum admitted width must satisfy its own singleton interval"
         );
     }
 
     /// A wider-integer reference for the same closed-interval question.
-    fn reference_verdict(lower: u32, upper: u32, measured: u32) -> WidthVerdict {
-        let lower_wide = i64::from(lower);
-        let upper_wide = i64::from(upper);
-        let measured_wide = i64::from(measured);
+    fn reference_verdict(lower: CssPixels, upper: CssPixels, measured: CssPixels) -> WidthVerdict {
+        let lower_wide = i64::from(lower.get());
+        let upper_wide = i64::from(upper.get());
+        let measured_wide = i64::from(measured.get());
         if measured_wide < lower_wide {
             WidthVerdict::BelowLower {
                 deficit: u32::try_from(lower_wide - measured_wide)
@@ -252,9 +257,12 @@ mod width_eval {
         #[test]
         fn every_measurement_partitions_around_an_ordered_range(lower in 0..=MAX_CSS_PIXELS, span in 0..=MAX_CSS_PIXELS, measured in 0..=MAX_CSS_PIXELS) {
             let upper = lower.saturating_add(span).min(MAX_CSS_PIXELS);
-            let interval = range(lower, upper);
+            let interval = range(pixels(lower), pixels(upper));
             let verdict = interval.classify(pixels(measured));
-            prop_assert_eq!(verdict, reference_verdict(lower, upper, measured));
+            prop_assert_eq!(
+                verdict,
+                reference_verdict(pixels(lower), pixels(upper), pixels(measured))
+            );
             match verdict {
                 WidthVerdict::BelowLower { deficit } => {
                     prop_assert!(measured < lower);
@@ -283,7 +291,7 @@ mod width_eval {
         #[test]
         fn the_exclusive_upper_mutant_differs_exactly_at_the_upper_bound(lower in 0..=MAX_CSS_PIXELS, span in 0..=MAX_CSS_PIXELS, measured in 0..=MAX_CSS_PIXELS) {
             let upper = lower.saturating_add(span).min(MAX_CSS_PIXELS);
-            let interval = range(lower, upper);
+            let interval = range(pixels(lower), pixels(upper));
             let actual = interval.classify(pixels(measured));
             let mutant = exclusive_upper(interval, pixels(measured));
             prop_assert_eq!(actual != mutant, measured == upper);
