@@ -1,0 +1,162 @@
+//! The measurement port and its typed evidence.
+//!
+//! These types are browser-independent. A measurement outcome can carry both a
+//! completed measurement and a later cleanup failure, so a confirmed violation
+//! is never discarded when teardown fails.
+
+use thiserror::Error;
+
+use super::CaseRequest;
+
+/// The viewport the browser actually established.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObservedViewport {
+    /// Layout width.
+    pub width: u32,
+    /// Layout height.
+    pub height: u32,
+    /// Device pixel ratio.
+    pub dpr: f64,
+    /// Horizontal scroll offset.
+    pub scroll_x: f64,
+    /// Vertical scroll offset.
+    pub scroll_y: f64,
+    /// Document client width.
+    pub client_width: u32,
+    /// Document client height.
+    pub client_height: u32,
+    /// Whether the browser reports a mobile emulation mode.
+    pub mobile: bool,
+}
+
+/// An integer rectangle in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    /// Left edge.
+    pub left: i64,
+    /// Top edge.
+    pub top: i64,
+    /// Border-box width.
+    pub width: i64,
+    /// Border-box height.
+    pub height: i64,
+}
+
+/// A raw subpixel rectangle from `getBoundingClientRect`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawRect {
+    /// Left edge.
+    pub left: f64,
+    /// Top edge.
+    pub top: f64,
+    /// Border-box width.
+    pub width: f64,
+    /// Border-box height.
+    pub height: f64,
+}
+
+/// The measured object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectMeasurement {
+    /// Number of elements matching the selector.
+    pub selection_count: u64,
+    /// Whether at least one element exists.
+    pub present: bool,
+    /// Whether the element is displayed.
+    pub displayed: bool,
+    /// The integer rectangle reported by the browser.
+    pub rect: Rect,
+    /// The raw subpixel rectangle.
+    pub raw_rect: RawRect,
+}
+
+/// A storage sentinel read after navigation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageSentinel(pub Option<String>);
+
+/// The owned session that produced a measurement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEvidence {
+    /// The unique session name.
+    pub session: String,
+    /// The unique namespace.
+    pub namespace: String,
+    /// The adapter's lease generation.
+    pub generation: u64,
+    /// The batch process exit code when one was observed.
+    pub batch_exit: Option<i32>,
+}
+
+/// Valid evidence from a measurement pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measurement {
+    /// Observed viewport.
+    pub observed_viewport: ObservedViewport,
+    /// Observed object.
+    pub object: ObjectMeasurement,
+    /// Storage sentinel value, when read.
+    pub storage_sentinel: StorageSentinel,
+    /// Session identity.
+    pub evidence: SessionEvidence,
+}
+
+/// Why a measurement produced no valid evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MeasurementFailure {
+    /// Another case already holds the adapter.
+    #[error("the measurement adapter is busy with another case")]
+    Busy,
+    /// A previous cleanup failure blocks reuse.
+    #[error("the measurement adapter is quarantined: {0}")]
+    Quarantined(String),
+    /// The executable or browser is unavailable.
+    #[error("the measurement runtime is unavailable: {0}")]
+    Unavailable(String),
+    /// The process transport failed.
+    #[error("the measurement transport failed: {0}")]
+    Transport(String),
+    /// The phase exceeded its budget.
+    #[error("the measurement timed out during {phase}")]
+    Timeout {
+        /// The bounded phase name.
+        phase: String,
+    },
+    /// A backend response was malformed.
+    #[error("the measurement protocol was violated: {0}")]
+    Protocol(String),
+    /// The readiness marker never appeared.
+    #[error("readiness failed: {0}")]
+    Readiness(String),
+    /// Cleanup did not complete.
+    #[error("cleanup failed: {0}")]
+    Cleanup(String),
+    /// Geometry or the viewport changed during the pass.
+    #[error("the measurement was unstable: {0}")]
+    Unstable(String),
+    /// The browser cannot supply geometry in the admitted domain.
+    #[error("the measurement capability is unavailable: {0}")]
+    Capability(String),
+}
+
+/// The outcome of one measurement attempt.
+///
+/// A measurement and a later failure may coexist: the case keeps its confirmed
+/// violation while the execution status reports the failure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasurementOutcome {
+    /// Valid evidence, when the read-only pass completed.
+    pub measurement: Option<Measurement>,
+    /// A failure that occurred before or during the pass.
+    pub failure: Option<MeasurementFailure>,
+    /// A cleanup failure that occurred after the pass.
+    pub cleanup: Option<MeasurementFailure>,
+    /// Session identity, when a session was created.
+    pub evidence: Option<SessionEvidence>,
+}
+
+/// A driven port that measures one case.
+pub trait MeasurementPort {
+    /// Measures the requested case. The implementation never panics and never
+    /// retries implicitly.
+    fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome;
+}

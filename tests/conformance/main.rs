@@ -54,6 +54,8 @@ mod seal;
 mod structure;
 mod test_support;
 #[cfg(test)]
+mod width_browser;
+#[cfg(test)]
 mod width_reference;
 mod wire;
 #[cfg(test)]

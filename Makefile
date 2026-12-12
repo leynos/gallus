@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-reference verify-width
+.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser verify-width
 
 SHELL := bash
 
@@ -272,6 +272,37 @@ width-tools: ## Provision the pinned Chrome for Testing browser and driver
 	unzip -qo "$$tmp/chrome-linux64.zip" -d "$$dir"; \
 	unzip -qo "$$tmp/chromedriver-linux64.zip" -d "$$dir"; \
 	echo "Provisioned Chrome for Testing $(CHROME_FOR_TESTING_VERSION) in $$dir."
+
+# The live adapter lane is development-only. It uses the pinned Chrome for
+# Testing release and a project-local agent-browser installation, so it never
+# picks up an ambient browser or CLI version.
+AGENT_BROWSER_VERSION ?= 0.45.0
+AGENT_BROWSER_DIR ?= target/agent-browser-tools
+AGENT_BROWSER ?= $(AGENT_BROWSER_DIR)/node_modules/.bin/agent-browser
+WIDTH_BROWSER_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --test conformance --run-ignored only -E 'test(/^width_browser::/)' $(BUILD_JOBS),$(CARGO) test --test conformance $(BUILD_JOBS) -- --ignored width_browser::)
+
+width-agent-browser: ## Provision the pinned agent-browser CLI locally
+	@set -euo pipefail; \
+	bin="$(abspath $(AGENT_BROWSER))"; \
+	if [ ! -x "$$bin" ]; then \
+	  command -v npm >/dev/null 2>&1 || { \
+	    echo "npm is required to provision agent-browser" >&2; exit 1; \
+	  }; \
+	  mkdir -p "$(AGENT_BROWSER_DIR)"; \
+	  npm install --prefix "$(AGENT_BROWSER_DIR)" --no-audit --no-fund \
+	    "agent-browser@$(AGENT_BROWSER_VERSION)"; \
+	fi; \
+	version="$$("$$bin" --version)"; \
+	if [ "$$version" != "agent-browser $(AGENT_BROWSER_VERSION)" ]; then \
+	  echo "agent-browser is $$version; expected $(AGENT_BROWSER_VERSION)" >&2; \
+	  exit 1; \
+	fi; \
+	echo "agent-browser $(AGENT_BROWSER_VERSION) is provisioned in $(AGENT_BROWSER_DIR)."
+
+width-browser: width-tools width-agent-browser check-build-tools ## Check fresh browser sessions and isolation
+width-browser: export RUSTFLAGS := $(HOST_RUST_FLAGS)
+width-browser:
+	PATH="$(BUILD_TOOLS_PATH)" $(WIDTH_BROWSER_TEST)
 
 width-reference: oracle-build width-tools check-build-tools ## Check a real page through pinned Galen/Selenium
 width-reference: export RUSTFLAGS := $(HOST_RUST_FLAGS)

@@ -488,7 +488,20 @@ and evidence before declaring completion.
   excess distance also made the proof report 1 error and made the 721 witness,
   singleton and partition property fail. Both mutations were reverted and the
   proof returned to 14 verified, 0 errors.
-- [ ] M3. Measure a fresh case.
+- [x] 2026-12-12 UTC. M3. The case algebra and agent-browser process adapter are
+  implemented. `cargo test --lib width_driver` runs 22 adapter tests covering
+  control and seeded widths, absence, ambiguity, wrong DPR and viewport,
+  scrolling, unstable geometry, fractional widths, malformed and oversized
+  responses, timeouts, transport and cleanup failures, quarantine, distinct
+  sessions and generations, and immediate busy rejection; the protocol module
+  adds partial, reordered, contradictory and oversized-row tests; the process
+  runner proves stream caps, timeout reaping and unavailable executables.
+  `make width-browser` passes against the pinned browser: 720 passes, 721 fails
+  by one, a repeated 720 passes, every case owns a distinct session, the
+  sentinel written by one page is absent from the next fresh case, the missing
+  marker fails as an error within the budget, no owned process survives, and a
+  deliberately reused session exposes the sentinel. The whole library suite is
+  91 tests, and `make test` passes.
 - [ ] M4. Demonstrate Python and oracle agreement and reconcile documents.
 
 ## Surprises & discoveries
@@ -521,6 +534,19 @@ and signatures remain those Cargo compiles. `as int` casts in specification
 expressions need parentheses. The kernel exercises 14 verified obligations:
 checked constructors, the classifier refinement, the inclusive/exclusive-upper
 lemma, positive distances, and partition totality.
+
+2026-12-12. agent-browser limits a session socket path to 103 bytes and Chrome
+does the same for its singleton socket. A case therefore keeps its profile and
+scratch files under `target/`, but places the daemon socket and `TMPDIR` in a
+short owned directory under the system temporary directory, removed during
+cleanup. Each adapter also carries a process-wide identity so two adapters in
+one test process cannot collide on a session, namespace or runtime directory.
+
+2026-12-12. Cranelift cannot yet compile `ryu`'s float serialization path
+(`llvm.x86.sse2.pmulhu.w`). Production only parses browser JSON; the adapter
+test fake emits widths as integers and substitutes the one fractional token as
+raw text, so `make test` keeps the Cranelift development backend. The live
+browser lane uses `HOST_RUST_FLAGS` for the same reason.
 
 ## Decision log
 

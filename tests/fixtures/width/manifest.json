@@ -15,6 +15,10 @@
     "seeded": {
       "path": "seeded.html",
       "sha256": "a946490e2f7bf362ce4a351186ec07f00ac8038f3381412c73e405960a619ded"
+    },
+    "sentinel": {
+      "path": "sentinel.html",
+      "sha256": "7b344e3fc45e904f89aca8abe4dca13bde904a35d87e90c39d8e3cbbeddd6103"
     }
   }
 }
