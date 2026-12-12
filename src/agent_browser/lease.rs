@@ -13,6 +13,7 @@ use super::AgentBrowserAdapter;
 use crate::case::{MeasurementFailure, SessionEvidence};
 
 /// The owned identities of one case.
+#[derive(Debug)]
 pub(super) struct Lease {
     pub(super) session: String,
     pub(super) namespace: String,

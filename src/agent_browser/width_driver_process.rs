@@ -1,6 +1,9 @@
 //! Process runner tests for caps, timeouts, and missing executables.
 
-use std::{ffi::OsString, time::Duration};
+use std::{
+    ffi::OsString,
+    time::{Duration, Instant},
+};
 
 use crate::{
     agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
@@ -69,5 +72,28 @@ fn a_missing_program_is_unavailable() {
             Err(MeasurementFailure::Unavailable(_))
         ),
         "a missing executable is an unavailable runtime"
+    );
+}
+
+#[test]
+fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
+    let spec = process_spec(
+        "/bin/sh",
+        &["-c", "(sleep 10) & exit 0"],
+        Duration::from_secs(5),
+    );
+    let started = Instant::now();
+    let outcome = SystemRunner.run(&spec);
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Transport(ref detail))
+                if detail.contains("output streams")
+        ),
+        "a descendant that keeps the pipes open must not become a timeout: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "stream collection must stay within its bounded grace period"
     );
 }

@@ -218,6 +218,66 @@ fn a_cleanup_failure_preserves_a_confirmed_violation() {
 }
 
 #[test]
+fn cleanup_outranks_an_inconclusive_measurement_failure() {
+    let outcome = MeasurementOutcome {
+        measurement: Some(measurement(720, 1.0)),
+        failure: Some(MeasurementFailure::Capability(
+            "fractional geometry".to_owned(),
+        )),
+        cleanup: Some(MeasurementFailure::Cleanup("close failed".to_owned())),
+        evidence: None,
+    };
+    let result = run_with(outcome, 1.0);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "cleanup failure must outrank an inconclusive measurement"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the cleanup failure must remain primary"
+    );
+    assert!(
+        result
+            .subordinate()
+            .iter()
+            .any(|reason| reason.name() == "capability"),
+        "the capability failure must remain subordinate: {:?}",
+        result.subordinate()
+    );
+}
+
+#[test]
+fn an_equal_severity_tie_keeps_the_measurement_failure_primary() {
+    let outcome = MeasurementOutcome {
+        measurement: Some(measurement(720, 1.0)),
+        failure: Some(MeasurementFailure::Transport("cannot start".to_owned())),
+        cleanup: Some(MeasurementFailure::Cleanup("close failed".to_owned())),
+        evidence: None,
+    };
+    let result = run_with(outcome, 1.0);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "two error-class failures keep the run an error"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "transport",
+        "the measurement failure wins an equal-severity tie"
+    );
+    assert!(
+        result
+            .subordinate()
+            .iter()
+            .any(|reason| reason.name() == "cleanup"),
+        "the cleanup failure must remain subordinate: {:?}",
+        result.subordinate()
+    );
+}
+
+#[test]
 fn the_contract_rule_span_is_retained() {
     let result = run(measurement(720, 1.0));
     assert_eq!(

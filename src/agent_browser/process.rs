@@ -43,6 +43,7 @@ pub(crate) struct ProcessSpec {
 }
 
 /// The observed process result.
+#[derive(Debug)]
 pub(crate) struct ProcessOutput {
     /// The exit code, or `None` when the child was signalled.
     pub(crate) status: Option<i32>,

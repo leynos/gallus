@@ -15,12 +15,14 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import pytest
 from gallus import (
     BrowserViewPool,
+    ConfigurationError,
     Contract,
     InconclusiveCheck,
     InvalidContract,
@@ -191,7 +193,7 @@ def test_a_transport_failure_is_run_error(pool, contract) -> None:
         result.assert_passed()
 
 
-def test_unsupported_features_fail_before_browser_start(pool) -> None:
+def test_unsupported_features_fail_before_browser_start() -> None:
     """A recognized unsupported form is a typed compile failure."""
     with pytest.raises(UnsupportedFeature) as raised:
         Contract.from_galen(
@@ -204,22 +206,50 @@ def test_unsupported_features_fail_before_browser_start(pool) -> None:
         BrowserViewPool(engine="firefox", workers=1)
     with pytest.raises(UnsupportedFeature):
         BrowserViewPool(engine="chromium", workers=2)
-    assert pool is not None
 
 
 def test_invalid_configuration_is_typed() -> None:
     """Viewport and scenario validation happen before any browser starts."""
-    with pytest.raises(Exception) as raised:
+    with pytest.raises(ConfigurationError):
         Viewport(width=0, height=800, dpr=1.0)
-    assert type(raised.value).__name__ == "ConfigurationError"
-    with pytest.raises(Exception) as raised:
+    with pytest.raises(ConfigurationError):
         Scenario(
             url="http://user@example.com/",
             ready_selector="[data-test-ready]",
             fixture_id="x",
             app_revision="v1",
         )
-    assert type(raised.value).__name__ == "ConfigurationError"
+
+
+def test_scope_exit_removes_an_owned_scratch_root() -> None:
+    """Leaving an owned scope removes the scratch root it created."""
+    prefix = f"gallus-python-{os.getpid()}-"
+    before = set(Path(tempfile.gettempdir()).glob(prefix + "*"))
+    with BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=AGENT_BROWSER,
+        chrome_path=CHROME,
+    ):
+        pass
+    after = set(Path(tempfile.gettempdir()).glob(prefix + "*"))
+    assert after == before, (
+        "an owned scratch root must be removed on scope exit;"
+        f" before={sorted(before)!r}, after={sorted(after)!r}"
+    )
+
+
+def test_scope_exit_retains_a_caller_supplied_scratch_root(tmp_path: Path) -> None:
+    """A caller-supplied scratch root is not owned by the pool."""
+    with BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=AGENT_BROWSER,
+        chrome_path=CHROME,
+        scratch_root=str(tmp_path),
+    ):
+        pass
+    assert tmp_path.exists(), "the caller-supplied scratch root must be retained"
 
 
 CHILD = """\

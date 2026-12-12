@@ -536,6 +536,11 @@ and evidence before declaring completion.
   Python tests pass, the real-page correspondence agrees and rejects the
   722-pixel perturbation, the fresh-session browser lane passes, and the Verus
   proof reports 14 verified obligations with 0 errors.
+- [x] 2026-12-12 UTC. Recorded the observability boundary. The 1.1.2 browser
+  adapter reports typed outcomes and session evidence but emits no tracing or
+  metrics; design §11 records that the fixed-case result and lifecycle contract
+  in roadmap 1.2.2 owns phase timing and quarantine/cleanup events. The
+  deferral is a slice boundary, not an omission from this plan.
 
 ## Surprises & discoveries
 
@@ -618,4 +623,8 @@ roadmap work.
 
 2026-12-11. Initial draft reconciles merged work and separates the three forms
 of evidence. Review added proof mutation and Python interruption checks and
-tied comparison to the Python result. Approval remains pending.
+tied comparison to the Python result. 2026-12-11. The owner approved the plan
+and authorized implementation. 2026-12-12. M0-M4 were implemented and
+validated. An independent CodeRabbit CLI review and a local CodeScene delta
+were then remediated; the current revision records those repairs, the refreshed
+adapter pin and the green deterministic and live lanes.

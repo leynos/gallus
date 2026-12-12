@@ -2,7 +2,14 @@
 //!
 //! These tests use the parent module's synthesising runner and helpers.
 
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    process::{Command, Stdio},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
+    time::Duration,
+};
+
+use cap_std::{ambient_authority, fs::Dir};
+use wait_timeout::ChildExt;
 
 use super::*;
 
@@ -232,5 +239,115 @@ fn a_client_dimension_change_is_unstable() {
         result.reason().name(),
         "unstable",
         "a changing client width must invalidate the epoch"
+    );
+}
+
+#[test]
+fn an_existing_socket_directory_rolls_back_the_case_directory() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter(runner, &root);
+    let generation = 1;
+    let serial = adapter.serial.load(Ordering::Relaxed);
+    let unique = format!(
+        "{}-{}-{generation}-{serial}",
+        std::process::id(),
+        adapter.id
+    );
+    let case_name = format!("case-{unique}");
+    let runtime_name = format!("gallus-{unique}");
+    let temp = Dir::open_ambient_dir(std::env::temp_dir(), ambient_authority())
+        .expect("the temporary directory should open");
+    if temp.exists(&runtime_name) {
+        temp.remove_dir_all(&runtime_name)
+            .expect("a stale test socket directory should be removable");
+    }
+    temp.create_dir(&runtime_name)
+        .expect("the test should create the colliding socket directory");
+    let failure = adapter
+        .lease(generation)
+        .expect_err("an existing socket directory must reject the lease");
+    assert!(
+        matches!(
+            failure,
+            MeasurementFailure::Unavailable(ref detail)
+                if detail.contains("exclusive socket directory")
+        ),
+        "the collision must be an unavailable runtime: {failure:?}"
+    );
+    assert!(
+        !root.path().join(&case_name).exists(),
+        "the case directory must be removed when the socket directory is unavailable"
+    );
+    temp.remove_dir_all(&runtime_name)
+        .expect("the test socket directory should be removable");
+}
+
+#[test]
+fn a_case_directory_is_created_exclusively() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter(runner, &root);
+    let generation = 1;
+    let serial = adapter.serial.load(Ordering::Relaxed);
+    let unique = format!(
+        "{}-{}-{generation}-{serial}",
+        std::process::id(),
+        adapter.id
+    );
+    let case_name = format!("case-{unique}");
+    let scratch = Dir::open_ambient_dir(root.path(), ambient_authority())
+        .expect("the scratch root should open");
+    scratch
+        .create_dir(&case_name)
+        .expect("the test should create the colliding case directory");
+    let failure = adapter
+        .lease(generation)
+        .expect_err("an existing case directory must reject the lease");
+    assert!(
+        matches!(
+            failure,
+            MeasurementFailure::Unavailable(ref detail)
+                if detail.contains("exclusive case directory")
+        ),
+        "the collision must be an unavailable runtime: {failure:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_known_survivor_is_found_and_terminated() {
+    let namespace = format!("gallus-survivor-{}-{}", std::process::id(), line!());
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' TERM; while :; do sleep 1; done",
+            namespace.as_str(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the survivor process should start");
+    let found =
+        super::super::cleanup::survivors(&namespace).expect("the process scan should succeed");
+    assert!(
+        found.contains(&child.id()),
+        "the scan must find the process whose command line names the namespace: {found:?}"
+    );
+    let failure = super::super::inspect_survivors(&namespace);
+    assert!(
+        failure.is_none(),
+        "a terminated survivor must not produce a cleanup failure: {failure:?}"
+    );
+    let status = child
+        .wait_timeout(Duration::from_secs(5))
+        .expect("the terminated survivor should be reapable");
+    assert!(status.is_some(), "the owned process must be terminated");
+    assert!(
+        super::super::cleanup::survivors(&namespace)
+            .expect("the post-termination scan should succeed")
+            .is_empty(),
+        "no process naming the namespace may survive termination"
     );
 }

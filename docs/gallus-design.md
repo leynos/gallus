@@ -826,6 +826,12 @@ IDs, queue time, setup/readiness/probe time, shrink count, cache decisions, and
 quarantine/cleanup events. Libraries emit bounded structured telemetry without
 installing a global subscriber or exporting data on the caller's behalf.
 
+The 1.1.2 slice deliberately defers those events: the browser adapter returns
+typed outcomes and session evidence to its caller but emits no tracing or
+metrics. The fixed-case result and lifecycle contract in 1.2.2 owns the
+telemetry surface, including phase timing and quarantine/cleanup events. This
+is a recorded slice boundary, not a claim that the events already exist.
+
 ## 12. Verification and performance
 
 ### 12.1. Obligations and negative controls

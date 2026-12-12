@@ -252,6 +252,37 @@ directory, daemon, or browser should be diagnosed with
 `agent-browser session list --namespace <name>` and by scanning `/proc` for the
 reported namespace; the lanes remove only their own namespaced processes.
 
+The Java reference adapter is development tooling under
+`tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
+JSON request and writes one JSON response. `RealPageProbe` requires explicit
+`width`, `height` and `dpr` values, establishes the layout viewport before
+navigation, waits for the readiness marker and two stable animation frames,
+verifies the observed viewport and scroll position, and records both Galen's
+integer rectangle and the browser's raw rectangle. A failed `driver.quit()` is
+an execution failure, and the Rust lane kills the probe's process group on a
+non-zero exit.
+
+### Case algebra and precedence
+
+`src/case/` owns the browser-independent boundary between compilation and
+measurement. `MeasurementPort` is the only port: `check` sends one
+`CaseRequest<'_>` and receives a `MeasurementOutcome`. `input.rs` validates
+URLs, selectors, DPRs, viewports and scenario identities; `measurement.rs`
+holds the typed viewport, rectangle, object and session evidence; `evaluate.rs`
+applies viewport, selection, presentation and width rules; and `result.rs`
+defines the status, reason and diagnostic surface. `width_case.rs` and its
+support module exercise the algebra with an injected port, while
+`src/agent_browser/` is the production adapter that turns process output into
+the same measurements.
+
+`CaseResult` records the requested and observed viewport, rule line and span,
+object and selector, selection count, presence and displayed state, measured
+pixels and raw width, storage sentinel, and session evidence. Precedence is
+`error`, then `inconclusive`, then `failed`, then `passed`: `choose_primary`
+compares every applicable failure, and the unsuccessful alternatives survive in
+`subordinate`. A confirmed violation therefore remains visible when cleanup
+later fails. The domain never receives JSON, process handles or session names.
+
 The Python extension is a separate package under `python/`. It depends on the
 core crate through `gallus-core = { package = "gallus", ... }`, so PyO3 and the
 extension-module flags never enter the core library's graph. The ordinary gates
@@ -260,6 +291,24 @@ releases the interpreter during native work, checks pending signals afterwards,
 and maps status to `LayoutViolation`, `InconclusiveCheck`, `RunError`, or
 `RunCancelled`; contract and configuration failures are raised before any
 browser starts.
+
+The Python development dependencies are pinned in
+`python/requirements-dev.txt`: maturin 1.16.0, pytest 9.2.0 and
+`cyclopts>=4.3,<5`. `make width-extension` creates `target/python-venv` on
+Python 3.14 and installs those packages before building the extension; nothing
+is installed globally. `make width-python` runs the pytest suite in that
+environment.
+
+The width development scripts under `scripts/` carry PEP 723 metadata and use
+Cyclopts. `render_width_proof.py` renders the Verus entry point and is run by
+`make verify-width`; `serve_width_fixtures.py` serves the committed fixtures
+and is used by the Python tests and manual checks; `width_correspondence.py`
+compares the Python and Selenium readings and is run by
+`make width-correspondence`. The correspondence script imports the locally built
+`gallus` extension, so it runs inside the project virtual environment rather
+than an isolated `uv run --script` environment; that integration exception is
+documented in the script. It starts the fixture server in-process and launches
+no external commands.
 
 ## Release workflow
 
