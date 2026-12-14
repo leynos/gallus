@@ -6,7 +6,7 @@
 //! core case result into the named exception surface in `result.rs`.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -199,7 +199,7 @@ fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf
 }
 
 /// Claims a generated scratch name exclusively, refusing a pre-existing root.
-fn claim_exclusive_scratch(root: &PathBuf) -> PyResult<()> {
+fn claim_exclusive_scratch(root: &Path) -> PyResult<()> {
     let Some(parent) = root.parent() else {
         return Err(ConfigurationError::new_err(
             "the scratch root has no parent",
