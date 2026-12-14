@@ -652,6 +652,15 @@ and evidence before declaring completion.
   stronger correspondence checks, the proof refinement and pairwise-exclusivity
   lemmas, and 400-line splits of the Makefile and correspondence script.
   Verification is pending the shared compiler queue.
+- [x] 2026-12-14 UTC. Split the lease into `LeaseIdentities` plus named
+  directory-creation helpers to satisfy the 70-line function limit, and grouped
+  the injected process table, directory operations and clock into a `Support`
+  value for the four-argument constructor limit. Replaced the process-wide
+  admission mutex with an injectable `Admission` gate: production shares a
+  compare-and-swap token, unit tests inject an always-open gate, and a two-pool
+  test injects the global gate. The first attempt used one global mutex across
+  tests, which made 27 adapter cases report `busy`; the injected gate fixes
+  that and the 42 adapter tests pass.
 
 ## Surprises & discoveries
 
