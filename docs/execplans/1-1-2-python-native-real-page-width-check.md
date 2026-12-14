@@ -685,6 +685,14 @@ and evidence before declaring completion.
   that tree held the build lock for 27 minutes and starved every retry. A later
   run then caught `width_driver_table.rs` at 418 lines, so the three live
   `/proc` tests moved to `width_driver_ownership.rs` (now 303 and 128 lines).
+- [x] 2026-12-14 UTC. The hosted Lint step then failed on
+  `clippy::shadow_unrelated` in the new polling closures: a `|scan|` parameter
+  shadowed the enclosing `scan`. Local Clippy had passed before that edit, and
+  the between-edit checks were `nextest` and `whitaker`, neither of which runs
+  the standard shadow lint. The fix renamed the closure parameters to
+  `current`. Standard
+  `cargo clippy --all-targets --all-features -- -D warnings` must be re-run
+  after every source edit, not inferred from a passing test or lint-suite run.
 
 ## Surprises & discoveries
 
