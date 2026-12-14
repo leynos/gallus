@@ -145,9 +145,18 @@ fn ownership_requires_a_whole_argument() {
 
 /// Waits until a freshly spawned process has an entry under `/proc`.
 fn wait_until_visible(pid: u32) {
-    let entry = format!("/proc/{pid}");
+    use cap_std::{ambient_authority, fs::Dir};
+
+    let name = pid.to_string();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !std::path::Path::new(&entry).exists() {
+    loop {
+        let visible = Dir::open_ambient_dir("/proc", ambient_authority())
+            .ok()
+            .and_then(|proc_dir| proc_dir.open_dir(&name).ok())
+            .is_some();
+        if visible {
+            return;
+        }
         assert!(
             Instant::now() < deadline,
             "the child {pid} never appeared under /proc"

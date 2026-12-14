@@ -35,12 +35,14 @@ try:
         # Printed immediately before the blocking native readiness wait, so the
         # parent's SIGINT lands while that wait is the only work outstanding.
         print("WAITING", flush=True)
-        pool.check(
+        result = pool.check(
             scenario=scenario,
             contract=contract,
             viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
         )
-    print("NO_ERROR", flush=True)
+    # A never-ready page yields an error result, not an exception; printing the
+    # status distinguishes a completed case from a cancellation.
+    print("RETURNED=" + result.status, flush=True)
 except BaseException as error:
     print(type(error).__name__, flush=True)
     report = getattr(error, "report", None)
@@ -100,7 +102,13 @@ def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str
 
 
 def surviving_processes(marker: str) -> str:
-    """Returns the command lines of processes naming the marker."""
+    """Returns processes naming the marker in argv or in the environment.
+
+    agent-browser's daemon detaches into its own session and Chrome carries the
+    session only in its environment, so a command-line scan alone would miss a
+    real survivor. This independent check therefore matches either.
+    """
+    needle = marker.encode()
     survivors = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -109,6 +117,10 @@ def surviving_processes(marker: str) -> str:
             command_line = (entry / "cmdline").read_bytes().replace(b"\0", b" ")
         except OSError:
             continue
-        if marker.encode() in command_line:
+        try:
+            environment = (entry / "environ").read_bytes()
+        except OSError:
+            environment = b""
+        if needle in command_line or needle in environment:
             survivors.append(f"{entry.name}: {command_line.decode(errors='replace')}")
     return "\\n".join(survivors)

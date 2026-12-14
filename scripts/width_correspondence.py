@@ -43,6 +43,10 @@ from width_correspondence_config import (
 
 app = App(name="width-correspondence", help=__doc__)
 
+# The readiness marker both paths wait for; recorded so the correspondence check
+# can confirm the reference observed the same selector the Python path used.
+READY_SELECTOR = "[data-test-ready]"
+
 
 @contextmanager
 def running_server() -> Iterator[dict[str, str]]:
@@ -92,7 +96,7 @@ def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
             result = pool.check(
                 scenario=Scenario(
                     url=urls[variant],
-                    ready_selector="[data-test-ready]",
+                    ready_selector=READY_SELECTOR,
                     fixture_id=variant,
                     app_revision="width-v1",
                 ),
@@ -107,6 +111,7 @@ def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
                     "requested_viewport": result.requested_viewport,
                     "observed_viewport": result.observed_viewport,
                     "selection_count": result.selection_count,
+                    "ready_selector": READY_SELECTOR,
                     "present": result.present,
                     "displayed": result.displayed,
                     "rect": result.observed_rect,

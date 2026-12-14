@@ -142,10 +142,14 @@ fn classify_entry(
         Err(error) if is_unavailable(&error) => return Ok(None),
         Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
     };
-    let Some(environment) = read_entry(&directory, name, "environ")? else {
-        return Ok(None);
-    };
-    if carries_lease_value(&environment, ownership) {
+    // A process whose environment cannot be read is not proven owned, but it is
+    // also not proven a stranger: its command line may still name the session.
+    // Such an entry is classified unverified (which quarantines the slot) rather
+    // than skipped, so an owned survivor with an unreadable environment is never
+    // quietly declared clean.
+    let owned = read_entry(&directory, name, "environ")?
+        .is_some_and(|environment| carries_lease_value(&environment, ownership));
+    if owned {
         return Ok(Some(Found::Owned));
     }
     let Some(command_line) = read_entry(&directory, name, "cmdline")? else {
@@ -229,15 +233,40 @@ fn settle(pids: &mut Vec<u32>) {
 /// `grace`.
 ///
 /// The KILL targets the exact set the caller verified, never a fresh `PID`
-/// listing. Re-deriving the set would let a process that exited during the
-/// grace hand its identifier to an unrelated process before the KILL landed.
-/// A vanished process simply absorbs the signal; a live one is still ours.
+/// listing, and only when the process's start time is unchanged. A PID can be
+/// reused during the grace period; comparing the kernel start time (field 22 of
+/// `/proc/<pid>/stat`) binds the KILL to the process the scan verified, so a
+/// recycled identifier is left alone. A vanished process simply absorbs the
+/// signal; a live one is still ours.
 pub(crate) fn terminate(processes: &[u32], grace: Duration) {
-    for pid in processes {
+    let identities: Vec<(u32, Option<u64>)> = processes
+        .iter()
+        .map(|pid| (*pid, process_start_time(*pid)))
+        .collect();
+    for (pid, _) in &identities {
         super::termination::signal("-TERM", *pid);
     }
     thread::sleep(grace);
-    for pid in processes {
-        super::termination::signal("-KILL", *pid);
+    for (pid, recorded) in identities {
+        if recorded.is_some() && process_start_time(pid) == recorded {
+            super::termination::signal("-KILL", pid);
+        }
     }
+}
+
+/// Reads a process's start time (field 22 of `/proc/<pid>/stat`).
+///
+/// The `comm` field can contain spaces and parentheses, so fields are counted
+/// from the last `)`. Returns `None` when the process is gone or unreadable.
+/// `/proc` is opened through `cap_std` like the scan, so the capability policy
+/// holds here too.
+fn process_start_time(pid: u32) -> Option<u64> {
+    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority()).ok()?;
+    let directory = proc_dir.open_dir(pid.to_string()).ok()?;
+    let stat = String::from_utf8(directory.read("stat").ok()?).ok()?;
+    // `)` is ASCII, so its byte offset is a valid slice boundary.
+    let tail = stat.get(stat.rfind(')')? + 1..)?;
+    // Fields after `comm` begin at state (field 3); starttime is field 22,
+    // which is the twentieth whitespace-separated token in the tail.
+    tail.split_whitespace().nth(19)?.parse::<u64>().ok()
 }

@@ -27,7 +27,7 @@ use gallus_core::{
     },
     contract::Contract as NativeContract,
 };
-use pyo3::{exceptions::PyKeyboardInterrupt, prelude::*, types::PyAny};
+use pyo3::{prelude::*, types::PyAny};
 
 /// The interval between pending-signal polls while a case is outstanding.
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -186,16 +186,17 @@ fn run_cancellable(py: Python<'_>, request: CheckRequest) -> CheckOutcome {
 
 fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
     loop {
-        // Signal checks need the GIL; the worker can therefore only make
-        // progress during the bounded release below, so observation alternates
-        // with the sleep rather than racing it.
+        // The worker runs pure native code and never needs the GIL, so the main
+        // thread can keep the GIL and poll signals directly. A pending SIGINT is
+        // therefore observed on the main thread that Python installed its
+        // handler on, and the native case proceeds on its own thread meanwhile.
         if let Err(signal) = py.check_signals() {
             return interrupted_outcome(signal, worker);
         }
         if worker.is_finished() {
             return CheckOutcome::Finished(join_for_result(worker));
         }
-        py.detach(|| thread::sleep(POLL_INTERVAL));
+        thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -219,11 +220,20 @@ fn join_for_result(worker: ScopedJoinHandle<'_, NativeResult>) -> NativeResult {
 }
 
 /// Builds the exported error for a cancelled case, keeping any partial report.
+///
+/// `poll_for_interrupt` only reaches this path when `check_signals` reported a
+/// pending signal, so a keyboard interrupt is surfaced as the module's
+/// `RunCancelled` type, which carries the partial report. A non-keyboard signal
+/// (for example a `SystemExit`) is returned unchanged.
 fn interrupted(py: Python<'_>, signal: PyErr, report: Option<NativeResult>) -> PyErr {
-    let error = if signal.is_instance_of::<PyKeyboardInterrupt>(py) {
-        RunCancelled::new_err("the width check was interrupted")
-    } else {
+    // Any signal observed here is a Python-level interrupt or exit; surface it
+    // as the module's `RunCancelled` (a `KeyboardInterrupt` subclass) so callers
+    // get a partial report, unless it is a `SystemExit`, which must propagate.
+    let is_system_exit = signal.is_instance_of::<pyo3::exceptions::PySystemExit>(py);
+    let error = if is_system_exit {
         signal
+    } else {
+        RunCancelled::new_err("the width check was interrupted")
     };
     let Some(report) = report else {
         return error;

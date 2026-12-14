@@ -137,7 +137,12 @@ def check_identities(
 def check_readiness(
     row: dict[str, object], response: dict[str, object], variant: str
 ) -> list[str]:
-    """Compares readiness evidence: both paths must observe a ready page."""
+    """Compares readiness evidence: both paths must observe a ready page.
+
+    The reference records an explicit `readiness` object naming the selector it
+    waited for. Both paths must report an observed ready page, and the reference
+    must have waited on the same selector the Python path used.
+    """
     mismatches = []
     if row["status"] not in ("passed", "failed"):
         mismatches.append(
@@ -145,6 +150,16 @@ def check_readiness(
         )
     if not row["present"]:
         mismatches.append(f"{variant} readiness: Python observed no present object")
+    readiness = response.get("readiness") or {}
+    if readiness.get("observed") is not True:
+        mismatches.append(
+            f"{variant} readiness: reference did not observe a ready page"
+        )
+    if readiness.get("selector") != row["ready_selector"]:
+        mismatches.append(
+            f"{variant} readiness selector: Python {row['ready_selector']!r}"
+            f" != reference {readiness.get('selector')!r}"
+        )
     if response["object"].get("present") is not True:
         mismatches.append(f"{variant} readiness: reference observed no present object")
     return mismatches

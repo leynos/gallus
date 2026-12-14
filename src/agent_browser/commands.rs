@@ -18,6 +18,10 @@ const TWO_FRAMES_SCRIPT: &str = "(async () => { await new Promise((resolve) => \
                                  requestAnimationFrame(resolve)); return true; })()";
 const STORAGE_SCRIPT: &str = "localStorage.getItem('gallus-sentinel')";
 /// A transformed element or ancestor is outside this profile.
+///
+/// The independent `scale`, `rotate` and `translate` properties compose with
+/// `transform` and can change the measured rectangle while `transform` itself
+/// reads `none`, so each must be rejected when it is not its identity value.
 const TRANSFORM_SCRIPT: &str = concat!(
     "(function (selector) {",
     " let node = document.querySelector(selector);",
@@ -26,7 +30,14 @@ const TRANSFORM_SCRIPT: &str = concat!(
     "  const transformed = style.transform && style.transform !== 'none'",
     "   ? style.transform : '';",
     "  const zoomed = style.zoom && style.zoom !== '1' ? 'zoom:' + style.zoom : '';",
-    "  if (transformed || zoomed) { return transformed || zoomed; }",
+    "  const scaled = style.scale && style.scale !== 'none' ? 'scale:' + style.scale : '';",
+    "  const rotated = style.rotate && style.rotate !== 'none' ? 'rotate:' + style.rotate : '';",
+    "  const translated = style.translate && style.translate !== 'none'",
+    "   ? 'translate:' + style.translate : '';",
+    "  const individual = scaled || rotated || translated;",
+    "  if (transformed || zoomed || individual) {",
+    "   return transformed || zoomed || individual;",
+    "  }",
     "  node = node.parentElement;",
     " }",
     " return 'none';",

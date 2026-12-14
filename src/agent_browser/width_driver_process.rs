@@ -98,18 +98,32 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
     );
 }
 
-/// The full review scenario: a command exits while a descendant holds a pipe
-/// open, and an unrelated process carries the case's namespace in its
-/// arguments. The case must return on time, the unrelated process must be left
-/// alone, and only a verified scan may declare the slot clean.
+/// The full review scenario: an owned descendant that inherits the lease
+/// environment holds a pipe open while the short-lived command exits, and an
+/// unrelated process carries the same namespace in its arguments. The owned
+/// descendant must be found and terminated, the stranger must be left alone but
+/// block reuse, and only a verified clean scan may declare the slot reusable.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_pipe_holding_descendant_and_a_namespaced_stranger_are_told_apart() {
+fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
+    use wait_timeout::ChildExt as _;
+
     use super::super::ownership::{CaseOwnership, ProcessTable, SystemProcessTable};
 
     let namespace = format!("gallus-mixed-{}-{}", std::process::id(), line!());
-    // An unrelated process that mentions the namespace in its arguments but
-    // does not inherit the lease environment, standing in for a stranger.
+    // An owned descendant: it inherits the lease environment value the daemon
+    // sets, and it ignores TERM so only the escalation reaches it.
+    let mut owned = std::process::Command::new("/bin/sh")
+        .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+        .env("AGENT_BROWSER_SESSION", &namespace)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the owned descendant should start");
+    // An unrelated process that names the namespace in its arguments but does
+    // not inherit the lease environment, standing in for a stranger whose
+    // command line merely mentions the session.
     let mut stranger = std::process::Command::new("/bin/sh")
         .args([
             "-c",
@@ -129,15 +143,23 @@ fn a_pipe_holding_descendant_and_a_namespaced_stranger_are_told_apart() {
         .scan(&ownership)
         .expect("the process scan should succeed");
     assert!(
-        scan.unverified.contains(&stranger.id()),
-        "the stranger is labelled but unverified: {scan:?}"
+        scan.owned.contains(&owned.id()),
+        "the environment-bearing descendant is owned: {scan:?}"
     );
     assert!(
-        !scan.owned.contains(&stranger.id()),
-        "the stranger must never be treated as owned: {scan:?}"
+        scan.unverified.contains(&stranger.id()) && !scan.owned.contains(&stranger.id()),
+        "the stranger is labelled but never owned: {scan:?}"
     );
-    // Terminating the verified set leaves the stranger untouched.
-    table.terminate(&scan.owned, Duration::from_millis(50));
+    // Terminating the verified set kills the owned descendant and leaves the
+    // stranger untouched.
+    table.terminate(&scan.owned, Duration::from_millis(200));
+    assert!(
+        owned
+            .wait_timeout(Duration::from_secs(5))
+            .expect("the owned descendant is reapable")
+            .is_some(),
+        "the owned descendant must be terminated"
+    );
     assert!(
         stranger
             .try_wait()
@@ -148,8 +170,8 @@ fn a_pipe_holding_descendant_and_a_namespaced_stranger_are_told_apart() {
     // The stranger keeps the slot from being certified clean until it is gone.
     let recheck = table.scan(&ownership).expect("the rescan should succeed");
     assert!(
-        !recheck.unverified.is_empty(),
-        "an unverified stranger must keep the slot from being reused: {recheck:?}"
+        recheck.owned.is_empty() && !recheck.unverified.is_empty(),
+        "the owned descendant is gone and the stranger blocks reuse: {recheck:?}"
     );
     drop(stranger.kill());
     drop(stranger.wait());

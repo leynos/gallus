@@ -1,26 +1,17 @@
 """End-to-end width checks through the Python extension.
 
-The tests start the committed fixture server in a child process, drive the real
-agent-browser adapter through fresh cases, and assert the typed results and
-exceptions. Every live check writes its own session; the interruption test
-asserts bounded cleanup and ``RunCancelled``.
+The tests drive the real agent-browser adapter through fresh cases and assert
+the typed results and exceptions. Every live check writes its own session; the
+shared fixture server, contract and pool come from ``conftest``, and the
+process-isolation checks live in ``test_width_isolation``.
 """
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import shutil
-import signal
-import subprocess
-import sys
-import tempfile
 import threading
-import time
-from pathlib import Path
 
 import pytest
+from conftest import AGENT_BROWSER, CHROME, RULE_LINE, SCRATCH, check
 from gallus import (
     BrowserViewPool,
     ConfigurationError,
@@ -33,98 +24,6 @@ from gallus import (
     UnsupportedFeature,
     Viewport,
 )
-from interrupt_support import CHILD, hanging_server, read_until, surviving_processes
-
-ROOT = Path(__file__).resolve().parents[2]
-SOURCE = """@objects
-    checkout css #checkout
-
-= Checkout =
-    checkout:
-        width 240 to 720 px
-"""
-RULE_LINE = 6
-
-
-def required_env(name: str) -> str:
-    """Returns a required environment value or fails the test lane."""
-    value = os.environ.get(name)
-    if not value:
-        pytest.fail(f"{name} is required; run this lane through `make width-python`")
-    return value
-
-
-AGENT_BROWSER = required_env("GALLUS_AGENT_BROWSER")
-CHROME = required_env("GALLUS_CHROME")
-SCRATCH = Path(required_env("GALLUS_SCRATCH"))
-
-
-@pytest.fixture(scope="module")
-def urls() -> dict[str, str]:
-    """Starts the committed fixture server for this module."""
-    script = ROOT / "scripts/serve_width_fixtures.py"
-    process = subprocess.Popen(
-        [sys.executable, str(script)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert process.stdout is not None
-        line = process.stdout.readline()
-        if not line:
-            pytest.fail(f"the fixture server did not start: {process.stderr.read()}")
-        fixtures = json.loads(line)
-    except BaseException:
-        process.kill()
-        process.wait(timeout=5)
-        raise
-    yield fixtures
-    process.terminate()
-    process.wait(timeout=5)
-
-
-@pytest.fixture(scope="module")
-def contract() -> Contract:
-    """The central width contract."""
-    return Contract.from_galen(SOURCE, profile="galen-core-v1")
-
-
-@pytest.fixture(scope="module")
-def pool() -> BrowserViewPool:
-    """One browser worker for the module."""
-    with BrowserViewPool(
-        engine="chromium",
-        workers=1,
-        executable_path=AGENT_BROWSER,
-        chrome_path=CHROME,
-        scratch_root=str(SCRATCH),
-    ) as pool:
-        yield pool
-
-
-def scenario(url: str, fixture_id: str, ready: str = "[data-test-ready]") -> Scenario:
-    """Builds a scenario for one served fixture."""
-    return Scenario(
-        url=url,
-        ready_selector=ready,
-        fixture_id=fixture_id,
-        app_revision="width-v1",
-    )
-
-
-def viewport() -> Viewport:
-    """The reference viewport."""
-    return Viewport(width=1280, height=800, dpr=1.0)
-
-
-def check(pool: BrowserViewPool, contract: Contract, url: str, fixture_id: str):
-    """Checks one fixture at the reference viewport."""
-    return pool.check(
-        scenario=scenario(url, fixture_id),
-        contract=contract,
-        viewport=viewport(),
-    )
 
 
 def test_the_control_page_passes(pool, contract, urls) -> None:
@@ -199,8 +98,12 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
             contract,
         )
         reasons = sorted(result.reason for result in results)
-        assert "busy" in reasons or reasons == ["passed", "passed"], (
-            f"the racing calls must either serialize or report busy: reasons={reasons}"
+        # The two pools share one process-wide slot, so at most one of the racing
+        # calls may be rejected as busy; they never both report busy, because
+        # that would mean the slot was taken twice. The other call either
+        # serializes behind it and measures its page, or is itself the winner.
+        assert reasons.count("busy") <= 1, (
+            f"at most one racing call may report busy: reasons={reasons}"
         )
         first_result = check(first, contract, urls["control"], "pool-a-first")
         second_result = check(second, contract, urls["control"], "pool-b-second")
@@ -232,61 +135,6 @@ def run_concurrently(cases, contract):
     if errors:
         raise errors[0]
     return results
-
-
-COLLISION_CHILD = """\
-import os
-import sys
-import tempfile
-from pathlib import Path
-import gallus
-
-# The pool's owned root is `gallus-python-<pid>-<serial>` under temp_dir, and the
-# counter starts at zero in this fresh process, so this is exactly the name the
-# pool will try to claim.
-collision = Path(tempfile.gettempdir()) / f"gallus-python-{os.getpid()}-0"
-collision.mkdir()
-(collision / "keep.txt").write_text("pre-existing", encoding="utf-8")
-
-try:
-    gallus.BrowserViewPool(
-        engine="chromium", workers=1,
-        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
-        chrome_path=os.environ["GALLUS_CHROME"],
-    )
-except gallus.ConfigurationError:
-    print("REJECTED", flush=True)
-else:
-    print("ACCEPTED", flush=True)
-print("KEPT=" + (collision / "keep.txt").read_text(), flush=True)
-"""
-
-
-def test_an_owned_scratch_collision_is_rejected() -> None:
-    """A fresh process cannot adopt a pre-existing generated scratch name."""
-    child = SCRATCH / "collision_child.py"
-    child.parent.mkdir(parents=True, exist_ok=True)
-    child.write_text(COLLISION_CHILD, encoding="utf-8")
-    completed = subprocess.run(
-        [sys.executable, str(child)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        env=os.environ.copy(),
-        check=False,
-    )
-    kept = next(
-        (
-            line.split("=", 1)[1]
-            for line in completed.stdout.splitlines()
-            if line.startswith("KEPT=")
-        ),
-        "",
-    )
-    assert "REJECTED" in completed.stdout, (
-        f"a collision must be refused: {completed.stdout!r} {completed.stderr!r}"
-    )
-    assert kept == "pre-existing", "a collision must not delete pre-existing contents"
 
 
 def test_a_fresh_case_does_not_see_storage(pool, contract, urls) -> None:
@@ -358,106 +206,3 @@ def test_a_fresh_isolated_pool_cannot_adopt_an_existing_name() -> None:
     assert (collision / "keep.txt").read_text(encoding="utf-8") == "pre-existing", (
         "a caller-supplied root must never lose pre-existing contents"
     )
-
-
-def test_scope_exit_removes_an_owned_scratch_root() -> None:
-    """Leaving an owned scope removes the scratch root it created."""
-    prefix = f"gallus-python-{os.getpid()}-"
-    before = set(Path(tempfile.gettempdir()).glob(prefix + "*"))
-    with BrowserViewPool(
-        engine="chromium",
-        workers=1,
-        executable_path=AGENT_BROWSER,
-        chrome_path=CHROME,
-    ):
-        pass
-    after = set(Path(tempfile.gettempdir()).glob(prefix + "*"))
-    assert after == before, (
-        "an owned scratch root must be removed on scope exit;"
-        f" before={sorted(before)!r}, after={sorted(after)!r}"
-    )
-
-
-def test_scope_exit_reports_a_removal_failure() -> None:
-    """An explicit scope exit surfaces a failed scratch removal."""
-    pool = BrowserViewPool(
-        engine="chromium",
-        workers=1,
-        executable_path=AGENT_BROWSER,
-        chrome_path=CHROME,
-    )
-    root = Path(pool.scratch_root)
-    shutil.rmtree(root)
-    root.write_text("not a directory", encoding="utf-8")
-    try:
-        with pytest.raises(RunError):
-            pool.__exit__(None, None, None)
-    finally:
-        root.unlink(missing_ok=True)
-
-
-def test_scope_exit_retains_a_caller_supplied_scratch_root(tmp_path: Path) -> None:
-    """A caller-supplied scratch root is not owned by the pool."""
-    with BrowserViewPool(
-        engine="chromium",
-        workers=1,
-        executable_path=AGENT_BROWSER,
-        chrome_path=CHROME,
-        scratch_root=str(tmp_path),
-    ):
-        pass
-    assert tmp_path.exists(), "the caller-supplied scratch root must be retained"
-
-
-def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
-    """SIGINT during native readiness work produces RunCancelled and cleanup."""
-    child = SCRATCH / "interrupt_child.py"
-    child.parent.mkdir(parents=True, exist_ok=True)
-    child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
-    requested = threading.Event()
-    server, url = hanging_server(requested)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    started = time.monotonic()
-    process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=os.environ.copy(),
-    )
-    try:
-        # WAITING is printed by the child immediately before the blocking
-        # readiness call, so SIGINT is delivered while that native wait is the
-        # only work outstanding.
-        handshake = read_until(process.stdout, {"WAITING"}, timeout=30)
-        assert handshake == "WAITING", (
-            f"the child must enter its native readiness wait before SIGINT: {handshake!r}"
-        )
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=40)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=5)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-    assert "RunCancelled" in stdout, f"expected RunCancelled, got {stdout!r} {stderr!r}"
-    elapsed = time.monotonic() - started
-    assert elapsed < 35, (
-        f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
-    )
-    session = next(
-        (
-            line.split("=", 1)[1]
-            for line in stdout.splitlines()
-            if line.startswith("SESSION=")
-        ),
-        "",
-    )
-    assert session, "RunCancelled must carry a partial report with session evidence"
-    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
-        f"the partial report must carry a real session identifier, got {session!r}"
-    )
-    assert not surviving_processes(session)

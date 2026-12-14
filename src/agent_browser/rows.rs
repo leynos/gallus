@@ -125,21 +125,11 @@ fn complete_measurement_with_evidence(
         .map_err(|error| protocol_failure(&error))?;
     let first = match rect_evidence(row(rows, 7)?) {
         Ok(values) => values,
-        Err((raw, failure)) => {
-            return Err(MeasurementFailure::FractionalWidth {
-                raw_bits: raw.width.to_bits(),
-                detail: capability_detail(&failure),
-            });
-        }
+        Err(error) => return Err(rect_evidence_failure(error)),
     };
     let after_frames = match rect_evidence(row(rows, 9)?) {
         Ok(values) => values,
-        Err((raw, failure)) => {
-            return Err(MeasurementFailure::FractionalWidth {
-                raw_bits: raw.width.to_bits(),
-                detail: capability_detail(&failure),
-            });
-        }
+        Err(error) => return Err(rect_evidence_failure(error)),
     };
     if !same_raw(&first.0, &after_frames.0) {
         return Err(MeasurementFailure::Unstable(
@@ -321,8 +311,13 @@ fn rect_from(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
     Ok((raw, rect))
 }
 
-/// Like [`rect_from`], but reports unsupported geometry with the raw rectangle.
-fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), (RawRect, MeasurementFailure)> {
+/// Parses a rectangle, keeping the raw subpixel values for a fractional failure.
+///
+/// Only a genuine capability failure (fractional or out-of-domain geometry)
+/// retains the raw width for typed evidence. A missing or non-numeric field is
+/// a protocol error and propagates unchanged, so a malformed response never
+/// masquerades as an inconclusive fractional width.
+fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), RectEvidenceError> {
     let raw = RawRect {
         left: row.number("x").unwrap_or(f64::NAN),
         top: row.number("y").unwrap_or(f64::NAN),
@@ -331,7 +326,29 @@ fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), (RawRect, MeasurementFail
     };
     match rect_from(row) {
         Ok(values) => Ok(values),
-        Err(failure) => Err((raw, failure)),
+        Err(failure @ MeasurementFailure::Capability(_)) => {
+            Err(RectEvidenceError::Fractional(raw, failure))
+        }
+        Err(failure) => Err(RectEvidenceError::Other(failure)),
+    }
+}
+
+/// A rectangle parse failure, split by whether the raw width is meaningful.
+enum RectEvidenceError {
+    /// Geometry could be read but lies outside the admitted profile.
+    Fractional(RawRect, MeasurementFailure),
+    /// The row was malformed; the failure is preserved as-is.
+    Other(MeasurementFailure),
+}
+
+/// Converts a rectangle-evidence failure into the typed measurement failure.
+fn rect_evidence_failure(error: RectEvidenceError) -> MeasurementFailure {
+    match error {
+        RectEvidenceError::Fractional(raw, failure) => MeasurementFailure::FractionalWidth {
+            raw_bits: raw.width.to_bits(),
+            detail: capability_detail(&failure),
+        },
+        RectEvidenceError::Other(failure) => failure,
     }
 }
 
