@@ -661,8 +661,49 @@ and evidence before declaring completion.
   test injects the global gate. The first attempt used one global mutex across
   tests, which made 27 adapter cases report `busy`; the injected gate fixes
   that and the 42 adapter tests pass.
+- [x] 2026-12-14 UTC. Reworked process ownership after the owner pointed at
+  Cuprum's process-group ADR 0021. Inspection of the pinned agent-browser
+  0.45.0 source and of live `/proc` showed the earlier namespace scan was
+  unsound both ways: the CLI spawns its daemon with `setsid`, so the daemon,
+  Chrome, and Chrome's crashpad handler leave the adapter's process group, and
+  Chrome and the reparented handler carry the session only in their
+  environment. A command-line match therefore missed the real workload while it
+  could also have signalled an unrelated process that merely named the session.
+  `scan_owned_processes` now reports `owned` (an exact lease value in the
+  environment: session, namespace, or the case's home or runtime path) and
+  `unverified` (a label in an argument only). Unverified processes are never
+  signalled and quarantine the slot; permission-refused and reaped `/proc`
+  entries are skipped. Recorded in ADR 0002, the design record, both guides and
+  the ExecPlan. New tests cover a labelled stranger that must be left alone and
+  an unverified process that must block reuse. Whitaker then rejected the tree
+  twice: `slice::split_once` with a predicate is unstable on its older
+  toolchain, and `cleanup.rs` had grown to 461 lines. The environment split now
+  uses `position`, and the scan, ownership types and termination moved to a new
+  `ownership.rs` (243 lines) leaving `cleanup.rs` as 222-line orchestration.
+  Whitaker `--all-targets` was only reachable after terminating an orphaned
+  `cargo-dylint` tree left by an earlier gate that the harness killed mid-run;
+  that tree held the build lock for 27 minutes and starved every retry. A later
+  run then caught `width_driver_table.rs` at 418 lines, so the three live
+  `/proc` tests moved to `width_driver_ownership.rs` (now 303 and 128 lines).
 
 ## Surprises & discoveries
+
+2026-12-14. agent-browser's daemon is spawned with
+`pre_exec { libc::setsid() }` (and `DETACHED_PROCESS` on Windows), so neither
+the adapter's process-group signal nor a `/proc` command-line match can contain
+the workload. Chrome and its crashpad handler were observed with the session in
+the environment only, and crashpad handlers were reparented to
+`systemd --user`, a foreign parent. `/proc/<pid>/environ` is readable only by
+the process owner and returns `ESRCH` once a process is reaped, so those
+entries must be skipped rather than treated as scan failures; before that fix,
+an unrelated root-owned process turned every adapter test into a cleanup error.
+
+2026-12-14. Whitaker runs its dylint driver on `nightly-2026-05-28`, older than
+the crate's `nightly-2026-12-11`, so `slice::split_once` with a predicate
+closure compiles under Clippy but fails Whitaker with `E0658`
+(`slice_split_once`). Environment splitting therefore uses `position` plus a
+bounded slice. Ordinary gates do not catch this; only the Whitaker phase of
+`make lint` does.
 
 Merged harness code coexists with an open prerequisite. The existing page case
 includes another predicate. Shared observations alone cannot expose a

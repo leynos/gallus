@@ -268,13 +268,22 @@ constructor defaults the runtime root to the system temporary directory, and
 tests can substitute a short owned root. Profiles and scratch files live under
 `target/`. Cleanup failure quarantines the adapter, and no retry or warm reuse
 is attempted. A missing socket directory, daemon, or browser should be
-diagnosed with `agent-browser session list --namespace <name>` and by scanning
-`/proc` for the reported namespace; the lanes remove only their own namespaced
-processes. The `ProcessTable` trait isolates `/proc` scanning and `kill`; the
-production `SystemProcessTable` is injected through the adapter constructor,
-and tests substitute a fake table for cleanup, quarantine and survivor
-transitions. `DirectoryOps` isolates case and runtime directory removal, and
-`AgentBrowserConfig` carries the survivor grace.
+diagnosed with `agent-browser session list --namespace <name>`.
+
+Ownership is verified, not inferred from a label. agent-browser spawns its
+daemon with `setsid`, so the daemon, Chrome, and Chrome's crashpad handler
+leave the process group the adapter creates; Chrome and the reparented handler
+carry the session only in their environment. `scan_owned_processes` therefore
+reports two sets. A process whose environment holds an exact lease value — the
+session or namespace marker, or the case's home or runtime directory path — is
+`owned` and is terminated. A process that only names the session in its
+arguments is `unverified`; it is never signalled, and it raises a cleanup
+failure that quarantines the slot. Permission-refused and reaped `/proc`
+entries are skipped as not evidence. The `ProcessTable` trait isolates this
+scan and `kill`; the production `SystemProcessTable` is injected through the
+adapter constructor, and tests substitute a fake table for cleanup, quarantine
+and survivor transitions. `DirectoryOps` isolates case and runtime directory
+removal, and `AgentBrowserConfig` carries the survivor grace.
 
 The adapter emits bounded `tracing` spans named `agent_browser.case`,
 `agent_browser.batch` and `agent_browser.cleanup`, plus events for lease

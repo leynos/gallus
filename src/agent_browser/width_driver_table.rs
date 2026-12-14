@@ -2,72 +2,40 @@
 
 use std::{
     path::PathBuf,
-    process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use proptest::prelude::*;
-use wait_timeout::ChildExt;
 
 use super::{
     super::{
         Support,
         admission::OpenAdmission,
-        cleanup::{ProcessTable, SystemProcessTable},
         fs::SystemDirectoryOps,
+        ownership::{CaseOwnership, OwnershipScan, ProcessTable},
         trace::SystemClock,
     },
     *,
 };
 
-#[cfg(target_os = "linux")]
-#[test]
-fn a_known_survivor_is_found_and_terminated() {
-    let namespace = format!("gallus-survivor-{}-{}", std::process::id(), line!());
-    let mut child = Command::new("/bin/sh")
-        .args([
-            "-c",
-            "trap '' TERM; while :; do sleep 1; done",
-            namespace.as_str(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the survivor process should start");
-    let table = SystemProcessTable;
-    let found = table
-        .survivors(&namespace)
-        .expect("the process scan should succeed");
-    assert!(
-        found.contains(&child.id()),
-        "the scan must find the process whose command line names the namespace: {found:?}"
-    );
-    table.terminate(&namespace, &found, Duration::from_millis(200));
-    let status = child
-        .wait_timeout(Duration::from_secs(5))
-        .expect("the terminated survivor should be reapable");
-    assert!(status.is_some(), "the owned process must be terminated");
-    assert!(
-        table
-            .survivors(&namespace)
-            .expect("the post-termination scan should succeed")
-            .is_empty(),
-        "no process naming the namespace may survive termination"
-    );
-}
-
 pub(super) struct FakeProcessTable {
-    scans: Mutex<Vec<Result<Vec<u32>, String>>>,
+    scans: Mutex<Vec<Result<OwnershipScan, String>>>,
     terminated: Mutex<Vec<(Vec<u32>, Duration)>>,
 }
 
 impl FakeProcessTable {
-    pub(super) fn new(scans: Vec<Result<Vec<u32>, String>>) -> Self {
+    pub(super) fn new(scans: Vec<Result<OwnershipScan, String>>) -> Self {
         Self {
             scans: Mutex::new(scans),
             terminated: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(super) fn owned(pids: Vec<u32>) -> OwnershipScan {
+        OwnershipScan {
+            owned: pids,
+            unverified: Vec::new(),
         }
     }
 
@@ -79,12 +47,12 @@ impl FakeProcessTable {
 }
 
 impl ProcessTable for FakeProcessTable {
-    fn survivors(&self, _namespace: &str) -> Result<Vec<u32>, String> {
+    fn scan(&self, _ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
         self.scans.lock().map_or_else(
             |_| Err("the fake scan lock is poisoned".to_owned()),
             |mut scans| {
                 if scans.is_empty() {
-                    Ok(Vec::new())
+                    Ok(OwnershipScan::default())
                 } else {
                     scans.remove(0)
                 }
@@ -92,7 +60,7 @@ impl ProcessTable for FakeProcessTable {
         )
     }
 
-    fn terminate(&self, _namespace: &str, processes: &[u32], grace: Duration) {
+    fn terminate(&self, processes: &[u32], grace: Duration) {
         if let Ok(mut terminated) = self.terminated.lock() {
             terminated.push((processes.to_vec(), grace));
         }
@@ -121,17 +89,17 @@ fn adapter_with_table(
 
 #[rstest]
 #[case(
-    vec![Ok(vec![42]), Ok(Vec::new())],
+    vec![Ok(FakeProcessTable::owned(vec![42])), Ok(FakeProcessTable::owned(Vec::new()))],
     CaseStatus::Passed,
     "passed"
 )]
 #[case(
-    vec![Ok(vec![42]), Ok(vec![42])],
+    vec![Ok(FakeProcessTable::owned(vec![42])), Ok(FakeProcessTable::owned(vec![42]))],
     CaseStatus::Error,
     "cleanup"
 )]
 fn survivor_scans_drive_cleanup(
-    #[case] scans: Vec<Result<Vec<u32>, String>>,
+    #[case] scans: Vec<Result<OwnershipScan, String>>,
     #[case] status: CaseStatus,
     #[case] reason: &str,
 ) {
@@ -309,25 +277,27 @@ proptest! {
     }
 }
 
+/// A labelled process with no lease scope must quarantine the slot instead of
+/// being reused as if cleanup had been verified.
 #[test]
-fn ownership_requires_a_whole_argument() {
-    let namespace = format!("gallus-own-{}-{}", std::process::id(), line!());
-    let lookalike = format!("http://example.test/{namespace}.html");
-    let mut decoy = Command::new("/bin/sh")
-        .args(["-c", "sleep 30", lookalike.as_str()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the decoy process should start");
-    let table = SystemProcessTable;
-    let found = table
-        .survivors(&namespace)
-        .expect("the process scan should succeed");
-    assert!(
-        !found.contains(&decoy.id()),
-        "a command line that merely contains the namespace is not owned: {found:?}"
+fn an_unverified_process_blocks_reuse_without_being_killed() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let table = Arc::new(FakeProcessTable::new(vec![Ok(OwnershipScan {
+        owned: Vec::new(),
+        unverified: vec![99],
+    })]));
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = adapter_with_table(&root, runner, table);
+    let result = measure(&adapter);
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "an unverified process must block reuse as a cleanup failure"
     );
-    drop(decoy.kill());
-    drop(decoy.wait());
+    let second = measure(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "an unverified process must quarantine the slot"
+    );
 }

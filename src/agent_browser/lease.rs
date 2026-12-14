@@ -9,7 +9,7 @@ use std::{ffi::OsString, path::PathBuf, sync::atomic::Ordering};
 
 use cap_std::{ambient_authority, fs::Dir};
 
-use super::AgentBrowserAdapter;
+use super::{AgentBrowserAdapter, ownership::CaseOwnership};
 use crate::case::{MeasurementFailure, SessionEvidence};
 
 /// The owned identities of one case.
@@ -34,6 +34,19 @@ impl Lease {
             generation: self.generation,
             batch_exit,
         }
+    }
+
+    /// The launch-time identities that establish ownership of the case's tree.
+    ///
+    /// The home and runtime directories are written into the child's
+    /// environment, so a process that inherited them can be proven to belong
+    /// to this case even after the daemon detaches into its own session.
+    pub(super) fn ownership(&self) -> CaseOwnership {
+        CaseOwnership::new(
+            self.session.clone(),
+            self.namespace.clone(),
+            vec![self.home.clone(), self.runtime.clone()],
+        )
     }
 }
 

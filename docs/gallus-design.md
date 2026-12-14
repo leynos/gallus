@@ -1021,6 +1021,19 @@ sections remain proposals.
   command and success flag, performs one read-only probe pass, waits for two
   stable frames, and closes within a five-second cleanup budget. Cleanup
   failure quarantines the adapter; there is no queue, retry, or warm reuse.
+- **Ownership at launch, verified after close.** A case's browser tree is not
+  its process group. agent-browser's CLI spawns its daemon with `setsid`, so
+  the daemon, Chrome, and Chrome's crashpad handler all leave the group the
+  adapter creates; Chrome and the reparented handler were observed carrying the
+  session only in their environment, never in their arguments. Cleanup
+  therefore proves ownership instead of inferring it. A process is *owned* only
+  when its environment holds an exact lease value: the session or namespace
+  marker, or the case's home or runtime directory path. A process that only
+  names the session in its arguments is *unverified*: it is reported, never
+  signalled, and quarantines the slot, because a label is not authority to
+  kill. A permission-denied or reaped `/proc` entry is not evidence either way
+  and is skipped. Under normal teardown the verified scan is empty after
+  `close`; if it is not, the slot is withheld rather than reused.
 - **Python boundary.** A separate `python/` extension crate built by maturin
   exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
   `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a

@@ -11,14 +11,26 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    thread::{self, ScopedJoinHandle},
+    time::Duration,
 };
 
 use cap_std::{ambient_authority, fs::Dir};
 use gallus_core::{
     agent_browser::{AgentBrowserAdapter, AgentBrowserConfig},
-    case::{CaseRequest, check},
+    case::{
+        CaseRequest,
+        CaseResult as NativeResult,
+        Scenario as NativeScenario,
+        Viewport as NativeViewport,
+        check,
+    },
+    contract::Contract as NativeContract,
 };
 use pyo3::{exceptions::PyKeyboardInterrupt, prelude::*, types::PyAny};
+
+/// The interval between pending-signal polls while a case is outstanding.
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 use crate::{
     CaseResult,
@@ -118,31 +130,108 @@ impl BrowserViewPool {
         contract: PyRef<'_, Contract>,
         viewport: PyRef<'_, Viewport>,
     ) -> PyResult<CaseResult> {
-        let scenario = scenario.inner.clone();
-        let contract = contract.inner.clone();
-        let viewport = viewport.inner;
-        let adapter = Arc::clone(&self.adapter);
-        let result = py.detach(move || {
-            let request = CaseRequest {
-                contract: &contract,
-                scenario: &scenario,
-                viewport,
-            };
-            check(adapter.as_ref(), &request)
-        });
-        match py.check_signals() {
-            Ok(()) => Ok(CaseResult { inner: result }),
-            Err(signal) if signal.is_instance_of::<PyKeyboardInterrupt>(py) => {
-                let wrapped = CaseResult { inner: result };
-                let error = RunCancelled::new_err("the width check was interrupted");
-                if let Ok(report) = Py::new(py, wrapped.clone()) {
-                    drop(error.value(py).setattr("report", report));
-                }
-                Err(error)
-            }
-            Err(signal) => Err(signal),
+        let request = CheckRequest {
+            adapter: Arc::clone(&self.adapter),
+            scenario: scenario.inner.clone(),
+            contract: contract.inner.clone(),
+            viewport: viewport.inner,
+        };
+        match run_cancellable(py, request) {
+            CheckOutcome::Finished(result) => Ok(CaseResult { inner: result }),
+            CheckOutcome::Interrupted { signal, report } => Err(interrupted(py, signal, report)),
         }
     }
+}
+
+/// The `Send` inputs of one case, moved onto the worker thread.
+struct CheckRequest {
+    adapter: Arc<AgentBrowserAdapter>,
+    scenario: NativeScenario,
+    contract: NativeContract,
+    viewport: NativeViewport,
+}
+
+impl CheckRequest {
+    fn run(self) -> NativeResult {
+        let request = CaseRequest {
+            contract: &self.contract,
+            scenario: &self.scenario,
+            viewport: self.viewport,
+        };
+        check(self.adapter.as_ref(), &request)
+    }
+}
+
+/// Either a completed case or the pending signal of a cancelled one.
+enum CheckOutcome {
+    Finished(NativeResult),
+    Interrupted {
+        signal: PyErr,
+        report: Option<NativeResult>,
+    },
+}
+
+/// Runs a case on a worker thread while polling for a pending interrupt.
+///
+/// Python only observes a signal when it executes bytecode, so the poll happens
+/// here rather than inside the detached case. The worker owns only `Send`
+/// values: [`Python`] is `!Send` and stays on this thread, which holds the GIL
+/// except during the bounded release that lets the worker proceed.
+fn run_cancellable(py: Python<'_>, request: CheckRequest) -> CheckOutcome {
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || request.run());
+        poll_for_interrupt(py, worker)
+    })
+}
+
+fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
+    loop {
+        // Signal checks need the GIL; the worker can therefore only make
+        // progress during the bounded release below, so observation alternates
+        // with the sleep rather than racing it.
+        if let Err(signal) = py.check_signals() {
+            return interrupted_outcome(signal, worker);
+        }
+        if worker.is_finished() {
+            return CheckOutcome::Finished(join_for_result(worker));
+        }
+        py.detach(|| thread::sleep(POLL_INTERVAL));
+    }
+}
+
+fn interrupted_outcome(signal: PyErr, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
+    // An interrupt cannot stop native work already in flight. Returning early
+    // would hand the slot back while its browser tree might still be live, so
+    // the wait here is deliberate: the case owns a hard 30-second budget with a
+    // 5-second cleanup reserve, and its cleanup only releases the slot after a
+    // verified scan. The pending signal is preserved across the wait.
+    CheckOutcome::Interrupted {
+        signal,
+        report: Some(join_for_result(worker)),
+    }
+}
+
+fn join_for_result(worker: ScopedJoinHandle<'_, NativeResult>) -> NativeResult {
+    match worker.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// Builds the exported error for a cancelled case, keeping any partial report.
+fn interrupted(py: Python<'_>, signal: PyErr, report: Option<NativeResult>) -> PyErr {
+    let error = if signal.is_instance_of::<PyKeyboardInterrupt>(py) {
+        RunCancelled::new_err("the width check was interrupted")
+    } else {
+        signal
+    };
+    let Some(report) = report else {
+        return error;
+    };
+    if let Ok(report) = Py::new(py, CaseResult { inner: report }) {
+        drop(error.value(py).setattr("report", report));
+    }
+    error
 }
 
 impl BrowserViewPool {

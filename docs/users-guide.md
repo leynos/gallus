@@ -166,6 +166,14 @@ DPR that differs from the request, unstable geometry, a fractional width, or an
 ambiguous selector is inconclusive. A missing readiness marker, a failed
 transport, a malformed backend response, or a failed cleanup is an error.
 
+A case reuses no browser state. Ownership is established when the case starts
+and verified after it closes: agent-browser's daemon detaches into its own
+session, so cleanup proves a process belongs to the case from the lease-scoped
+environment it inherited rather than from its process group or a session name
+in its arguments. A process that merely mentions the session is left alone and
+blocks reuse, because a label is not authority to terminate. This is why a
+cleanup error means the slot is quarantined rather than silently reused.
+
 ## Development lanes
 
 The repository exposes host-only targets for the reproducible evidence:

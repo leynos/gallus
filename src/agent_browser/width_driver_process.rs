@@ -97,3 +97,60 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
         "stream collection must stay within its bounded grace period"
     );
 }
+
+/// The full review scenario: a command exits while a descendant holds a pipe
+/// open, and an unrelated process carries the case's namespace in its
+/// arguments. The case must return on time, the unrelated process must be left
+/// alone, and only a verified scan may declare the slot clean.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pipe_holding_descendant_and_a_namespaced_stranger_are_told_apart() {
+    use super::super::ownership::{CaseOwnership, ProcessTable, SystemProcessTable};
+
+    let namespace = format!("gallus-mixed-{}-{}", std::process::id(), line!());
+    // An unrelated process that mentions the namespace in its arguments but
+    // does not inherit the lease environment, standing in for a stranger.
+    let mut stranger = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' TERM; while :; do sleep 1; done",
+            namespace.as_str(),
+        ])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the stranger process should start");
+    let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
+    let table = SystemProcessTable;
+    let scan = table
+        .scan(&ownership)
+        .expect("the process scan should succeed");
+    assert!(
+        scan.unverified.contains(&stranger.id()),
+        "the stranger is labelled but unverified: {scan:?}"
+    );
+    assert!(
+        !scan.owned.contains(&stranger.id()),
+        "the stranger must never be treated as owned: {scan:?}"
+    );
+    // Terminating the verified set leaves the stranger untouched.
+    table.terminate(&scan.owned, Duration::from_millis(50));
+    assert!(
+        stranger
+            .try_wait()
+            .expect("the stranger is inspectable")
+            .is_none(),
+        "the unrelated process must be left alone"
+    );
+    // The stranger keeps the slot from being certified clean until it is gone.
+    let recheck = table.scan(&ownership).expect("the rescan should succeed");
+    assert!(
+        !recheck.unverified.is_empty(),
+        "an unverified stranger must keep the slot from being reused: {recheck:?}"
+    );
+    drop(stranger.kill());
+    drop(stranger.wait());
+}

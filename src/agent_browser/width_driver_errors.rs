@@ -341,7 +341,7 @@ fn gated_adapter(
         AgentBrowserConfig::new(std::path::PathBuf::from("/usr/bin/agent-browser"), scratch),
         runner,
         super::super::Support {
-            processes: Arc::new(super::super::cleanup::SystemProcessTable),
+            processes: Arc::new(super::super::ownership::SystemProcessTable),
             directories: Arc::new(super::super::fs::SystemDirectoryOps),
             clock: Arc::new(super::super::trace::SystemClock),
             admission: Arc::clone(gate) as Arc<dyn super::super::admission::Admission>,

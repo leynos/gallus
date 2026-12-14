@@ -41,6 +41,38 @@ decided:
    environment. PyO3 never enters the core library's dependency graph, and no
    Java, JSON, process handle, or browser type crosses the domain boundary.
 
+## Amendment (2026-12-14): ownership is verified, not attributed
+
+Item 3 above says each case owns one session, namespace, home, daemon, and
+browser tree. It did not say how that ownership is proven at teardown, and the
+first implementation proved it wrongly: it treated any process whose command
+line contained the namespace as owned and killed it. Inspection of the pinned
+agent-browser 0.45.0 revision and of live `/proc` entries shows why that is
+unsound in both directions.
+
+- The Rust CLI spawns its Node daemon with `pre_exec { libc::setsid() }` and
+  `DETACHED_PROCESS` on Windows. The daemon, Chrome, and Chrome's crashpad
+  handler therefore leave the process group the adapter creates, so group
+  teardown — the mechanism Cuprum's ADR 0021 offers where the platform supports
+  it — cannot contain this workload. A descendant that calls `setsid` is the
+  documented escape in that ADR, and agent-browser is that descendant.
+- Chrome and its crashpad handler carry the session only in their environment.
+  A command-line match alone therefore misses the real workload, so a clean
+  scan could certify a slot that still had a live browser.
+- Crashpad handlers are reparented to `systemd --user`, an unrelated process.
+  A command-line match cannot see them, and a process that merely mentions a
+  session in its arguments is not the case's to kill.
+
+The decision is unchanged in intent and stricter in evidence. A process is
+owned only when its environment contains an exact lease value: the session or
+namespace marker, or the case's home or runtime directory path. A process that
+carries only a label in its arguments is unverified: it is reported, never
+signalled, and quarantines the slot instead of being reused. A
+permission-refused or reaped `/proc` entry is not evidence either way. The
+regression the review requested pins both halves: a labelled stranger must be
+left alone, and an unverified process must block reuse rather than be counted
+as clean.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

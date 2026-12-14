@@ -14,6 +14,7 @@ mod commands;
 mod execute;
 mod fs;
 mod lease;
+mod ownership;
 mod process;
 mod protocol;
 mod rows;
@@ -41,9 +42,14 @@ use std::{
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 
 use admission::{Admission, GlobalAdmission};
-use cleanup::{ProcessTable, SystemProcessTable};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
+/// Verified ownership of a case's process tree.
+///
+/// Exported so evidence lanes can verify a closed case left nothing behind
+/// using exactly the rule the adapter applies at teardown.
+pub use ownership::{CaseOwnership, OwnershipScan, scan_owned_processes};
+use ownership::{ProcessTable, SystemProcessTable};
 use process::{ProcessRunner, SystemRunner};
 use trace::{Clock, SystemClock, failure_category, outcome_category};
 

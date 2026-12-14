@@ -13,9 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
 use gallus::{
-    agent_browser::{AgentBrowserAdapter, AgentBrowserConfig},
+    agent_browser::{AgentBrowserAdapter, AgentBrowserConfig, CaseOwnership, scan_owned_processes},
     case::{CaseRequest, CaseResult, CaseStatus, Dpr, Scenario, Selector, Url, Viewport, check},
     contract::Contract,
 };
@@ -255,51 +254,17 @@ fn assert_missing_marker(adapter: &AgentBrowserAdapter, server: &FixtureServer) 
 
 fn assert_no_survivors(sessions: &[String]) {
     for name in sessions {
-        let processes = survivors(name).expect("process inspection must be available");
+        // The verification uses the same evidence the adapter does: the
+        // daemon detaches into its own session and Chrome carries the session
+        // only in its environment, so a command-line match would both miss the
+        // real workload and libel an unrelated process. Paths are unnecessary
+        // here because agent-browser sets the session label as an exact
+        // environment value on every workload process.
+        let ownership = CaseOwnership::new(name, name, Vec::new());
+        let scan = scan_owned_processes(&ownership).expect("process inspection must be available");
         assert!(
-            processes.is_empty(),
-            "the owned session {name} left surviving processes: {processes:?}"
+            scan.owned.is_empty() && scan.unverified.is_empty(),
+            "the owned session {name} left processes behind: {scan:?}"
         );
     }
-}
-
-fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
-    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
-        .map_err(|error| format!("cannot open /proc: {error}"))?;
-    let own_pid = std::process::id();
-    let mut found = Vec::new();
-    for raw_entry in proc_dir
-        .entries()
-        .map_err(|error| format!("cannot list /proc: {error}"))?
-    {
-        let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let Ok(pid) = name.parse::<u32>() else {
-            continue;
-        };
-        if pid == own_pid {
-            continue;
-        }
-        let directory = match proc_dir.open_dir(&name) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
-        };
-        let command_line = match directory.read("cmdline") {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("cannot read /proc/{name}/cmdline: {error}")),
-        };
-        let owned = command_line
-            .split(|byte| *byte == 0)
-            .any(|argument| argument == namespace.as_bytes());
-        if owned {
-            found.push(pid);
-        }
-    }
-    found.sort_unstable();
-    found.dedup();
-    Ok(found)
 }

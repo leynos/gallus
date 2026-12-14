@@ -1,45 +1,19 @@
-//! Detection and termination of an owned case's surviving processes.
+//! Cleanup orchestration for one case's close, survivors, and directories.
 //!
-//! The adapter gives every case a unique namespace. After `close`, any
-//! surviving process whose command line contains that namespace is owned by the
-//! case and is terminated before the slot may be reused. The scan reads only
-//! this user's `/proc` entries; an unreadable entry is not evidence either way
-//! and is skipped. All ambient `/proc` and `kill` access is isolated here behind
-//! the injected `ProcessTable`.
+//! The scan that decides what is owned, and the signals that terminate it,
+//! live in [`super::ownership`]. This module orders the cleanup steps, keeps
+//! every step running even when an earlier one fails, and reports the first
+//! failure.
 
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
-
-use cap_std::{ambient_authority, fs::Dir};
+use std::time::{Duration, Instant};
 
 use super::{
     AgentBrowserAdapter,
     lease::Lease,
+    ownership::{CaseOwnership, OwnershipScan},
     trace::{elapsed_millis, elapsed_millis_f64, failure_category},
 };
 use crate::case::MeasurementFailure;
-
-/// The process inspection and termination operations the adapter depends on.
-pub(crate) trait ProcessTable: Send + Sync {
-    /// Returns the living processes whose command line names the namespace.
-    fn survivors(&self, namespace: &str) -> Result<Vec<u32>, String>;
-
-    /// Sends TERM to the processes, then KILL to any that survive `grace`.
-    fn terminate(&self, namespace: &str, processes: &[u32], grace: Duration);
-}
-
-/// The production process table backed by `/proc` and `kill`.
-pub(crate) struct SystemProcessTable;
-
-impl ProcessTable for SystemProcessTable {
-    fn survivors(&self, namespace: &str) -> Result<Vec<u32>, String> { survivors(namespace) }
-
-    fn terminate(&self, namespace: &str, processes: &[u32], grace: Duration) {
-        terminate(namespace, processes, grace);
-    }
-}
 
 struct CleanupEvent {
     failed: bool,
@@ -95,136 +69,108 @@ impl CleanupEvent {
     }
 }
 
-/// Returns the living processes whose command line names the namespace.
-///
-/// Ownership is decided per NUL-separated argument: a process is owned only
-/// when one whole argument equals the namespace, or equals the session name
-/// `<namespace>`. A page URL that merely contains the namespace is not owned.
-/// A `/proc` entry that vanishes between listing and reading is skipped as
-/// gone; any other inspection failure is reported.
-pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
-    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
-        .map_err(|error| format!("cannot open /proc: {error}"))?;
-    let entries = proc_dir
-        .entries()
-        .map_err(|error| format!("cannot list /proc: {error}"))?;
-    let own_pid = std::process::id();
-    let mut found = Vec::new();
-    for raw_entry in entries {
-        let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let Ok(pid) = name.parse::<u32>() else {
-            continue;
-        };
-        if pid == own_pid {
-            continue;
-        }
-        let directory = match proc_dir.open_dir(&name) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
-        };
-        let command_line = match directory.read("cmdline") {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("cannot read /proc/{name}/cmdline: {error}")),
-        };
-        if is_owned(&command_line, namespace) {
-            found.push(pid);
-        }
-    }
-    found.sort_unstable();
-    found.dedup();
-    Ok(found)
-}
-
-/// Reports whether an argument of the command line names this lease.
-fn is_owned(command_line: &[u8], namespace: &str) -> bool {
-    command_line
-        .split(|byte| *byte == 0)
-        .any(|argument| argument == namespace.as_bytes())
-}
-
-/// Sends TERM to the processes, then KILL to any that survive `grace`.
-pub(crate) fn terminate(namespace: &str, processes: &[u32], grace: Duration) {
-    for pid in processes {
-        super::termination::signal("-TERM", *pid);
-    }
-    thread::sleep(grace);
-    if let Ok(remaining) = survivors(namespace) {
-        for pid in remaining {
-            super::termination::signal("-KILL", pid);
-        }
-    }
-}
-
 impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
-        namespace: &str,
+        ownership: &CaseOwnership,
         grace: Duration,
     ) -> Option<MeasurementFailure> {
-        let processes = match self.scan_survivors(namespace) {
-            Ok(processes) => processes,
+        let scan = match self.scan_survivors(ownership) {
+            Ok(scan) => scan,
             Err(failure) => return Some(failure),
         };
-        if processes.is_empty() {
-            return None;
+        // Verified-owned processes are terminated first, whatever else the
+        // scan found, so a labelled stranger cannot strand the real workload.
+        let had_owned = !scan.owned.is_empty();
+        if had_owned {
+            self.support.processes.terminate(&scan.owned, grace);
         }
-        self.support
-            .processes
-            .terminate(namespace, &processes, grace);
-        self.remaining_survivors(namespace)
+        self.cleanup_verdict(&scan, ownership, had_owned)
     }
 
-    fn scan_survivors(&self, namespace: &str) -> Result<Vec<u32>, MeasurementFailure> {
-        self.support
-            .processes
-            .survivors(namespace)
-            .map_err(|error| {
-                metrics::counter!(
-                    "gallus.browser.survivor_scan.failures",
-                    "category" => "scan"
-                )
-                .increment(1);
-                tracing::warn!(
-                    adapter_id = self.id,
-                    category = "survivor_scan",
-                    "cannot inspect owned processes"
-                );
-                MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
-            })
+    /// Decides whether a scan leaves the slot reusable.
+    ///
+    /// Unverified processes are never signalled — a label in an argument is not
+    /// authority to kill — so their presence outranks any survivor the rescan
+    /// reports and quarantines the slot instead.
+    fn cleanup_verdict(
+        &self,
+        scan: &OwnershipScan,
+        ownership: &CaseOwnership,
+        had_owned: bool,
+    ) -> Option<MeasurementFailure> {
+        if let Some(failure) = unverified_failure(scan) {
+            return Some(failure);
+        }
+        had_owned
+            .then(|| self.remaining_survivors(ownership))
+            .flatten()
     }
 
-    fn remaining_survivors(&self, namespace: &str) -> Option<MeasurementFailure> {
-        match self.scan_survivors(namespace) {
-            Ok(remaining) => self.survivor_state(&remaining),
+    fn scan_survivors(
+        &self,
+        ownership: &CaseOwnership,
+    ) -> Result<OwnershipScan, MeasurementFailure> {
+        self.support.processes.scan(ownership).map_err(|error| {
+            metrics::counter!(
+                "gallus.browser.survivor_scan.failures",
+                "category" => "scan"
+            )
+            .increment(1);
+            tracing::warn!(
+                adapter_id = self.id,
+                category = "survivor_scan",
+                "cannot inspect owned processes"
+            );
+            MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
+        })
+    }
+
+    fn remaining_survivors(&self, ownership: &CaseOwnership) -> Option<MeasurementFailure> {
+        match self.scan_survivors(ownership) {
+            Ok(scan) => survivor_state(&scan),
             Err(failure) => Some(failure),
         }
     }
+}
 
-    fn survivor_state(&self, remaining: &[u32]) -> Option<MeasurementFailure> {
-        if remaining.is_empty() {
-            return None;
-        }
-        tracing::warn!(
-            adapter_id = self.id,
-            category = "survivor_scan",
-            survivors = remaining.len(),
-            "owned processes survived close"
-        );
-        metrics::counter!(
-            "gallus.browser.survivor_scan.failures",
-            "category" => "survivor"
-        )
-        .increment(1);
-        Some(MeasurementFailure::Cleanup(format!(
-            "{} owned processes survived close",
-            remaining.len()
-        )))
+fn survivor_state(scan: &OwnershipScan) -> Option<MeasurementFailure> {
+    if let Some(failure) = unverified_failure(scan) {
+        return Some(failure);
     }
+    if scan.owned.is_empty() {
+        return None;
+    }
+    tracing::warn!(
+        category = "survivor_scan",
+        survivors = scan.owned.len(),
+        "owned processes survived close"
+    );
+    metrics::counter!(
+        "gallus.browser.survivor_scan.failures",
+        "category" => "survivor"
+    )
+    .increment(1);
+    Some(MeasurementFailure::Cleanup(format!(
+        "{} owned processes survived close",
+        scan.owned.len()
+    )))
+}
+
+/// A cleanup failure for processes that carry only a label match.
+fn unverified_failure(scan: &OwnershipScan) -> Option<MeasurementFailure> {
+    if scan.unverified.is_empty() {
+        return None;
+    }
+    metrics::counter!(
+        "gallus.browser.survivor_scan.failures",
+        "category" => "unverified"
+    )
+    .increment(1);
+    Some(MeasurementFailure::Cleanup(format!(
+        "{} processes name the session without verifiable ownership; the slot is not reusable",
+        scan.unverified.len()
+    )))
 }
 
 impl AgentBrowserAdapter {
@@ -247,7 +193,7 @@ impl AgentBrowserAdapter {
         );
         let _cleanup_span = span.enter();
         let failure = self.compose_cleanup(lease, case_started);
-        self.emit_cleanup(lease, failure.as_ref(), started);
+        emit_cleanup(self.id, lease.generation, failure.as_ref(), started);
         failure
     }
 
@@ -258,15 +204,19 @@ impl AgentBrowserAdapter {
         // Survivor termination uses the remaining case budget as its grace, so
         // the whole cleanup stays inside the single 30-second allowance.
         let survivors = self
-            .inspect_survivors_within(&lease.namespace, self.cleanup_remaining_at(case_started));
+            .inspect_survivors_within(&lease.ownership(), self.cleanup_remaining_at(case_started));
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
         close.or(survivors).or(scratch).or(browser).or(runtime)
     }
+}
 
-    fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {
-        let event = CleanupEvent::new(failure);
-        event.emit(self.id, lease.generation, started);
-    }
+fn emit_cleanup(
+    adapter_id: u64,
+    generation: u64,
+    failure: Option<&MeasurementFailure>,
+    started: Instant,
+) {
+    CleanupEvent::new(failure).emit(adapter_id, generation, started);
 }

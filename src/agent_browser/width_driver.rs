@@ -13,6 +13,8 @@ mod errors;
 mod fake;
 #[path = "width_driver_lease.rs"]
 mod lease_tests;
+#[path = "width_driver_ownership.rs"]
+mod ownership_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
 #[path = "width_driver_table.rs"]

@@ -198,9 +198,9 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
             ],
             contract,
         )
-        statuses = sorted(result.status for result in results)
-        assert "busy" in statuses or statuses == ["passed", "passed"], (
-            f"the racing calls must either serialize or report busy: {statuses}"
+        reasons = sorted(result.reason for result in results)
+        assert "busy" in reasons or reasons == ["passed", "passed"], (
+            f"the racing calls must either serialize or report busy: reasons={reasons}"
         )
         first_result = check(first, contract, urls["control"], "pool-a-first")
         second_result = check(second, contract, urls["control"], "pool-b-second")
@@ -237,10 +237,16 @@ def run_concurrently(cases, contract):
 COLLISION_CHILD = """\
 import os
 import sys
+import tempfile
 from pathlib import Path
 import gallus
 
-collision = Path(sys.argv[1])
+# The pool's owned root is `gallus-python-<pid>-<serial>` under temp_dir, and the
+# counter starts at zero in this fresh process, so this is exactly the name the
+# pool will try to claim.
+collision = Path(tempfile.gettempdir()) / f"gallus-python-{os.getpid()}-0"
+collision.mkdir()
+(collision / "keep.txt").write_text("pre-existing", encoding="utf-8")
 
 try:
     gallus.BrowserViewPool(
@@ -252,7 +258,7 @@ except gallus.ConfigurationError:
     print("REJECTED", flush=True)
 else:
     print("ACCEPTED", flush=True)
-print("KEPT=" + str((collision / "keep.txt").read_text()), flush=True)
+print("KEPT=" + (collision / "keep.txt").read_text(), flush=True)
 """
 
 
@@ -261,24 +267,22 @@ def test_an_owned_scratch_collision_is_rejected() -> None:
     child = SCRATCH / "collision_child.py"
     child.parent.mkdir(parents=True, exist_ok=True)
     child.write_text(COLLISION_CHILD, encoding="utf-8")
-    collision = Path(tempfile.gettempdir()) / f"gallus-python-{os.getpid()}-0"
-    # The counter starts at zero in a fresh process, so this is exactly the
-    # name that child will generate.
-    shutil.rmtree(collision, ignore_errors=True)
-    collision.mkdir()
-    (collision / "keep.txt").write_text("pre-existing", encoding="utf-8")
-    try:
-        completed = subprocess.run(
-            [sys.executable, str(child), str(collision)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=os.environ.copy(),
-            check=False,
-        )
-    finally:
-        kept = (collision / "keep.txt").read_text(encoding="utf-8")
-        shutil.rmtree(collision, ignore_errors=True)
+    completed = subprocess.run(
+        [sys.executable, str(child)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=os.environ.copy(),
+        check=False,
+    )
+    kept = next(
+        (
+            line.split("=", 1)[1]
+            for line in completed.stdout.splitlines()
+            if line.startswith("KEPT=")
+        ),
+        "",
+    )
     assert "REJECTED" in completed.stdout, (
         f"a collision must be refused: {completed.stdout!r} {completed.stderr!r}"
     )

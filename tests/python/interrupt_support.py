@@ -32,6 +32,9 @@ try:
         scratch_root=os.environ["GALLUS_SCRATCH"],
     ) as pool:
         print("READY", flush=True)
+        # Printed immediately before the blocking native readiness wait, so the
+        # parent's SIGINT lands while that wait is the only work outstanding.
+        print("WAITING", flush=True)
         pool.check(
             scenario=scenario,
             contract=contract,
