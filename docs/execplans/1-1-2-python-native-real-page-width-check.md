@@ -696,15 +696,16 @@ and evidence before declaring completion.
 - [x] 2026-12-14 UTC. Actioned the CodeRabbit completeness assessment on a new
   head. Process ownership now fails closed (an unreadable environment with a
   session-named command line is `unverified`, not skipped), KILL is guarded by
-  the kernel start time so a reused PID is not signalled, the child wait and
-  stream collection share one absolute deadline, the transform guard also
-  rejects independent `scale`/`rotate`/`translate`, and a malformed rectangle
-  stays a protocol error rather than becoming a fractional width. The
-  independent survivor scan checks the environment as well as argv, the
-  correspondence readiness check consumes the reference's explicit readiness
-  evidence, the mixed isolation test now includes a genuine owned descendant,
-  and `test_width.py` is split under the 400-line limit. The proof assessment
-  returned clear.
+  the kernel start time so a reused PID is not signalled, the transform guard
+  also rejects independent `scale`/`rotate`/`translate`, and a malformed
+  rectangle stays a protocol error rather than becoming a fractional width. A
+  single absolute deadline for the child wait and stream collection was tried
+  and reverted: it regressed the timeout drain, and the existing 5-second
+  cleanup reserve already bounds the overshoot. The independent survivor scan
+  checks the environment as well as argv, the correspondence readiness check
+  consumes the reference's explicit readiness evidence, the mixed isolation
+  test now includes a genuine owned descendant, and `test_width.py` is split
+  under the 400-line limit. The proof assessment returned clear.
 
 ## Surprises & discoveries
 
