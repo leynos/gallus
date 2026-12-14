@@ -55,13 +55,15 @@ fn a_known_owned_process_is_found_and_terminated() {
         .expect("the survivor process should start");
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
-    let scan = scan_until(&table, &ownership, |scan| scan.owned.contains(&child.id()));
+    let scan = scan_until(&table, &ownership, |current| {
+        current.owned.contains(&child.id())
+    });
     table.terminate(&scan.owned, Duration::from_millis(200));
     let status = child
         .wait_timeout(Duration::from_secs(5))
         .expect("the terminated survivor should be reapable");
     assert!(status.is_some(), "the owned process must be terminated");
-    let after = scan_until(&table, &ownership, |scan| scan.owned.is_empty());
+    let after = scan_until(&table, &ownership, |current| current.owned.is_empty());
     assert!(
         after.owned.is_empty(),
         "no owned process may survive termination"
@@ -92,8 +94,8 @@ fn a_label_only_process_is_unverified_not_killed() {
         .expect("the labelled process should start");
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
-    let scan = scan_until(&table, &ownership, |scan| {
-        scan.unverified.contains(&child.id())
+    let scan = scan_until(&table, &ownership, |current| {
+        current.unverified.contains(&child.id())
     });
     assert!(
         !scan.owned.contains(&child.id()),
