@@ -28,7 +28,8 @@ impl DirectoryOps for SystemDirectoryOps {
 
 impl AgentBrowserAdapter {
     pub(super) fn remove_case(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        self.directories
+        self.support
+            .directories
             .remove(&self.config.scratch_root, &lease.name)
             .err()
             .map(|error| {
@@ -40,7 +41,8 @@ impl AgentBrowserAdapter {
     }
 
     pub(super) fn remove_browser(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        self.directories
+        self.support
+            .directories
             .remove(&self.config.browser_root, &lease.name)
             .err()
             .map(|error| {
@@ -52,7 +54,8 @@ impl AgentBrowserAdapter {
     }
 
     pub(super) fn remove_runtime(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        self.directories
+        self.support
+            .directories
             .remove(&self.config.runtime_root, &lease.runtime_name)
             .err()
             .map(|error| {

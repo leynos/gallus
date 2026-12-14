@@ -129,12 +129,18 @@ struct Slot {
     generation: u64,
 }
 
+/// Process, filesystem and clock dependencies grouped for injection.
+#[derive(Clone)]
+pub(crate) struct Support {
+    pub(crate) processes: Arc<dyn ProcessTable>,
+    pub(crate) directories: Arc<dyn DirectoryOps>,
+    pub(crate) clock: Arc<dyn Clock>,
+}
+
 /// An adapter that measures one fresh case at a time.
 pub struct AgentBrowserAdapter {
     runner: Arc<dyn ProcessRunner>,
-    processes: Arc<dyn ProcessTable>,
-    directories: Arc<dyn DirectoryOps>,
-    clock: Arc<dyn Clock>,
+    support: Support,
     config: AgentBrowserConfig,
     slot: Mutex<Slot>,
     id: u64,
@@ -163,9 +169,11 @@ impl AgentBrowserAdapter {
         Self::with_runner_and_processes(
             config,
             runner,
-            Arc::new(SystemProcessTable),
-            Arc::new(SystemDirectoryOps),
-            Arc::new(SystemClock),
+            Support {
+                processes: Arc::new(SystemProcessTable),
+                directories: Arc::new(SystemDirectoryOps),
+                clock: Arc::new(SystemClock),
+            },
         )
     }
 
@@ -174,15 +182,11 @@ impl AgentBrowserAdapter {
     pub(crate) fn with_runner_and_processes(
         config: AgentBrowserConfig,
         runner: Arc<dyn ProcessRunner>,
-        processes: Arc<dyn ProcessTable>,
-        directories: Arc<dyn DirectoryOps>,
-        clock: Arc<dyn Clock>,
+        support: Support,
     ) -> Self {
         Self {
             runner,
-            processes,
-            directories,
-            clock,
+            support,
             config,
             slot: Mutex::new(Slot::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
@@ -193,7 +197,7 @@ impl AgentBrowserAdapter {
 
 impl MeasurementPort for AgentBrowserAdapter {
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
-        let case_started = self.clock.now();
+        let case_started = self.support.clock.now();
         let process_slot = match PROCESS_SLOT.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => {

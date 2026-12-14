@@ -8,7 +8,7 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
-    super::{fs::DirectoryOps, trace::SystemClock},
+    super::{Support, fs::DirectoryOps, trace::SystemClock},
     table_tests::FakeProcessTable,
     *,
 };
@@ -63,9 +63,11 @@ fn a_failed_lease_rollback_is_reported() {
             root.path().to_path_buf(),
         ),
         runner,
-        table,
-        directories,
-        Arc::new(SystemClock),
+        Support {
+            processes: table,
+            directories,
+            clock: Arc::new(SystemClock),
+        },
     );
     let generation = 1;
     let serial = adapter.serial.load(Ordering::Relaxed);
@@ -107,9 +109,11 @@ fn a_failed_case_removal_is_a_cleanup_failure() {
             root.path().to_path_buf(),
         ),
         runner,
-        table,
-        injected,
-        Arc::new(SystemClock),
+        Support {
+            processes: table,
+            directories: injected,
+            clock: Arc::new(SystemClock),
+        },
     );
     let result = measure(&adapter);
     assert_eq!(

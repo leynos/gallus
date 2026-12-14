@@ -12,6 +12,7 @@ use wait_timeout::ChildExt;
 
 use super::{
     super::{
+        Support,
         cleanup::{ProcessTable, SystemProcessTable},
         fs::SystemDirectoryOps,
         trace::SystemClock,
@@ -108,9 +109,11 @@ fn adapter_with_table(
             root.path().to_path_buf(),
         ),
         runner,
-        table,
-        Arc::new(SystemDirectoryOps),
-        Arc::new(SystemClock),
+        Support {
+            processes: table,
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SystemClock),
+        },
     )
 }
 
@@ -197,9 +200,11 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
     let adapter = AgentBrowserAdapter::with_runner_and_processes(
         config,
         runner,
-        table,
-        Arc::new(SystemDirectoryOps),
-        Arc::new(SystemClock),
+        Support {
+            processes: table,
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SystemClock),
+        },
     );
     let result = measure(&adapter);
     assert_eq!(

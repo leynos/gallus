@@ -61,7 +61,10 @@ impl AgentBrowserAdapter {
         let base_dir = match scratch.open_dir(&name) {
             Ok(directory) => directory,
             Err(error) => {
-                let rollback = self.directories.remove(&self.config.scratch_root, &name);
+                let rollback = self
+                    .support
+                    .directories
+                    .remove(&self.config.scratch_root, &name);
                 return Err(rollback_failure(
                     format!("cannot open {name}: {error}"),
                     &name,
@@ -70,7 +73,10 @@ impl AgentBrowserAdapter {
             }
         };
         if let Err(error) = base_dir.create_dir("home") {
-            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            let rollback = self
+                .support
+                .directories
+                .remove(&self.config.scratch_root, &name);
             return Err(rollback_failure(
                 format!("cannot create the case home: {error}"),
                 &name,
@@ -79,7 +85,10 @@ impl AgentBrowserAdapter {
         }
         let browser = self.config.browser_root.join(&name);
         if let Err(error) = create_exclusive_dir(&self.config.browser_root, &name) {
-            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            let rollback = self
+                .support
+                .directories
+                .remove(&self.config.scratch_root, &name);
             return Err(rollback_failure(
                 format!("cannot create the exclusive browser directory {name}: {error}"),
                 &name,
@@ -89,12 +98,18 @@ impl AgentBrowserAdapter {
         let temp = match open_runtime_root(&self.config.runtime_root) {
             Ok(directory) => directory,
             Err(failure) => {
-                let rollback = self.directories.remove(&self.config.scratch_root, &name);
+                let rollback = self
+                    .support
+                    .directories
+                    .remove(&self.config.scratch_root, &name);
                 return Err(rollback_failure(failure.to_string(), &name, rollback));
             }
         };
         if let Err(error) = temp.create_dir(&runtime_name) {
-            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            let rollback = self
+                .support
+                .directories
+                .remove(&self.config.scratch_root, &name);
             return Err(rollback_failure(
                 format!("cannot create the exclusive socket directory {runtime_name}: {error}"),
                 &name,

@@ -155,25 +155,29 @@ impl AgentBrowserAdapter {
         if processes.is_empty() {
             return None;
         }
-        self.processes
+        self.support
+            .processes
             .terminate(namespace, &processes, self.config.survivor_grace);
         self.remaining_survivors(namespace)
     }
 
     fn scan_survivors(&self, namespace: &str) -> Result<Vec<u32>, MeasurementFailure> {
-        self.processes.survivors(namespace).map_err(|error| {
-            metrics::counter!(
-                "gallus.browser.survivor_scan.failures",
-                "category" => "scan"
-            )
-            .increment(1);
-            tracing::warn!(
-                adapter_id = self.id,
-                category = "survivor_scan",
-                "cannot inspect owned processes"
-            );
-            MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
-        })
+        self.support
+            .processes
+            .survivors(namespace)
+            .map_err(|error| {
+                metrics::counter!(
+                    "gallus.browser.survivor_scan.failures",
+                    "category" => "scan"
+                )
+                .increment(1);
+                tracing::warn!(
+                    adapter_id = self.id,
+                    category = "survivor_scan",
+                    "cannot inspect owned processes"
+                );
+                MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
+            })
     }
 
     fn remaining_survivors(&self, namespace: &str) -> Option<MeasurementFailure> {
@@ -217,7 +221,7 @@ impl AgentBrowserAdapter {
         lease: &Lease,
         case_started: Instant,
     ) -> Option<MeasurementFailure> {
-        let started = self.clock.now();
+        let started = self.support.clock.now();
         let span = tracing::info_span!(
             "agent_browser.cleanup",
             adapter_id = self.id,

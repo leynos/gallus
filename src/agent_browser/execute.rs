@@ -48,7 +48,7 @@ impl AgentBrowserAdapter {
             stdin: input,
             deadline: budget,
         };
-        let started = self.clock.now();
+        let started = self.support.clock.now();
         let span = tracing::info_span!(
             "agent_browser.batch",
             adapter_id = self.id,
