@@ -1,8 +1,9 @@
 # 1.1.2. Check a real page's width from Python
 
-Status: BLOCKED 2026-12-12. The implementation exceeded the plan's hard 8,000
-net code-line tolerance and the hosted completeness assessment is blocking;
-owner direction is required before further scope or merge. See Blockers.
+Status: IMPLEMENTING 2026-12-14. The owner authorized a budget exception on
+2026-12-14 that raises the code-line ceiling to 16,000, lifting the 8,000-line
+BLOCKED status. Remaining review findings and proof refinements are tracked in
+Blockers.
 
 ## Purpose / big picture
 
@@ -414,10 +415,93 @@ lines plus automation. Tests and module splits pushed 55 files to 56. Those
 exceptions were recorded without automatic increases. The new slice reuses the
 harness but adds a compiler, proof, two browser paths and Python. Budget 2,000
 lines for parsing and evaluation, 2,500 for adapters, 2,500 for integration and
-tests and 1,000 contingency. Stop above 8,000 code lines. Allow 600
-configuration lines plus 1,400 for lock resolution, 500 documentation lines
-plus 200 for decision records, and 600 fixture lines plus 600 for sealed data.
-These are independent proposed ceilings.
+tests and 1,000 contingency. Stop above 8,000 code lines (raised to 16,000 by
+the authorized budget exception below). Allow 600 configuration lines plus
+1,400 for lock resolution, 500 documentation lines plus 200 for decision
+records, and 600 fixture lines plus 600 for sealed data. These are independent
+proposed ceilings.
+
+### Budget exception (authorized 2026-12-14)
+
+The owner authorized raising the code-line ceiling from 8,000 to **16,000**
+with no other budget or scope change. The ceiling applies to code as defined
+below (tests, proof, scripts, Makefile, production sources and the
+development-only Java probe); the configuration, documentation, fixture and
+sealed-data ceilings are unchanged.
+
+Measured with
+`git diff --cached --numstat 14698894da8ba462363d13ee6b3634699a9f2297` on the
+complete candidate, excluding the ExecPlan:
+
+| Category                    | Additions  | Deletions | Net        |
+| --------------------------- | ---------: | --------: | ---------: |
+| Parsing and evaluation      | 3,669      | 5         | 3,664      |
+| Browser and Python adapters | 4,090      | 0         | 4,090      |
+| Integration, tests, scripts | 3,463      | 1         | 3,462      |
+| Java reference probe        | 584        | 1         | 583        |
+| **Code total**              | **11,806** | **7**     | **11,799** |
+| Configuration (incl. locks) | 1,340      | 17        | 1,323      |
+| Documentation               | 618        | 276       | 342        |
+| Fixtures, snapshots, sealed | 947        | 29        | 918        |
+| ExecPlan (excluded)         | 673        | 0         | 673        |
+
+The code total is 74% of the new 16,000 ceiling, leaving 4,201 lines of
+headroom for the remaining review repairs. The previous plan's experience,
+where a 2,700-line estimate became roughly 6,300 Rust and 730 Java lines, was a
+similar multi-path underestimate; a 2× margin over that estimate is more
+realistic than the original 8,000.
+
+How the code budget was spent:
+
+- **Parsing and evaluation (3,664).** A Logos/Chumsky compiler over the
+  admitted Galen surface with located errors (`src/contract/`, 1,847 lines
+  including the 48-line `props.rs` property suite), the width kernel
+  (`src/width.rs`, 300), the case algebra and precedence (`src/case/`, 1,520)
+  and the crate root (7). These are the slice's three distinct behaviours:
+  compile, classify, evaluate.
+- **Adapters (4,090).** The agent-browser process adapter (`src/agent_browser/`,
+  3,348, of which 1,407 lines are adapter tests) and the PyO3 extension
+  (`python/src/`, 742). The adapter owns process control, leases, protocol,
+  cleanup, quarantine and bounded telemetry; each is a documented seam
+  (`ProcessRunner`, `ProcessTable`, `DirectoryOps`).
+- **Integration, tests, scripts (3,462).** The conformance and live lanes
+  (`tests/`, 3,368), the Verus obligations (53), the three development scripts
+  (813) and the Makefile targets (136). These are the acceptance evidence the
+  plan requires: recorded oracle, live Selenium, live browser, Python,
+  correspondence and proof lanes.
+- **Java probe (583).** The development-only Selenium/Galen adapter. The
+  existing orchestrator, normalizer and validator were reused; only the
+  real-page request, probe and main were added (583 of 1,300+ Java lines).
+
+Reduction of duplication, not-invented-here (NIH) and unnecessary code:
+
+- **Shared helpers replaced near-duplicate blocks.** `exactly_one` in
+  `src/contract/lower.rs` replaced three structurally identical single-item
+  checks; `validate_exit`/`require_complete_success` in
+  `src/agent_browser/protocol.rs` hold one exit-status policy; the
+  `CleanupEvent` value merges two event helpers; `as_json`/`batch_input` and
+  `termination.rs` each have one owner used from two call sites.
+- **Parameterized tables replaced duplicated tests.** The three
+  viewport-mismatch tests, three cleanup-precedence tests, three survivor
+  cleanup tests and the duplicated width-classification tests became `rstest`
+  tables. Commits `8804425` and `69d968e` deleted more lines than they added in
+  those files (27 added / 69 deleted and 29 added / 26 deleted).
+- **The proof and tests reuse production code.** `scripts/render_width_proof.py`
+  copies the production bodies verbatim instead of restating them; the live and
+  correspondence lanes reuse the production adapter rather than re-implementing
+  a browser path; the correspondence lane runs the fixture server in-process
+  instead of spawning a second server.
+- **Established crates instead of hand-rolled code.** The parser uses Logos
+  and Chumsky, errors use `thiserror`, files use `cap-std`, subprocess bounds
+  use `wait-timeout`, JSON uses `serde_json`, telemetry uses `tracing` and
+  `metrics`, and waits use the standard library. No parser, JSON codec, error
+  enum macro or metrics registry was written by hand.
+- **Removed speculative and duplicated code during review.** The CodeScene
+  refactor commit (`e998c91`) and follow-ups reduced complexity without adding
+  behaviour; `9772b59` replaced short-circuiting cleanup with one explicit
+  eager composition; `49d74ad` and `517a871` collapsed duplicate event code. The
+  `Drop` path no longer duplicates removal; it reports a retained root and
+  leaves removal to `__exit__`/`close`.
 
 Record `base=$(git rev-parse HEAD)` immediately before approved work. Stage the
 complete candidate and use `git diff --cached --numstat "$base"` for cumulative
@@ -628,9 +712,10 @@ of the ordinary gate graph.
 2026-12-12. The implementation is not complete against this approved plan. The
 owner's direction is required before further implementation or merge.
 
-- The plan's hard tolerance is "Stop above 8,000 code lines". The hosted
-  completeness assessment measured approximately 11,799 net code lines after
-  the review remediation. No owner waiver or tolerance disposition exists.
+- The plan's original hard tolerance was "Stop above 8,000 code lines". The
+  measured code total is 11,799 net lines. The owner authorized a budget
+  exception on 2026-12-14 raising the ceiling to 16,000, recorded under
+  Tolerances. That overrun is resolved; the assessment must be refreshed.
 - The CodeRabbit completeness assessment at head
   `4bfaf1780d3586d6ae93a91ac14ec42d1e9361f6` is blocking and says "Do not merge
   yet". It reports plan gaps in scratch ownership, owned-process tracking and
