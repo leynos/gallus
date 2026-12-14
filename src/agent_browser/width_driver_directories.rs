@@ -8,7 +8,7 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
-    super::{Support, fs::DirectoryOps, trace::SystemClock},
+    super::{Support, admission::OpenAdmission, fs::DirectoryOps, trace::SystemClock},
     table_tests::FakeProcessTable,
     *,
 };
@@ -67,6 +67,7 @@ fn a_failed_lease_rollback_is_reported() {
             processes: table,
             directories,
             clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
         },
     );
     let generation = 1;
@@ -113,6 +114,7 @@ fn a_failed_case_removal_is_a_cleanup_failure() {
             processes: table,
             directories: injected,
             clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
         },
     );
     let result = measure(&adapter);

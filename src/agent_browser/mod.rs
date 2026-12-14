@@ -7,6 +7,7 @@
 //! failure quarantines the adapter so a later case cannot reuse uncertain
 //! state. JSON, process handles, and session names stay outside the domain.
 
+mod admission;
 mod cleanup;
 mod close;
 mod commands;
@@ -39,10 +40,7 @@ use std::{
 // names.
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 
-// The plan admits one active case per process, shared across pools. This
-// process-wide slot enforces that limit; a second adapter sees `Busy` rather
-// than starting a concurrent browser tree.
-static PROCESS_SLOT: Mutex<()> = Mutex::new(());
+use admission::{Admission, GlobalAdmission};
 use cleanup::{ProcessTable, SystemProcessTable};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
@@ -135,6 +133,7 @@ pub(crate) struct Support {
     pub(crate) processes: Arc<dyn ProcessTable>,
     pub(crate) directories: Arc<dyn DirectoryOps>,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) admission: Arc<dyn Admission>,
 }
 
 /// An adapter that measures one fresh case at a time.
@@ -173,6 +172,7 @@ impl AgentBrowserAdapter {
                 processes: Arc::new(SystemProcessTable),
                 directories: Arc::new(SystemDirectoryOps),
                 clock: Arc::new(SystemClock),
+                admission: Arc::new(GlobalAdmission),
             },
         )
     }
@@ -198,20 +198,13 @@ impl AgentBrowserAdapter {
 impl MeasurementPort for AgentBrowserAdapter {
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
         let case_started = self.support.clock.now();
-        let process_slot = match PROCESS_SLOT.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => {
-                return *self.busy_outcome();
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                return *self.poisoned_outcome();
-            }
+        let Some(_admission) = self.support.admission.try_acquire() else {
+            return *self.busy_outcome();
         };
         let (mut slot, generation) = match self.open_case() {
             Ok(opened) => opened,
             Err(outcome) => return *outcome,
         };
-        let _process_slot = process_slot;
         let span = tracing::info_span!("agent_browser.case", adapter_id = self.id, generation);
         let _case_span = span.enter();
         let lease = match self.acquire_lease(generation) {

@@ -22,7 +22,12 @@ use crate::{
     agent_browser::{
         AgentBrowserAdapter,
         AgentBrowserConfig,
+        Support,
+        admission::OpenAdmission,
+        cleanup::SystemProcessTable,
+        fs::SystemDirectoryOps,
         process::{ProcessOutput, ProcessRunner, ProcessSpec},
+        trace::SystemClock,
     },
     case::{
         CaseRequest,
@@ -283,12 +288,18 @@ fn eval_result(command: &[String], settings: &WellFormed, viewport_reads: &mut u
 }
 
 pub(super) fn adapter(runner: Arc<FakeRunner>, root: &TempDir) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_runner(
+    AgentBrowserAdapter::with_runner_and_processes(
         AgentBrowserConfig::new(
             PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
         runner,
+        Support {
+            processes: Arc::new(SystemProcessTable),
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
     )
 }
 

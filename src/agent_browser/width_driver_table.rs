@@ -13,6 +13,7 @@ use wait_timeout::ChildExt;
 use super::{
     super::{
         Support,
+        admission::OpenAdmission,
         cleanup::{ProcessTable, SystemProcessTable},
         fs::SystemDirectoryOps,
         trace::SystemClock,
@@ -113,6 +114,7 @@ fn adapter_with_table(
             processes: table,
             directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
         },
     )
 }
@@ -204,6 +206,7 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
             processes: table,
             directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
         },
     );
     let result = measure(&adapter);
