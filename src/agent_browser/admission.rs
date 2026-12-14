@@ -39,6 +39,40 @@ impl Admission for GlobalAdmission {
     }
 }
 
+/// A standalone gate several adapters can share, for deterministic tests.
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SharedAdmission {
+    active: std::sync::Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+struct SharedToken {
+    active: std::sync::Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+impl AdmissionToken for SharedToken {}
+
+#[cfg(test)]
+impl Drop for SharedToken {
+    fn drop(&mut self) { self.active.store(false, Ordering::Release); }
+}
+
+#[cfg(test)]
+impl Admission for SharedAdmission {
+    fn try_acquire(&self) -> Option<Box<dyn AdmissionToken>> {
+        self.active
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| {
+                Box::new(SharedToken {
+                    active: std::sync::Arc::clone(&self.active),
+                }) as Box<dyn AdmissionToken>
+            })
+    }
+}
+
 /// A gate that never excludes, for tests with independent cases.
 #[derive(Debug, Default)]
 pub(crate) struct OpenAdmission;

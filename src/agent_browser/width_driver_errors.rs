@@ -292,19 +292,12 @@ fn two_pools_share_one_process_wide_active_case() {
         release: Mutex::new(release_events),
     });
     let blocking_runner: Arc<dyn ProcessRunner> = Arc::clone(&blocking) as Arc<dyn ProcessRunner>;
-    let first = AgentBrowserAdapter::with_runner(
-        AgentBrowserConfig::new(
-            std::path::PathBuf::from("/usr/bin/agent-browser"),
-            first_root.path().to_path_buf(),
-        ),
-        blocking_runner,
-    );
-    let second = AgentBrowserAdapter::with_runner(
-        AgentBrowserConfig::new(
-            std::path::PathBuf::from("/usr/bin/agent-browser"),
-            second_root.path().to_path_buf(),
-        ),
+    let gate = Arc::new(super::super::admission::SharedAdmission::default());
+    let first = gated_adapter(first_root.path().to_path_buf(), blocking_runner, &gate);
+    let second = gated_adapter(
+        second_root.path().to_path_buf(),
         FakeRunner::new(Mode::WellFormed(well_formed())),
+        &gate,
     );
     std::thread::scope(|scope| {
         let active = scope.spawn(|| measure(&first));
@@ -320,4 +313,21 @@ fn two_pools_share_one_process_wide_active_case() {
             "a second pool must not start a concurrent browser tree"
         );
     });
+}
+
+fn gated_adapter(
+    scratch: std::path::PathBuf,
+    runner: Arc<dyn ProcessRunner>,
+    gate: &Arc<super::super::admission::SharedAdmission>,
+) -> AgentBrowserAdapter {
+    AgentBrowserAdapter::with_runner_and_processes(
+        AgentBrowserConfig::new(std::path::PathBuf::from("/usr/bin/agent-browser"), scratch),
+        runner,
+        super::super::Support {
+            processes: Arc::new(super::super::cleanup::SystemProcessTable),
+            directories: Arc::new(super::super::fs::SystemDirectoryOps),
+            clock: Arc::new(super::super::trace::SystemClock),
+            admission: Arc::clone(gate) as Arc<dyn super::super::admission::Admission>,
+        },
+    )
 }
