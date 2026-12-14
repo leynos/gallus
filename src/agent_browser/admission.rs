@@ -74,13 +74,17 @@ impl Admission for SharedAdmission {
 }
 
 /// A gate that never excludes, for tests with independent cases.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct OpenAdmission;
 
+#[cfg(test)]
 struct OpenToken;
 
+#[cfg(test)]
 impl AdmissionToken for OpenToken {}
 
+#[cfg(test)]
 impl Admission for OpenAdmission {
     fn try_acquire(&self) -> Option<Box<dyn AdmissionToken>> { Some(Box::new(OpenToken)) }
 }
