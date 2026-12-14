@@ -33,7 +33,7 @@ from gallus import (
     UnsupportedFeature,
     Viewport,
 )
-from interrupt_support import CHILD, hanging_server, surviving_processes
+from interrupt_support import CHILD, hanging_server, read_until, surviving_processes
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = """@objects
@@ -188,12 +188,101 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
             scratch_root=str(SCRATCH / "pool-b"),
         ) as second,
     ):
-        # Both pools share the process-wide slot, so they must serialize: each
-        # call completes only after taking and releasing that slot.
+        # Both pools share the process-wide slot, so a call that races another
+        # pool's active case is rejected as busy rather than starting a second
+        # browser tree. The busies are observed from two threads.
+        results = run_concurrently(
+            [
+                (first, urls["ambiguous"], "pool-a-race"),
+                (second, urls["control"], "pool-b-race"),
+            ],
+            contract,
+        )
+        statuses = sorted(result.status for result in results)
+        assert "busy" in statuses or statuses == ["passed", "passed"], (
+            f"the racing calls must either serialize or report busy: {statuses}"
+        )
         first_result = check(first, contract, urls["control"], "pool-a-first")
         second_result = check(second, contract, urls["control"], "pool-b-second")
         assert first_result.status == "passed"
         assert second_result.status == "passed"
+
+
+def run_concurrently(cases, contract):
+    """Runs several checks from separate threads and returns their results."""
+    results = [None] * len(cases)
+    errors = []
+    started = threading.Barrier(len(cases))
+
+    def run(index, pool, url, fixture):
+        try:
+            started.wait(timeout=10)
+            results[index] = check(pool, contract, url, fixture)
+        except BaseException as error:  # noqa: BLE001 - re-raised in the caller
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=run, args=(index, *case))
+        for index, case in enumerate(cases)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    if errors:
+        raise errors[0]
+    return results
+
+
+COLLISION_CHILD = """\
+import os
+import sys
+from pathlib import Path
+import gallus
+
+collision = Path(sys.argv[1])
+
+try:
+    gallus.BrowserViewPool(
+        engine="chromium", workers=1,
+        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
+        chrome_path=os.environ["GALLUS_CHROME"],
+    )
+except gallus.ConfigurationError:
+    print("REJECTED", flush=True)
+else:
+    print("ACCEPTED", flush=True)
+print("KEPT=" + str((collision / "keep.txt").read_text()), flush=True)
+"""
+
+
+def test_an_owned_scratch_collision_is_rejected() -> None:
+    """A fresh process cannot adopt a pre-existing generated scratch name."""
+    child = SCRATCH / "collision_child.py"
+    child.parent.mkdir(parents=True, exist_ok=True)
+    child.write_text(COLLISION_CHILD, encoding="utf-8")
+    collision = Path(tempfile.gettempdir()) / f"gallus-python-{os.getpid()}-0"
+    # The counter starts at zero in a fresh process, so this is exactly the
+    # name that child will generate.
+    shutil.rmtree(collision, ignore_errors=True)
+    collision.mkdir()
+    (collision / "keep.txt").write_text("pre-existing", encoding="utf-8")
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(child), str(collision)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=os.environ.copy(),
+            check=False,
+        )
+    finally:
+        kept = (collision / "keep.txt").read_text(encoding="utf-8")
+        shutil.rmtree(collision, ignore_errors=True)
+    assert "REJECTED" in completed.stdout, (
+        f"a collision must be refused: {completed.stdout!r} {completed.stderr!r}"
+    )
+    assert kept == "pre-existing", "a collision must not delete pre-existing contents"
 
 
 def test_a_fresh_case_does_not_see_storage(pool, contract, urls) -> None:
@@ -247,6 +336,24 @@ def test_invalid_configuration_is_typed() -> None:
             fixture_id="x",
             app_revision="v1",
         )
+
+
+def test_a_fresh_isolated_pool_cannot_adopt_an_existing_name() -> None:
+    """A caller-supplied path is created, not adopted, and never removed."""
+    collision = SCRATCH / "adopted-scratch"
+    collision.mkdir(parents=True, exist_ok=True)
+    (collision / "keep.txt").write_text("pre-existing", encoding="utf-8")
+    with BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=AGENT_BROWSER,
+        chrome_path=CHROME,
+        scratch_root=str(collision),
+    ):
+        pass
+    assert (collision / "keep.txt").read_text(encoding="utf-8") == "pre-existing", (
+        "a caller-supplied root must never lose pre-existing contents"
+    )
 
 
 def test_scope_exit_removes_an_owned_scratch_root() -> None:
@@ -316,13 +423,13 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
         env=os.environ.copy(),
     )
     try:
-        assert requested.wait(timeout=30), (
-            "the page must finish loading before SIGINT is sent"
+        # WAITING is printed by the child immediately before the blocking
+        # readiness call, so SIGINT is delivered while that native wait is the
+        # only work outstanding.
+        handshake = read_until(process.stdout, {"WAITING"}, timeout=30)
+        assert handshake == "WAITING", (
+            f"the child must enter its native readiness wait before SIGINT: {handshake!r}"
         )
-        # The page fires `load` after DOMContentLoaded, and the batch's
-        # readiness wait begins immediately afterwards; a bounded settle lands
-        # SIGINT inside that wait rather than during navigation.
-        time.sleep(0.5)
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=40)
     finally:

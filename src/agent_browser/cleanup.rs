@@ -96,6 +96,12 @@ impl CleanupEvent {
 }
 
 /// Returns the living processes whose command line names the namespace.
+///
+/// Ownership is decided per NUL-separated argument: a process is owned only
+/// when one whole argument equals the namespace, or equals the session name
+/// `<namespace>`. A page URL that merely contains the namespace is not owned.
+/// A `/proc` entry that vanishes between listing and reading is skipped as
+/// gone; any other inspection failure is reported.
 pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
         .map_err(|error| format!("cannot open /proc: {error}"))?;
@@ -103,9 +109,9 @@ pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
         .entries()
         .map_err(|error| format!("cannot list /proc: {error}"))?;
     let own_pid = std::process::id();
-    let needle = namespace.as_bytes();
     let mut found = Vec::new();
-    for entry in entries.flatten() {
+    for raw_entry in entries {
+        let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -115,22 +121,30 @@ pub(crate) fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
         if pid == own_pid {
             continue;
         }
-        let Ok(directory) = proc_dir.open_dir(&name) else {
-            continue;
+        let directory = match proc_dir.open_dir(&name) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
         };
-        let Ok(command_line) = directory.read("cmdline") else {
-            continue;
+        let command_line = match directory.read("cmdline") {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("cannot read /proc/{name}/cmdline: {error}")),
         };
-        if command_line
-            .windows(needle.len())
-            .any(|window| window == needle)
-        {
+        if is_owned(&command_line, namespace) {
             found.push(pid);
         }
     }
     found.sort_unstable();
     found.dedup();
     Ok(found)
+}
+
+/// Reports whether an argument of the command line names this lease.
+fn is_owned(command_line: &[u8], namespace: &str) -> bool {
+    command_line
+        .split(|byte| *byte == 0)
+        .any(|argument| argument == namespace.as_bytes())
 }
 
 /// Sends TERM to the processes, then KILL to any that survive `grace`.
@@ -147,7 +161,11 @@ pub(crate) fn terminate(namespace: &str, processes: &[u32], grace: Duration) {
 }
 
 impl AgentBrowserAdapter {
-    pub(super) fn inspect_survivors(&self, namespace: &str) -> Option<MeasurementFailure> {
+    fn inspect_survivors_within(
+        &self,
+        namespace: &str,
+        grace: Duration,
+    ) -> Option<MeasurementFailure> {
         let processes = match self.scan_survivors(namespace) {
             Ok(processes) => processes,
             Err(failure) => return Some(failure),
@@ -157,7 +175,7 @@ impl AgentBrowserAdapter {
         }
         self.support
             .processes
-            .terminate(namespace, &processes, self.config.survivor_grace);
+            .terminate(namespace, &processes, grace);
         self.remaining_survivors(namespace)
     }
 
@@ -237,7 +255,10 @@ impl AgentBrowserAdapter {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories.
         let close = self.close_session(lease, self.cleanup_remaining_at(case_started));
-        let survivors = self.inspect_survivors(&lease.namespace);
+        // Survivor termination uses the remaining case budget as its grace, so
+        // the whole cleanup stays inside the single 30-second allowance.
+        let survivors = self
+            .inspect_survivors_within(&lease.namespace, self.cleanup_remaining_at(case_started));
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);

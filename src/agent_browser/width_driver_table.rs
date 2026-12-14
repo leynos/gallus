@@ -123,20 +123,17 @@ fn adapter_with_table(
 #[case(
     vec![Ok(vec![42]), Ok(Vec::new())],
     CaseStatus::Passed,
-    "passed",
-    vec![(vec![42], Duration::from_millis(200))]
+    "passed"
 )]
 #[case(
     vec![Ok(vec![42]), Ok(vec![42])],
     CaseStatus::Error,
-    "cleanup",
-    vec![(vec![42], Duration::from_millis(200))]
+    "cleanup"
 )]
 fn survivor_scans_drive_cleanup(
     #[case] scans: Vec<Result<Vec<u32>, String>>,
     #[case] status: CaseStatus,
     #[case] reason: &str,
-    #[case] terminated: Vec<(Vec<u32>, Duration)>,
 ) {
     let root = TempDir::new().expect("the scratch root should exist");
     let table = Arc::new(FakeProcessTable::new(scans));
@@ -153,10 +150,22 @@ fn survivor_scans_drive_cleanup(
         reason,
         "the primary reason must reflect the survivor scan"
     );
+    let terminated = table.terminated();
     assert_eq!(
-        table.terminated(),
-        terminated,
-        "the injected process table must receive every survivor set"
+        terminated
+            .iter()
+            .map(|(pids, _)| pids.clone())
+            .collect::<Vec<_>>(),
+        vec![vec![42]],
+        "the injected process table must receive the survivor set"
+    );
+    // The grace is drawn from the remaining case budget, so it must be
+    // positive yet never exceed the whole-case budget.
+    assert!(
+        terminated
+            .iter()
+            .all(|(_, grace)| *grace > Duration::ZERO && *grace <= Duration::from_secs(30)),
+        "the survivor grace must stay inside the case budget: {terminated:?}"
     );
 }
 
@@ -298,4 +307,27 @@ proptest! {
             "generations must increase strictly: {generations:?}"
         );
     }
+}
+
+#[test]
+fn ownership_requires_a_whole_argument() {
+    let namespace = format!("gallus-own-{}-{}", std::process::id(), line!());
+    let lookalike = format!("http://example.test/{namespace}.html");
+    let mut decoy = Command::new("/bin/sh")
+        .args(["-c", "sleep 30", lookalike.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the decoy process should start");
+    let table = SystemProcessTable;
+    let found = table
+        .survivors(&namespace)
+        .expect("the process scan should succeed");
+    assert!(
+        !found.contains(&decoy.id()),
+        "a command line that merely contains the namespace is not owned: {found:?}"
+    );
+    drop(decoy.kill());
+    drop(decoy.wait());
 }

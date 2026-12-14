@@ -81,6 +81,8 @@ pub(super) struct WellFormed {
     pub(super) sentinel: Option<String>,
     pub(super) fail_at: Option<usize>,
     pub(super) exit: Option<i32>,
+    /// Error text reported for a failing row.
+    pub(super) error_text: Option<String>,
 }
 
 impl WellFormed {
@@ -98,6 +100,7 @@ impl WellFormed {
             sentinel: None,
             fail_at: None,
             exit: None,
+            error_text: None,
         }
     }
 }
@@ -180,7 +183,8 @@ fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
     let mut viewport_reads = 0_u32;
     for (index, command) in commands.iter().enumerate() {
         if settings.fail_at == Some(index) {
-            rows.push(row(command, false, &Value::Null, Some("command failed")));
+            let text = settings.error_text.as_deref().unwrap_or("command failed");
+            rows.push(row(command, false, &Value::Null, Some(text)));
             break;
         }
         rows.push(row(

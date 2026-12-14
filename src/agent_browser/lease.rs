@@ -57,22 +57,30 @@ impl AgentBrowserAdapter {
         })?;
         let base_dir = self.open_case_dir(&identities.name)?;
         self.create_home(&base_dir, &identities.name)?;
-        create_exclusive_dir(&self.config.browser_root, name)
-            .map_err(|error| self.rollback(&identities.name, error))?;
-        let temp = open_runtime_root(&self.config.runtime_root)
-            .map_err(|failure| self.rollback(&identities.name, failure.to_string()))?;
-        temp.create_dir(&identities.runtime_name).map_err(|error| {
-            self.rollback(
+        if let Err(error) = create_exclusive_dir(&self.config.browser_root, name) {
+            return Err(self.rollback_scratch(&identities.name, error));
+        }
+        let temp = match open_runtime_root(&self.config.runtime_root) {
+            Ok(directory) => directory,
+            Err(failure) => {
+                // The browser directory is already acquired, so it must be
+                // released as well as the scratch tree.
+                return Err(self.rollback_all(&identities.name, failure.to_string()));
+            }
+        };
+        if let Err(error) = temp.create_dir(&identities.runtime_name) {
+            return Err(self.rollback_all(
                 &identities.name,
                 format!(
                     "cannot create the exclusive socket directory {}: {error}",
                     identities.runtime_name
                 ),
-            )
-        })
+            ));
+        }
+        Ok(())
     }
 
-    fn rollback(&self, name: &str, primary: String) -> MeasurementFailure {
+    fn rollback_scratch(&self, name: &str, primary: String) -> MeasurementFailure {
         let rollback = self
             .support
             .directories
@@ -80,15 +88,36 @@ impl AgentBrowserAdapter {
         rollback_failure(primary, name, rollback)
     }
 
+    /// Releases the scratch tree and the browser directory, reporting both
+    /// failures alongside the primary error.
+    fn rollback_all(&self, name: &str, primary: String) -> MeasurementFailure {
+        let scratch = self
+            .support
+            .directories
+            .remove(&self.config.scratch_root, name);
+        let browser = self
+            .support
+            .directories
+            .remove(&self.config.browser_root, name);
+        let with_scratch = rollback_failure(primary, name, scratch);
+        match browser {
+            Ok(()) => with_scratch,
+            Err(error) => MeasurementFailure::Unavailable(format!(
+                "{with_scratch}; browser rollback failed: {error}"
+            )),
+        }
+    }
+
     fn open_case_dir(&self, name: &str) -> Result<Dir, MeasurementFailure> {
         Dir::open_ambient_dir(&self.config.scratch_root, ambient_authority())
             .and_then(|root| root.open_dir(name))
-            .map_err(|error| self.rollback(name, format!("cannot open {name}: {error}")))
+            .map_err(|error| self.rollback_scratch(name, format!("cannot open {name}: {error}")))
     }
 
     fn create_home(&self, base: &Dir, name: &str) -> Result<(), MeasurementFailure> {
-        base.create_dir("home")
-            .map_err(|error| self.rollback(name, format!("cannot create the case home: {error}")))
+        base.create_dir("home").map_err(|error| {
+            self.rollback_scratch(name, format!("cannot create the case home: {error}"))
+        })
     }
 }
 

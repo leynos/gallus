@@ -60,21 +60,14 @@ pub(super) fn measurement_from_rows(
             .get(failed)
             .map_or_else(Vec::new, |row| row.command().to_vec());
         if failed_command.first().map(String::as_str) == Some("wait") {
-            let detail = rows
-                .get(failed)
-                .and_then(Row::error)
-                .unwrap_or("no readiness detail")
-                .to_owned();
-            return Err(MeasurementFailure::Readiness(detail));
+            return Err(MeasurementFailure::Readiness(
+                "the readiness marker was not visible".to_owned(),
+            ));
         }
         if failed < 4 {
-            let detail = rows
-                .get(failed)
-                .and_then(Row::error)
-                .unwrap_or("the batch failed without detail");
             let category = failed_command.first().map_or("unknown", String::as_str);
             return Err(MeasurementFailure::Transport(format!(
-                "the {category} command failed: {detail}"
+                "the {category} command failed"
             )));
         }
     }
@@ -105,12 +98,14 @@ pub(super) fn measurement_from_rows(
     if count == 0 && is_object_probe(rows, failed) {
         return Ok(absent_measurement(observed_viewport, evidence));
     }
-    let detail = rows
+    // The backend's error text is not echoed: it can contain a navigation URL
+    // or query credentials. Only the row index and its command are reported.
+    let category = rows
         .get(failed)
-        .and_then(Row::error)
-        .unwrap_or("the batch failed without detail");
+        .and_then(|row| row.command().first())
+        .map_or("unknown", String::as_str);
     Err(MeasurementFailure::Protocol(format!(
-        "the batch failed at row {failed}: {detail}"
+        "the batch failed at row {failed} ({category})"
     )))
 }
 
@@ -131,21 +126,19 @@ fn complete_measurement_with_evidence(
     let first = match rect_evidence(row(rows, 7)?) {
         Ok(values) => values,
         Err((raw, failure)) => {
-            return Err(MeasurementFailure::Capability(format!(
-                "{} (raw width {})",
-                capability_detail(&failure),
-                raw.width
-            )));
+            return Err(MeasurementFailure::FractionalWidth {
+                raw_bits: raw.width.to_bits(),
+                detail: capability_detail(&failure),
+            });
         }
     };
     let after_frames = match rect_evidence(row(rows, 9)?) {
         Ok(values) => values,
         Err((raw, failure)) => {
-            return Err(MeasurementFailure::Capability(format!(
-                "{} (raw width {})",
-                capability_detail(&failure),
-                raw.width
-            )));
+            return Err(MeasurementFailure::FractionalWidth {
+                raw_bits: raw.width.to_bits(),
+                detail: capability_detail(&failure),
+            });
         }
     };
     if !same_raw(&first.0, &after_frames.0) {

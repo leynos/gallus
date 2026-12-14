@@ -728,8 +728,10 @@ of the ordinary gate graph.
 
 ## Blockers
 
-2026-12-12. The implementation is not complete against this approved plan. The
-owner's direction is required before further implementation or merge.
+2026-12-14. Review remediation is in progress. The owner authorized the
+16,000-line budget exception, so the line overrun no longer blocks. The
+remaining review findings are being actioned; nothing is merged until the fresh
+assessments clear.
 
 - The plan's original hard tolerance was "Stop above 8,000 code lines". The
   measured code total is 11,799 net lines. The owner authorized a budget

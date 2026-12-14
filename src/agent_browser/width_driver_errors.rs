@@ -262,11 +262,28 @@ fn a_fractional_width_retains_its_raw_evidence() {
         CaseStatus::Inconclusive,
         "a fractional width is outside the integer profile"
     );
-    let detail = result.reason().detail().unwrap_or_default();
-    assert!(
-        detail.contains("720.5"),
-        "the capability detail must retain the raw width: {detail}"
+    assert_eq!(
+        result.raw_width(),
+        Some(720.5),
+        "the public result must retain the raw fractional width"
     );
+}
+
+#[test]
+fn a_backend_error_containing_a_secret_is_not_echoed() {
+    let mut settings = well_formed();
+    settings.fail_at = Some(2);
+    settings.error_text = Some(
+        "net::ERR failed for http://user:hunter2@example.test/control.html?token=secret".to_owned(),
+    );
+    let result = run(settings);
+    let detail = result.reason().detail().unwrap_or_default();
+    for secret in ["hunter2", "token=secret", "http://"] {
+        assert!(
+            !detail.contains(secret),
+            "the result must not echo {secret:?}: {detail}"
+        );
+    }
 }
 
 #[test]

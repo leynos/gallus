@@ -133,3 +133,112 @@ fn a_failed_case_removal_is_a_cleanup_failure() {
         "the removal failure must be the primary cleanup reason"
     );
 }
+
+#[test]
+fn a_runtime_root_failure_rolls_back_the_browser_directory() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runtime = TempDir::new().expect("the runtime root should exist");
+    let browser = TempDir::new().expect("the browser root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let directories = Arc::new(FakeDirectoryOps::new(Vec::new()));
+    let injected: Arc<dyn DirectoryOps> = directories.clone();
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.runtime_root = runtime.path().join("missing");
+    config.browser_root = browser.path().to_path_buf();
+    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+        config,
+        runner,
+        Support {
+            processes: table,
+            directories: injected,
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let failure = adapter
+        .lease(1)
+        .expect_err("a missing runtime root must reject the lease");
+    assert!(
+        matches!(failure, MeasurementFailure::Unavailable(_)),
+        "the runtime failure must be an unavailable runtime: {failure:?}"
+    );
+    let removals = directories.removals();
+    let browser_root = browser.path().to_path_buf();
+    assert!(
+        removals
+            .iter()
+            .any(|(removed_from, _)| removed_from == &browser_root),
+        "the browser directory must be rolled back: {removals:?}"
+    );
+}
+
+#[test]
+fn a_socket_creation_failure_rolls_back_browser_and_scratch() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runtime = TempDir::new().expect("the runtime root should exist");
+    let browser = TempDir::new().expect("the browser root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let directories = Arc::new(FakeDirectoryOps::new(Vec::new()));
+    let injected: Arc<dyn DirectoryOps> = directories.clone();
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.runtime_root = runtime.path().to_path_buf();
+    config.browser_root = browser.path().to_path_buf();
+    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+        config,
+        runner,
+        Support {
+            processes: table,
+            directories: injected,
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    // Generate the identifiers the adapter will use, then occupy the socket name.
+    let generation = 1;
+    let serial = adapter.serial.load(Ordering::Relaxed);
+    let unique = format!(
+        "{}-{}-{generation}-{serial}",
+        std::process::id(),
+        adapter.id
+    );
+    let runtime_name = format!("gallus-{unique}");
+    let temp = Dir::open_ambient_dir(runtime.path(), ambient_authority())
+        .expect("the runtime root should open");
+    temp.create_dir(&runtime_name)
+        .expect("the test should occupy the socket name");
+    let failure = adapter
+        .lease(generation)
+        .expect_err("an occupied socket directory must reject the lease");
+    assert!(
+        matches!(
+            failure,
+            MeasurementFailure::Unavailable(ref detail) if detail.contains("socket directory")
+        ),
+        "the socket collision must be an unavailable runtime: {failure:?}"
+    );
+    let removals = directories.removals();
+    let scratch_root = root.path().to_path_buf();
+    let browser_root = browser.path().to_path_buf();
+    assert!(
+        removals
+            .iter()
+            .any(|(removed_from, _)| removed_from == &scratch_root),
+        "the scratch directory must be rolled back: {removals:?}"
+    );
+    assert!(
+        removals
+            .iter()
+            .any(|(removed_from, _)| removed_from == &browser_root),
+        "the browser directory must be rolled back: {removals:?}"
+    );
+    temp.remove_dir_all(&runtime_name)
+        .expect("the test socket directory should be removable");
+}

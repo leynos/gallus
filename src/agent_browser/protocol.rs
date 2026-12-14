@@ -76,7 +76,6 @@ pub(crate) struct Row {
     command: Vec<String>,
     success: bool,
     result: Value,
-    error: Option<String>,
 }
 
 impl Row {
@@ -85,9 +84,6 @@ impl Row {
 
     /// Reports whether the command succeeded.
     pub(crate) const fn is_success(&self) -> bool { self.success }
-
-    /// Returns the error text, when the command failed.
-    pub(crate) fn error(&self) -> Option<&str> { self.error.as_deref() }
 
     /// Returns the raw result value.
     pub(crate) const fn result(&self) -> &Value { &self.result }
@@ -231,20 +227,20 @@ fn parse_row(index: usize, value: &Value, expected: &[CommandArgs]) -> Result<Ro
         .and_then(Value::as_bool)
         .ok_or_else(|| ProtocolError::Malformed(format!("row {index} has no success flag")))?;
     let result = object.get("result").cloned().unwrap_or(Value::Null);
-    let error = match object.get("error") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(text)) => Some(text.clone()),
+    // The backend's error text is validated for shape but never retained: it
+    // can contain navigation URLs or credentials, and no caller needs it.
+    match object.get("error") {
+        None | Some(Value::Null | Value::String(_)) => {}
         Some(_) => {
             return Err(ProtocolError::Malformed(format!(
                 "row {index} has a non-string error"
             )));
         }
-    };
+    }
     Ok(Row {
         command,
         success,
         result,
-        error,
     })
 }
 

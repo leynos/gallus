@@ -42,7 +42,13 @@ fn outcome_case(request: &CaseRequest<'_>, outcome: &MeasurementOutcome) -> Case
     if let Some(measurement) = &outcome.measurement {
         return measured_case(request, measurement, failures);
     }
-    missing_case(request, failures, outcome.evidence.as_ref())
+    let mut result = missing_case(request, failures, outcome.evidence.as_ref());
+    // A fractional reading is still typed evidence: surface the raw subpixel
+    // width even though no integer measurement could be constructed.
+    if let Some(MeasurementFailure::FractionalWidth { raw_bits, .. }) = &outcome.failure {
+        result.raw_width = Some(f64::from_bits(*raw_bits));
+    }
+    result
 }
 
 fn measured_case(
@@ -199,6 +205,10 @@ fn failure_status(failure: &MeasurementFailure) -> (CaseStatus, CaseReason) {
         MeasurementFailure::Capability(detail) => (
             CaseStatus::Inconclusive,
             CaseReason::Capability(detail.clone()),
+        ),
+        MeasurementFailure::FractionalWidth { raw_bits, detail } => (
+            CaseStatus::Inconclusive,
+            CaseReason::FractionalWidth(format!("{} ({detail})", f64::from_bits(*raw_bits))),
         ),
     }
 }

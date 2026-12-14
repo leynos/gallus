@@ -61,6 +61,13 @@ SPEC_CLASSIFY = """    pub const fn classify(self, measured: CssPixels) -> (verd
                     measured.spec_value() > self.spec_upper()
                     && (excess as int) == (measured.spec_value() as int) - (self.spec_upper() as int),
             },
+            // The Inside verdict is equivalent to the model predicate, so the
+            // shipped classifier and the independent interval model cannot
+            // drift apart.
+            matches!(verdict, WidthVerdict::Inside)
+                <==> inclusive_upper_holds(
+                    self.spec_lower(), self.spec_upper(), measured.spec_value(),
+                ),
     {"""
 
 REPLACEMENTS = [

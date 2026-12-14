@@ -266,33 +266,40 @@ fn assert_no_survivors(sessions: &[String]) {
 fn survivors(namespace: &str) -> Result<Vec<u32>, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
         .map_err(|error| format!("cannot open /proc: {error}"))?;
-    let entries = proc_dir
-        .entries()
-        .map_err(|error| format!("cannot list /proc: {error}"))?;
-    let needle = namespace.as_bytes();
+    let own_pid = std::process::id();
     let mut found = Vec::new();
-    for entry in entries.flatten() {
+    for raw_entry in proc_dir
+        .entries()
+        .map_err(|error| format!("cannot list /proc: {error}"))?
+    {
+        let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
         let Ok(pid) = name.parse::<u32>() else {
             continue;
         };
-        if pid == std::process::id() {
+        if pid == own_pid {
             continue;
         }
-        let Ok(directory) = proc_dir.open_dir(&name) else {
-            continue;
+        let directory = match proc_dir.open_dir(&name) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
         };
-        let Ok(command_line) = directory.read("cmdline") else {
-            continue;
+        let command_line = match directory.read("cmdline") {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("cannot read /proc/{name}/cmdline: {error}")),
         };
-        if command_line
-            .windows(needle.len())
-            .any(|window| window == needle)
-        {
+        let owned = command_line
+            .split(|byte| *byte == 0)
+            .any(|argument| argument == namespace.as_bytes());
+        if owned {
             found.push(pid);
         }
     }
+    found.sort_unstable();
+    found.dedup();
     Ok(found)
 }

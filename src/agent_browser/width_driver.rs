@@ -232,8 +232,8 @@ fn fractional_geometry_is_inconclusive() {
     );
     assert_eq!(
         result.reason().name(),
-        "capability",
-        "fractional geometry is a capability limit"
+        "fractional_width",
+        "fractional geometry must be named as such"
     );
 }
 

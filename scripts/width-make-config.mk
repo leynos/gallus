@@ -1,4 +1,4 @@
-# Shared width and tool configuration for the repository Makefile.
+# Shared tool, build and width configuration for the repository Makefile.
 #
 # The Makefile keeps the target graph; this fragment holds the tool paths,
 # flag routes and pinned versions so the target list stays readable.
@@ -6,6 +6,18 @@
 # YAML, workflow and shell lint tools are provisioned by the shared
 # install-yaml-lint action in CI and may come from any package manager
 # locally. Each target names the missing tool and how to install it.
+USER_WHITAKER := $(HOME)/.local/bin/whitaker
+USER_BIN_PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(HOME)/.bun/bin
+CARGO ?= cargo
+BUILD_JOBS ?=
+BUILD_TOOLS_PREFIX ?= $(HOME)/.local
+BUILD_TOOLS_PATH = $(BUILD_TOOLS_PREFIX)/bin:$$PATH
+# Capability checks report what the machine has; they never install anything.
+# Each is overridable so a caller with an equivalent environment can replace it
+# without editing the target graph.
+CHECK_BUILD_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh
+CHECK_RUST_TOOLCHAIN ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --toolchain-only
+CHECK_COVERAGE_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --coverage-only
 YAMLLINT ?= yamllint
 ACTIONLINT ?= actionlint
 SHELLCHECK ?= shellcheck

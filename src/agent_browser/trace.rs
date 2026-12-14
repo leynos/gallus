@@ -48,5 +48,6 @@ pub(super) const fn failure_category(failure: &MeasurementFailure) -> &'static s
         MeasurementFailure::Cleanup(_) => "cleanup",
         MeasurementFailure::Unstable(_) => "unstable",
         MeasurementFailure::Capability(_) => "capability",
+        MeasurementFailure::FractionalWidth { .. } => "fractional_width",
     }
 }

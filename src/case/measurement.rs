@@ -136,6 +136,15 @@ pub enum MeasurementFailure {
     /// The browser cannot supply geometry in the admitted domain.
     #[error("the measurement capability is unavailable: {0}")]
     Capability(String),
+    /// Geometry is fractional; the raw width is retained as typed evidence.
+    #[error("fractional geometry {} is outside the integer profile: {detail}", f64::from_bits(*raw_bits))]
+    FractionalWidth {
+        /// The raw subpixel width, stored as its IEEE-754 bit pattern so the
+        /// failure enum keeps a total `Eq`.
+        raw_bits: u64,
+        /// A bounded explanation.
+        detail: String,
+    },
 }
 
 /// The outcome of one measurement attempt.

@@ -98,6 +98,9 @@ final class RealPageProbe {
             establishViewport(driver, request.viewport);
             driver.get(request.url);
             waitForReady(driver, request.readySelector, request.deadlineMillis);
+            Map<String, Object> readiness = new LinkedHashMap<>();
+            readiness.put("observed", true);
+            readiness.put("selector", request.readySelector);
             awaitStableGeometry(driver, request.objectSelector);
             Map<String, Object> viewport = verifyViewport(driver, request.viewport);
             response = new LinkedHashMap<>();
@@ -106,6 +109,7 @@ final class RealPageProbe {
             response.put("runtime", runtimeIdentity());
             response.put("requested_viewport", requestedViewport(request.viewport));
             response.put("observed_viewport", viewport);
+            response.put("readiness", readiness);
             response.putAll(measure(driver, request));
         } catch (ProbeFailure problem) {
             failure = problem;

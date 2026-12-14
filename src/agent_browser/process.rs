@@ -99,7 +99,7 @@ impl ProcessRunner for SystemRunner {
                 "cannot terminate the measurement process".to_owned(),
             ));
         }
-        let (stdout, is_truncated) = collect(&receiver, &mut child)?;
+        let (stdout, is_truncated) = collect(&receiver, &mut child, spec.deadline)?;
         if let Some(detail) = wait_error {
             return Err(MeasurementFailure::Transport(format!(
                 "cannot wait for the measurement process: {detail}"
@@ -172,8 +172,11 @@ fn start_reader(
 fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
+    budget: Duration,
 ) -> Result<(Vec<u8>, bool), MeasurementFailure> {
-    let deadline = Instant::now() + COLLECT_GRACE;
+    // Collection shares one deadline with the child: stream draining must not
+    // add a separate grace on top of the phase budget.
+    let deadline = Instant::now() + budget.min(COLLECT_GRACE);
     let mut stdout = None;
     let mut stderr_truncated = false;
     for _ in 0..2 {

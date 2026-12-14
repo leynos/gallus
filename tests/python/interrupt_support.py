@@ -6,7 +6,9 @@ the interruption test stays a readable sequence of steps.
 
 from __future__ import annotations
 
+import select
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,6 +49,24 @@ except BaseException as error:
         else:
             print("SESSION_MISSING", flush=True)
 """
+
+
+def read_until(stream, markers: set[str], timeout: float) -> str:
+    """Reads lines until one matches a marker, returning that line or ""."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        readable, _, _ = select.select(
+            [stream], [], [], max(0.0, deadline - time.monotonic())
+        )
+        if not readable:
+            break
+        line = stream.readline()
+        if not line:
+            break
+        text = line.strip()
+        if text in markers:
+            return text
+    return ""
 
 
 def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str]:
