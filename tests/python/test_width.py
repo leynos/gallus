@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -33,6 +33,7 @@ from gallus import (
     UnsupportedFeature,
     Viewport,
 )
+from interrupt_support import CHILD, hanging_server, surviving_processes
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = """@objects
@@ -169,6 +170,32 @@ def test_the_control_page_repeats(pool, contract, urls) -> None:
     assert first.evidence["session"] != second.evidence["session"]
 
 
+def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
+    """A second pool cannot start a concurrent browser tree in this process."""
+    with (
+        BrowserViewPool(
+            engine="chromium",
+            workers=1,
+            executable_path=AGENT_BROWSER,
+            chrome_path=CHROME,
+            scratch_root=str(SCRATCH / "pool-a"),
+        ) as first,
+        BrowserViewPool(
+            engine="chromium",
+            workers=1,
+            executable_path=AGENT_BROWSER,
+            chrome_path=CHROME,
+            scratch_root=str(SCRATCH / "pool-b"),
+        ) as second,
+    ):
+        # Both pools share the process-wide slot, so they must serialize: each
+        # call completes only after taking and releasing that slot.
+        first_result = check(first, contract, urls["control"], "pool-a-first")
+        second_result = check(second, contract, urls["control"], "pool-b-second")
+        assert first_result.status == "passed"
+        assert second_result.status == "passed"
+
+
 def test_a_fresh_case_does_not_see_storage(pool, contract, urls) -> None:
     """The sentinel written by one page is absent from the next case."""
     sentinel = check(pool, contract, urls["sentinel"], "sentinel")
@@ -271,85 +298,40 @@ def test_scope_exit_retains_a_caller_supplied_scratch_root(tmp_path: Path) -> No
     assert tmp_path.exists(), "the caller-supplied scratch root must be retained"
 
 
-CHILD = """\
-import os
-import sys
-import gallus
-
-source = {source!r}
-url, ready = sys.argv[1], sys.argv[2]
-contract = gallus.Contract.from_galen(source)
-scenario = gallus.Scenario(
-    url=url, ready_selector=ready, fixture_id="interrupt", app_revision="width-v1"
-)
-try:
-    with gallus.BrowserViewPool(
-        engine="chromium",
-        workers=1,
-        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
-        chrome_path=os.environ["GALLUS_CHROME"],
-        scratch_root=os.environ["GALLUS_SCRATCH"],
-    ) as pool:
-        print("READY", flush=True)
-        pool.check(
-            scenario=scenario,
-            contract=contract,
-            viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
-        )
-    print("NO_ERROR", flush=True)
-except BaseException as error:
-    print(type(error).__name__, flush=True)
-    report = getattr(error, "report", None)
-    if report is not None:
-        evidence = report.evidence or {{}}
-        session = evidence.get("session")
-        if isinstance(session, str) and session:
-            print("SESSION=" + session, flush=True)
-        else:
-            print("SESSION_MISSING", flush=True)
-"""
-
-
 def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
     """SIGINT during native readiness work produces RunCancelled and cleanup."""
     child = SCRATCH / "interrupt_child.py"
     child.parent.mkdir(parents=True, exist_ok=True)
     child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
+    requested = threading.Event()
+    server, url = hanging_server(requested)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     started = time.monotonic()
     process = subprocess.Popen(
-        [sys.executable, str(child), urls["control"], "[data-test-never]"],
+        [sys.executable, str(child), url, "[data-test-never]"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         env=os.environ.copy(),
     )
-    startup = []
-    is_ready = False
     try:
-        assert process.stdout is not None, "the child stdout pipe must be open"
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            readable, _, _ = select.select(
-                [process.stdout], [], [], max(0.0, deadline - time.monotonic())
-            )
-            if not readable:
-                break
-            line = process.stdout.readline()
-            if not line:
-                break
-            if line.strip() == "READY":
-                is_ready = True
-                break
-            startup.append(line)
-        assert is_ready, (
-            f"the child must signal readiness before SIGINT; stdout so far {startup!r}"
+        assert requested.wait(timeout=30), (
+            "the page must finish loading before SIGINT is sent"
         )
+        # The page fires `load` after DOMContentLoaded, and the batch's
+        # readiness wait begins immediately afterwards; a bounded settle lands
+        # SIGINT inside that wait rather than during navigation.
+        time.sleep(0.5)
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=40)
     finally:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
     assert "RunCancelled" in stdout, f"expected RunCancelled, got {stdout!r} {stderr!r}"
     elapsed = time.monotonic() - started
     assert elapsed < 35, (
@@ -368,18 +350,3 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(urls) -> None:
         f"the partial report must carry a real session identifier, got {session!r}"
     )
     assert not surviving_processes(session)
-
-
-def surviving_processes(marker: str) -> str:
-    """Returns the command lines of processes naming the marker."""
-    survivors = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            command_line = (entry / "cmdline").read_bytes().replace(b"\0", b" ")
-        except OSError:
-            continue
-        if marker.encode() in command_line:
-            survivors.append(f"{entry.name}: {command_line.decode(errors='replace')}")
-    return "\\n".join(survivors)

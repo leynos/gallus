@@ -3,7 +3,7 @@
 //! The adapter keeps its slot and quarantine policy in `mod.rs`; this module
 //! owns command encoding, the process spec and the batch failure events.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{
     AgentBrowserAdapter,
@@ -18,14 +18,15 @@ use super::{
 use crate::case::{CaseRequest, Measurement, MeasurementFailure};
 
 impl AgentBrowserAdapter {
-    pub(super) fn execute(
+    pub(super) fn execute_at(
         &self,
         lease: &Lease,
         request: &CaseRequest<'_>,
+        started: Instant,
     ) -> Result<Measurement, MeasurementFailure> {
         let commands = commands::build(request, self.config.readiness_budget)?;
         let input = batch_input(&commands)?;
-        let output = self.run_batch(lease, input)?;
+        let output = self.run_batch(lease, input, self.measurement_remaining_at(started))?;
         let exit = output.status;
         let rows = protocol::parse(&output.stdout, &commands, exit, output.is_truncated)
             .map_err(|error| MeasurementFailure::Protocol(error.to_string()))?;
@@ -37,6 +38,7 @@ impl AgentBrowserAdapter {
         &self,
         lease: &Lease,
         input: Vec<u8>,
+        budget: Duration,
     ) -> Result<ProcessOutput, MeasurementFailure> {
         let spec = ProcessSpec {
             program: self.config.executable.clone(),
@@ -44,9 +46,9 @@ impl AgentBrowserAdapter {
             environment: environment(lease),
             working_directory: Some(lease.base.clone()),
             stdin: input,
-            deadline: self.config.measurement_budget,
+            deadline: budget,
         };
-        let started = Instant::now();
+        let started = self.clock.now();
         let span = tracing::info_span!(
             "agent_browser.batch",
             adapter_id = self.id,

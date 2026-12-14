@@ -53,7 +53,11 @@ pub(crate) fn lower(profile: Profile, page: &LocatedPage) -> Result<Contract, Co
 
 fn single_object(objects: &[LocatedObject]) -> Result<&LocatedObject, ContractError> {
     if objects.is_empty() {
-        return Err(ContractError::NoAssertions);
+        return Err(no_assertions(
+            1,
+            Span::ordered(0, 0),
+            "an object declaration",
+        ));
     }
     let mut seen = BTreeMap::new();
     for object in objects {
@@ -65,13 +69,17 @@ fn single_object(objects: &[LocatedObject]) -> Result<&LocatedObject, ContractEr
             });
         }
     }
-    exactly_one(objects, |second| {
-        unsupported(
-            second.line,
-            second.name_span,
-            "more than one object declaration",
-        )
-    })
+    exactly_one(
+        objects,
+        |second| {
+            unsupported(
+                second.line,
+                second.name_span,
+                "more than one object declaration",
+            )
+        },
+        || no_assertions(1, Span::ordered(0, 0), "an object declaration"),
+    )
 }
 
 fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
@@ -107,40 +115,54 @@ fn is_single_id(selector: &str) -> bool {
 fn exactly_one<T>(
     items: &[T],
     duplicate: impl FnOnce(&T) -> ContractError,
+    missing: impl FnOnce() -> ContractError,
 ) -> Result<&T, ContractError> {
-    if items.is_empty() {
-        return Err(ContractError::NoAssertions);
-    }
     if let Some(second) = items.get(1) {
         return Err(duplicate(second));
     }
-    items.first().ok_or(ContractError::NoAssertions)
+    items.first().ok_or_else(missing)
 }
 
 fn single_section(sections: &[LocatedSection]) -> Result<&LocatedSection, ContractError> {
-    exactly_one(sections, |second| {
-        unsupported(second.line, second.span, "more than one section")
-    })
+    exactly_one(
+        sections,
+        |second| unsupported(second.line, second.span, "more than one section"),
+        || no_assertions(1, Span::ordered(0, 0), "a named section"),
+    )
 }
 
 fn single_block(section: &LocatedSection) -> Result<&LocatedBlock, ContractError> {
-    exactly_one(&section.blocks, |second| {
-        unsupported(
-            second.line,
-            second.name_span,
-            "more than one object block in a section",
-        )
-    })
+    exactly_one(
+        &section.blocks,
+        |second| {
+            unsupported(
+                second.line,
+                second.name_span,
+                "more than one object block in a section",
+            )
+        },
+        || no_assertions(section.line, section.span, "an object block in the section"),
+    )
 }
 
 fn single_predicate(block: &LocatedBlock) -> Result<&LocatedPredicate, ContractError> {
-    exactly_one(&block.predicates, |second| {
-        unsupported(
-            second.line,
-            second.span,
-            "more than one assertion in an object block",
-        )
-    })
+    exactly_one(
+        &block.predicates,
+        |second| {
+            unsupported(
+                second.line,
+                second.span,
+                "more than one assertion in an object block",
+            )
+        },
+        || {
+            no_assertions(
+                block.line,
+                block.name_span,
+                "an assertion in the object block",
+            )
+        },
+    )
 }
 
 fn width_range(
@@ -180,6 +202,14 @@ fn width_range(
 
 const fn absolute(base: Span, range: std::ops::Range<usize>) -> Span {
     Span::ordered(base.start() + range.start, base.start() + range.end)
+}
+
+pub(crate) fn no_assertions(line: u32, span: Span, message: &str) -> ContractError {
+    ContractError::NoAssertions {
+        line,
+        span,
+        message: message.to_owned(),
+    }
 }
 
 fn unsupported(line: u32, span: Span, feature: &str) -> ContractError {

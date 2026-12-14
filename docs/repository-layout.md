@@ -46,7 +46,9 @@ compact and omits build output such as `target/`.
 │   ├── install-build-tools.sh
 │   ├── render_width_proof.py
 │   ├── serve_width_fixtures.py
-│   └── width_correspondence.py
+│   ├── width_correspondence.py
+│   ├── width_correspondence_checks.py
+│   └── width_correspondence_config.py
 ├── src/
 │   ├── agent_browser/
 │   ├── case/

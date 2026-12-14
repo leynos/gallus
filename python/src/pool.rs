@@ -198,6 +198,34 @@ fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf
     Ok(PathBuf::from(found.extract::<String>()?))
 }
 
+/// Claims a generated scratch name exclusively, refusing a pre-existing root.
+fn claim_exclusive_scratch(root: &PathBuf) -> PyResult<()> {
+    let Some(parent) = root.parent() else {
+        return Err(ConfigurationError::new_err(
+            "the scratch root has no parent",
+        ));
+    };
+    let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
+        return Err(ConfigurationError::new_err(
+            "the scratch root name is not UTF-8",
+        ));
+    };
+    Dir::create_ambient_dir_all(parent, ambient_authority()).map_err(|error| {
+        ConfigurationError::new_err(format!("cannot create {}: {error}", parent.display()))
+    })?;
+    let directory = Dir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+        ConfigurationError::new_err(format!("cannot open {}: {error}", parent.display()))
+    })?;
+    // `create_dir` fails with `AlreadyExists` rather than adopting existing
+    // contents, so a collision can never delete another process's files.
+    directory.create_dir(name).map_err(|error| {
+        ConfigurationError::new_err(format!(
+            "cannot claim the exclusive scratch root {}: {error}",
+            root.display()
+        ))
+    })
+}
+
 fn create_scratch_root(given: Option<String>) -> PyResult<(PathBuf, bool)> {
     let (root, owned) = given.map_or_else(
         || {
@@ -209,8 +237,12 @@ fn create_scratch_root(given: Option<String>) -> PyResult<(PathBuf, bool)> {
         },
         |path| (PathBuf::from(path), false),
     );
-    Dir::create_ambient_dir_all(&root, ambient_authority()).map_err(|error| {
-        ConfigurationError::new_err(format!("cannot create {}: {error}", root.display()))
-    })?;
+    if owned {
+        claim_exclusive_scratch(&root)?;
+    } else {
+        Dir::create_ambient_dir_all(&root, ambient_authority()).map_err(|error| {
+            ConfigurationError::new_err(format!("cannot create {}: {error}", root.display()))
+        })?;
+    }
     Ok((root, owned))
 }

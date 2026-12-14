@@ -262,8 +262,12 @@ fn multibyte_errors_keep_character_boundaries() {
 fn empty_selections_are_rejected(#[case] source: &str) {
     let error = rejected(source);
     assert!(
-        matches!(error, ContractError::NoAssertions),
-        "a source with no width assertion must be NoAssertions, got {error:?}"
+        matches!(error, ContractError::NoAssertions { .. }),
+        "a source with no width assertion must be located NoAssertions, got {error:?}"
+    );
+    assert!(
+        error.line().is_some_and(|line| line >= 1),
+        "the empty-selection error must carry a source line: {error:?}"
     );
 }
 

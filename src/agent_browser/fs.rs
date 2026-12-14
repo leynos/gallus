@@ -39,6 +39,18 @@ impl AgentBrowserAdapter {
             })
     }
 
+    pub(super) fn remove_browser(&self, lease: &Lease) -> Option<MeasurementFailure> {
+        self.directories
+            .remove(&self.config.browser_root, &lease.name)
+            .err()
+            .map(|error| {
+                MeasurementFailure::Cleanup(format!(
+                    "cannot remove {}: {error}",
+                    lease.browser.display()
+                ))
+            })
+    }
+
     pub(super) fn remove_runtime(&self, lease: &Lease) -> Option<MeasurementFailure> {
         self.directories
             .remove(&self.config.runtime_root, &lease.runtime_name)

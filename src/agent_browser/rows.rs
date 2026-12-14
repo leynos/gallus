@@ -72,8 +72,9 @@ pub(super) fn measurement_from_rows(
                 .get(failed)
                 .and_then(Row::error)
                 .unwrap_or("the batch failed without detail");
+            let category = failed_command.first().map_or("unknown", String::as_str);
             return Err(MeasurementFailure::Transport(format!(
-                "command {failed_command:?} failed: {detail}"
+                "the {category} command failed: {detail}"
             )));
         }
     }
@@ -98,7 +99,7 @@ pub(super) fn measurement_from_rows(
         mobile,
     };
     let Some(failed) = failure else {
-        return complete_measurement(rows, observed_viewport, evidence);
+        return complete_measurement_with_evidence(rows, observed_viewport, evidence);
     };
     let count = selection_count(rows)?;
     if count == 0 && is_object_probe(rows, failed) {
@@ -113,7 +114,7 @@ pub(super) fn measurement_from_rows(
     )))
 }
 
-fn complete_measurement(
+fn complete_measurement_with_evidence(
     rows: &[Row],
     observed_viewport: ObservedViewport,
     evidence: SessionEvidence,
@@ -127,8 +128,26 @@ fn complete_measurement(
     let displayed = row(rows, 6)?
         .boolean("visible")
         .map_err(|error| protocol_failure(&error))?;
-    let first = rect_from(row(rows, 7)?)?;
-    let after_frames = rect_from(row(rows, 9)?)?;
+    let first = match rect_evidence(row(rows, 7)?) {
+        Ok(values) => values,
+        Err((raw, failure)) => {
+            return Err(MeasurementFailure::Capability(format!(
+                "{} (raw width {})",
+                capability_detail(&failure),
+                raw.width
+            )));
+        }
+    };
+    let after_frames = match rect_evidence(row(rows, 9)?) {
+        Ok(values) => values,
+        Err((raw, failure)) => {
+            return Err(MeasurementFailure::Capability(format!(
+                "{} (raw width {})",
+                capability_detail(&failure),
+                raw.width
+            )));
+        }
+    };
     if !same_raw(&first.0, &after_frames.0) {
         return Err(MeasurementFailure::Unstable(
             "geometry changed across two animation frames".to_owned(),
@@ -140,7 +159,15 @@ fn complete_measurement(
             "the viewport changed during the measurement pass".to_owned(),
         ));
     }
-    let sentinel = row(rows, 11)?
+    let transform = row(rows, 11)?
+        .eval_string()
+        .map_err(|error| protocol_failure(&error))?;
+    if transform != "none" {
+        return Err(MeasurementFailure::Capability(format!(
+            "the object has a transform or zoom ({transform}) outside the profile"
+        )));
+    }
+    let sentinel = row(rows, 12)?
         .optional_string()
         .map_err(|error| protocol_failure(&error))?;
     Ok(Measurement {
@@ -301,6 +328,20 @@ fn rect_from(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
     Ok((raw, rect))
 }
 
+/// Like [`rect_from`], but reports unsupported geometry with the raw rectangle.
+fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), (RawRect, MeasurementFailure)> {
+    let raw = RawRect {
+        left: row.number("x").unwrap_or(f64::NAN),
+        top: row.number("y").unwrap_or(f64::NAN),
+        width: row.number("width").unwrap_or(f64::NAN),
+        height: row.number("height").unwrap_or(f64::NAN),
+    };
+    match rect_from(row) {
+        Ok(values) => Ok(values),
+        Err(failure) => Err((raw, failure)),
+    }
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the finite integral bounds below make the cast exact"
@@ -334,6 +375,13 @@ fn same_viewport(left: &ObservedViewport, right: &ViewportValues) -> bool {
         && left.dpr.total_cmp(&right.dpr).is_eq()
         && left.scroll_x.total_cmp(&right.scroll_x).is_eq()
         && left.scroll_y.total_cmp(&right.scroll_y).is_eq()
+}
+
+fn capability_detail(failure: &MeasurementFailure) -> String {
+    match failure {
+        MeasurementFailure::Capability(detail) => detail.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn protocol_failure(error: &ProtocolError) -> MeasurementFailure {

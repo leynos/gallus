@@ -340,11 +340,13 @@ Cyclopts. `render_width_proof.py` renders the Verus entry point and is run by
 `make verify-width`; `serve_width_fixtures.py` serves the committed fixtures
 and is used by the Python tests and manual checks; `width_correspondence.py`
 compares the Python and Selenium readings and is run by
-`make width-correspondence`. The correspondence script imports the locally built
-`gallus` extension, so it runs inside the project virtual environment rather
-than an isolated `uv run --script` environment; that integration exception is
-documented in the script. It starts the fixture server in-process and launches
-no external commands.
+`make width-correspondence`. The correspondence entry point imports the locally
+built `gallus` extension, so it runs inside the project virtual environment
+rather than an isolated `uv run --script` environment; that integration
+exception is documented in the script. Its source and fixture constants live in
+`width_correspondence_config.py` and its reference-evidence checks in
+`width_correspondence_checks.py`. It starts the fixture server in-process and
+launches no external commands.
 
 ## Release workflow
 

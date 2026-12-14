@@ -6,7 +6,7 @@
 //! Each accepted line keeps its byte span in the original source, and each
 //! predicate keeps its text as a lexical island for the token parser.
 
-use super::{ContractError, Span};
+use super::{ContractError, Span, lower::no_assertions};
 
 /// One non-blank source line with its indentation removed.
 #[derive(Debug, Clone)]
@@ -92,7 +92,7 @@ impl Parser {
 
     fn expect_header(&mut self) -> Result<(), ContractError> {
         let Some(line) = self.peek() else {
-            return Err(ContractError::NoAssertions);
+            return Err(no_assertions(1, Span::ordered(0, 0), "an @objects header"));
         };
         if line.indent != 0 || line.text != OBJECT_HEADER {
             return Err(syntax(line, line.text_span, "expected an @objects header"));
@@ -181,7 +181,9 @@ impl Parser {
 
     fn advance(&mut self, expectation: &str) -> Result<Line, ContractError> {
         let Some(line) = self.lines.get(self.index).cloned() else {
-            return Err(ContractError::NoAssertions);
+            let end = self.lines.last().map_or(0, |last| last.text_span.end());
+            let number = self.lines.last().map_or(1, |last| last.number);
+            return Err(no_assertions(number, Span::ordered(end, end), expectation));
         };
         self.index += 1;
         if line.text.is_empty() {

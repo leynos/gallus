@@ -65,9 +65,16 @@ pub enum ContractError {
         /// The duplicated name.
         name: String,
     },
-    /// A valid source selects no admitted assertion.
-    #[error("the source selects no width assertion")]
-    NoAssertions,
+    /// A valid source selects no admitted assertion at a located position.
+    #[error("the source selects no width assertion at line {line}: {message}")]
+    NoAssertions {
+        /// The one-based source line where the assertion was expected.
+        line: u32,
+        /// The byte span where the assertion was expected.
+        span: Span,
+        /// What the parser expected to find.
+        message: String,
+    },
     /// Galen parses reversed bounds; this profile does not evaluate them.
     #[error(
         "the width range on line {line} is reversed; the lower bound must not exceed the upper"
@@ -85,8 +92,7 @@ impl ContractError {
     ///
     /// # Returns
     ///
-    /// The one-based line, or `None` for profile, size and empty-selection
-    /// failures.
+    /// The one-based line, or `None` for profile and size failures.
     #[must_use]
     pub const fn line(&self) -> Option<u32> {
         match *self {
@@ -94,8 +100,9 @@ impl ContractError {
             | Self::UnsupportedFeature { line, .. }
             | Self::UnknownObject { line, .. }
             | Self::DuplicateObject { line, .. }
-            | Self::ReversedBounds { line, .. } => Some(line),
-            Self::UnsupportedProfile { .. } | Self::TooLarge { .. } | Self::NoAssertions => None,
+            | Self::ReversedBounds { line, .. }
+            | Self::NoAssertions { line, .. } => Some(line),
+            Self::UnsupportedProfile { .. } | Self::TooLarge { .. } => None,
         }
     }
 
@@ -103,8 +110,7 @@ impl ContractError {
     ///
     /// # Returns
     ///
-    /// The offending byte span, or `None` for profile, size and
-    /// empty-selection failures.
+    /// The offending byte span, or `None` for profile and size failures.
     #[must_use]
     pub const fn span(&self) -> Option<Span> {
         match *self {
@@ -112,8 +118,9 @@ impl ContractError {
             | Self::UnsupportedFeature { span, .. }
             | Self::UnknownObject { span, .. }
             | Self::DuplicateObject { span, .. }
-            | Self::ReversedBounds { span, .. } => Some(span),
-            Self::UnsupportedProfile { .. } | Self::TooLarge { .. } | Self::NoAssertions => None,
+            | Self::ReversedBounds { span, .. }
+            | Self::NoAssertions { span, .. } => Some(span),
+            Self::UnsupportedProfile { .. } | Self::TooLarge { .. } => None,
         }
     }
 }

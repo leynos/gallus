@@ -52,7 +52,10 @@ SPEC_CLASSIFY = """    pub const fn classify(self, measured: CssPixels) -> (verd
                     measured.spec_value() < self.spec_lower()
                     && (deficit as int) == (self.spec_lower() as int) - (measured.spec_value() as int),
                 WidthVerdict::Inside =>
-                    self.spec_lower() <= measured.spec_value()
+                    // The production verdict refines the model's independent
+                    // inclusive predicate, so the two cannot drift.
+                    inclusive_upper_holds(self.spec_lower(), self.spec_upper(), measured.spec_value())
+                    && self.spec_lower() <= measured.spec_value()
                     && measured.spec_value() <= self.spec_upper(),
                 WidthVerdict::AboveUpper { excess } =>
                     measured.spec_value() > self.spec_upper()

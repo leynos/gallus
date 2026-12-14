@@ -82,30 +82,7 @@ UI_TEST_TARGETS := $(patsubst tests/%.rs,%,$(wildcard tests/compile_*.rs))
 # exclusion is added only when a target was discovered; the `cargo test`
 # fallback cannot express it and runs them as ordinary tests.
 TEST_UI_EXCLUDE := $(if $(filter nextest run,$(TEST_CMD)),$(if $(strip $(UI_TEST_TARGETS)),-E 'not binary(compile_*)'))
-# Coverage makes the same split through the same filter. The shared CI
-# coverage action exposes no test filter and always runs workspace nextest, so
-# its caller deselects the targets in the project's nextest profile with
-# `scripts/exclude-ui-targets.sh`; the targets stay in the crate.
-COVERAGE_NEXTEST := $(if $(filter nextest run,$(TEST_CMD)),nextest)
-NIXIE ?= nixie
-# YAML, workflow and shell lint tools are provisioned by the shared
-# install-yaml-lint action in CI and may come from any package manager
-# locally. Each target names the missing tool and how to install it.
-YAMLLINT ?= yamllint
-ACTIONLINT ?= actionlint
-SHELLCHECK ?= shellcheck
-TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
-TYPOS_CONFIG_BUILDER = uv tool run --python 3.14 --from \
-	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
-	typos-config-builder
-WHITAKER ?= $(or $(shell command -v whitaker 2>/dev/null),$(wildcard $(USER_WHITAKER)),whitaker)
-UV ?= uv
-# The shared CV-005 checker is pinned by one revision, so a rule fix is a pin
-# bump and the generated project never carries its own copy of the rules.
-CV005_CONTRACTS_REF ?= 38905b4b2caec5b049438e6dc3f3f6b36c04d2df
-CV005_CONTRACTS = $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+include scripts/width-make-config.mk
 
 build: target/debug/$(TARGET) ## Build debug binary
 release: target/release/$(TARGET) ## Build release binary

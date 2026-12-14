@@ -234,3 +234,90 @@ fn a_client_dimension_change_is_unstable() {
         "a changing client width must invalidate the epoch"
     );
 }
+
+#[test]
+fn a_transformed_object_is_inconclusive() {
+    let mut settings = well_formed();
+    settings.transform = Some("matrix(1, 0, 0, 1, 0, 0)".to_owned());
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a transformed object is outside the profile"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "capability",
+        "the transform must be a capability failure"
+    );
+}
+
+#[test]
+fn a_fractional_width_retains_its_raw_evidence() {
+    let mut settings = well_formed();
+    settings.fractional_width = Some("720.5".to_owned());
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a fractional width is outside the integer profile"
+    );
+    let detail = result.reason().detail().unwrap_or_default();
+    assert!(
+        detail.contains("720.5"),
+        "the capability detail must retain the raw width: {detail}"
+    );
+}
+
+#[test]
+fn a_transport_failure_does_not_echo_the_command_arguments() {
+    let mut settings = well_formed();
+    settings.fail_at = Some(2);
+    let result = run(settings);
+    let detail = result.reason().detail().unwrap_or_default();
+    assert!(
+        !detail.contains("http://") && !detail.contains("[data-test-ready]"),
+        "a transport detail must not echo command arguments: {detail}"
+    );
+}
+
+#[test]
+fn two_pools_share_one_process_wide_active_case() {
+    let first_root = TempDir::new().expect("the first scratch root should exist");
+    let second_root = TempDir::new().expect("the second scratch root should exist");
+    let (started, started_events) = mpsc::channel();
+    let (release, release_events) = mpsc::channel();
+    let blocking = Arc::new(BlockingRunner {
+        started,
+        release: Mutex::new(release_events),
+    });
+    let blocking_runner: Arc<dyn ProcessRunner> = Arc::clone(&blocking) as Arc<dyn ProcessRunner>;
+    let first = AgentBrowserAdapter::with_runner(
+        AgentBrowserConfig::new(
+            std::path::PathBuf::from("/usr/bin/agent-browser"),
+            first_root.path().to_path_buf(),
+        ),
+        blocking_runner,
+    );
+    let second = AgentBrowserAdapter::with_runner(
+        AgentBrowserConfig::new(
+            std::path::PathBuf::from("/usr/bin/agent-browser"),
+            second_root.path().to_path_buf(),
+        ),
+        FakeRunner::new(Mode::WellFormed(well_formed())),
+    );
+    std::thread::scope(|scope| {
+        let active = scope.spawn(|| measure(&first));
+        started_events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first pool should reach the runner");
+        let contender = measure(&second);
+        release.send(()).expect("the release should be delivered");
+        active.join().expect("the active case should finish");
+        assert_eq!(
+            contender.reason().name(),
+            "busy",
+            "a second pool must not start a concurrent browser tree"
+        );
+    });
+}

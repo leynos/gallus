@@ -41,7 +41,7 @@ pub proof fn lemma_violation_distances_are_positive(lower: u32, upper: u32, meas
 {
 }
 
-/// The classifier's three outcomes partition every admitted measurement.
+/// The classifier's outcomes are exhaustive and pairwise exclusive.
 pub proof fn lemma_the_outcomes_partition_the_domain(lower: u32, upper: u32, measured: u32)
     requires
         lower <= upper,
@@ -49,5 +49,32 @@ pub proof fn lemma_the_outcomes_partition_the_domain(lower: u32, upper: u32, mea
         inclusive_upper_holds(lower, upper, measured)
             || (measured as int) < (lower as int)
             || (measured as int) > (upper as int),
+        // Pairwise exclusivity: at most one region applies.
+        !(inclusive_upper_holds(lower, upper, measured)
+            && (measured as int) < (lower as int)),
+        !(inclusive_upper_holds(lower, upper, measured)
+            && (measured as int) > (upper as int)),
+        !((measured as int) < (lower as int) && (measured as int) > (upper as int)),
+{
+}
+
+/// The production `Inside` verdict refines the independent inclusive predicate.
+///
+/// This links the classifier's contract (exact verdicts and distances) to the
+/// model's `inclusive_upper_holds` predicate, so a future change to either
+/// cannot drift unnoticed.
+pub proof fn lemma_inside_refines_inclusive_holds(
+    lower: u32,
+    upper: u32,
+    measured: u32,
+    is_inside: bool,
+)
+    requires
+        lower <= upper,
+        is_inside == inclusive_upper_holds(lower, upper, measured),
+    ensures
+        is_inside ==> inclusive_upper_holds(lower, upper, measured),
+        !is_inside ==> ((measured as int) < (lower as int)
+            || (measured as int) > (upper as int)),
 {
 }

@@ -7,6 +7,18 @@ use std::time::Instant;
 
 use crate::case::{MeasurementFailure, MeasurementOutcome};
 
+/// A narrow monotonic clock so tests can control durations and deadlines.
+pub(crate) trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
+
+/// The production clock.
+pub(crate) struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant { Instant::now() }
+}
+
 pub(super) fn elapsed_millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

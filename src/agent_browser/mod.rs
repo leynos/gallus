@@ -30,7 +30,7 @@ use std::{
         TryLockError,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // Adapters can be constructed concurrently in tests, so a process-wide
@@ -38,11 +38,16 @@ use std::{
 // no domain state; the value is used only in generated session and directory
 // names.
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
+
+// The plan admits one active case per process, shared across pools. This
+// process-wide slot enforces that limit; a second adapter sees `Busy` rather
+// than starting a concurrent browser tree.
+static PROCESS_SLOT: Mutex<()> = Mutex::new(());
 use cleanup::{ProcessTable, SystemProcessTable};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
 use process::{ProcessRunner, SystemRunner};
-use trace::{failure_category, outcome_category};
+use trace::{Clock, SystemClock, failure_category, outcome_category};
 
 use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
 
@@ -57,9 +62,11 @@ pub struct AgentBrowserConfig {
     pub scratch_root: PathBuf,
     /// The root under which each case gets a short runtime and socket directory.
     pub runtime_root: PathBuf,
-    /// The measurement deadline, including readiness.
-    pub measurement_budget: Duration,
-    /// The cleanup deadline.
+    /// The root under which the dynamically provisioned browser is installed.
+    pub browser_root: PathBuf,
+    /// The whole-case deadline, including cleanup.
+    pub case_budget: Duration,
+    /// The part of `case_budget` reserved for cleanup.
     pub cleanup_budget: Duration,
     /// The grace between TERM and KILL for owned survivors.
     pub survivor_grace: Duration,
@@ -78,11 +85,12 @@ impl AgentBrowserConfig {
     /// # Returns
     ///
     /// A configuration with the system temporary directory as its runtime root,
-    /// a 25-second measurement budget, a 5-second cleanup budget, a 200 ms
-    /// survivor grace, a 15-second readiness budget, no pinned browser, and no
-    /// browser launch. This constructor is the single ambient composition
-    /// point: callers that need isolation set `runtime_root` explicitly after
-    /// construction.
+    /// a `gallus-browsers` directory under it as its browser root, a 30-second
+    /// whole-case budget of which 5 seconds are reserved for
+    /// cleanup, a 200 ms survivor grace, a 15-second readiness budget, no
+    /// pinned browser, and no browser launch. This constructor is the single
+    /// ambient composition point: callers that need isolation set
+    /// `runtime_root` explicitly after construction.
     #[must_use]
     pub fn new(executable: PathBuf, scratch_root: PathBuf) -> Self {
         Self {
@@ -90,7 +98,8 @@ impl AgentBrowserConfig {
             chrome: None,
             scratch_root,
             runtime_root: std::env::temp_dir(),
-            measurement_budget: Duration::from_secs(25),
+            browser_root: std::env::temp_dir().join("gallus-browsers"),
+            case_budget: Duration::from_secs(30),
             cleanup_budget: Duration::from_secs(5),
             survivor_grace: Duration::from_millis(200),
             readiness_budget: Duration::from_secs(15),
@@ -125,6 +134,7 @@ pub struct AgentBrowserAdapter {
     runner: Arc<dyn ProcessRunner>,
     processes: Arc<dyn ProcessTable>,
     directories: Arc<dyn DirectoryOps>,
+    clock: Arc<dyn Clock>,
     config: AgentBrowserConfig,
     slot: Mutex<Slot>,
     id: u64,
@@ -155,6 +165,7 @@ impl AgentBrowserAdapter {
             runner,
             Arc::new(SystemProcessTable),
             Arc::new(SystemDirectoryOps),
+            Arc::new(SystemClock),
         )
     }
 
@@ -165,11 +176,13 @@ impl AgentBrowserAdapter {
         runner: Arc<dyn ProcessRunner>,
         processes: Arc<dyn ProcessTable>,
         directories: Arc<dyn DirectoryOps>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             runner,
             processes,
             directories,
+            clock,
             config,
             slot: Mutex::new(Slot::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
@@ -180,19 +193,29 @@ impl AgentBrowserAdapter {
 
 impl MeasurementPort for AgentBrowserAdapter {
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
-        let case_started = std::time::Instant::now();
+        let case_started = self.clock.now();
+        let process_slot = match PROCESS_SLOT.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => {
+                return *self.busy_outcome();
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                return *self.poisoned_outcome();
+            }
+        };
         let (mut slot, generation) = match self.open_case() {
             Ok(opened) => opened,
             Err(outcome) => return *outcome,
         };
+        let _process_slot = process_slot;
         let span = tracing::info_span!("agent_browser.case", adapter_id = self.id, generation);
         let _case_span = span.enter();
         let lease = match self.acquire_lease(generation) {
             Ok(lease) => lease,
             Err(outcome) => return *outcome,
         };
-        let measured = self.execute(&lease, request);
-        let cleanup = self.cleanup(&lease);
+        let measured = self.execute_at(&lease, request, case_started);
+        let cleanup = self.cleanup_at(&lease, case_started);
         let outcome = rows::assemble(measured, cleanup, &lease);
         self.record_quarantine(&mut slot, &outcome, generation);
         metrics::counter!(
@@ -260,6 +283,13 @@ impl AgentBrowserAdapter {
         Err(Box::new(rows::failure_outcome(
             MeasurementFailure::Quarantined(reason.clone()),
         )))
+    }
+
+    pub(super) fn measurement_remaining_at(&self, started: Instant) -> Duration {
+        self.config
+            .case_budget
+            .saturating_sub(started.elapsed())
+            .saturating_sub(self.config.cleanup_budget)
     }
 
     fn acquire_lease(&self, generation: u64) -> Result<Lease, Box<MeasurementOutcome>> {

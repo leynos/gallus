@@ -53,7 +53,7 @@ mod dimension;
 mod error;
 mod ir;
 mod lexer;
-mod lower;
+pub(crate) mod lower;
 mod page;
 #[cfg(test)]
 mod props;

@@ -642,6 +642,16 @@ and evidence before declaring completion.
   adapter property tests together with bounded tracing and metrics. The final
   counts are 226 Rust tests and 12 Python tests, with all deterministic gates
   green.
+- [x] 2026-12-14 UTC. Owner authorized the 16,000-line budget exception
+  (recorded under Tolerances). Implementation of the remaining review findings
+  is in progress: process-wide single-case admission, a whole-case 30 s budget
+  with a 5 s cleanup reserve, located empty-selection errors, rollback for
+  every partial lease, an injected browser root and clock, transform/zoom
+  rejection, retained raw fractional evidence, argument-free transport details,
+  a native readiness handshake in the SIGINT test, a two-pool contention test,
+  stronger correspondence checks, the proof refinement and pairwise-exclusivity
+  lemmas, and 400-line splits of the Makefile and correspondence script.
+  Verification is pending the shared compiler queue.
 
 ## Surprises & discoveries
 

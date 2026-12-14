@@ -17,6 +17,15 @@ const TWO_FRAMES_SCRIPT: &str = "(async () => { await new Promise((resolve) => \
                                  requestAnimationFrame(resolve)); await new Promise((resolve) => \
                                  requestAnimationFrame(resolve)); return true; })()";
 const STORAGE_SCRIPT: &str = "localStorage.getItem('gallus-sentinel')";
+/// A transformed element is outside this profile; a non-`none` value cannot pass.
+const TRANSFORM_SCRIPT: &str = concat!(
+    "(function (selector) { const element = document.querySelector(selector);",
+    " const style = getComputedStyle(element);",
+    " const transformed = style.transform && style.transform !== 'none'",
+    " ? style.transform : '';",
+    " const zoomed = style.zoom && style.zoom !== '1' ? 'zoom:' + style.zoom : '';",
+    " return transformed || zoomed || 'none'; })"
+);
 
 pub(super) fn build(
     request: &CaseRequest<'_>,
@@ -49,6 +58,13 @@ pub(super) fn build(
         command(&["eval", TWO_FRAMES_SCRIPT])?,
         command(&["get", "box", request.contract.selector().as_str()])?,
         command(&["eval", VIEWPORT_SCRIPT])?,
+        command(&[
+            "eval",
+            &format!(
+                "({TRANSFORM_SCRIPT})({})",
+                serde_json::Value::from(request.contract.selector().as_str())
+            ),
+        ])?,
         command(&["eval", STORAGE_SCRIPT])?,
     ];
     Ok(commands)

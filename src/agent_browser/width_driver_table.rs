@@ -14,6 +14,7 @@ use super::{
     super::{
         cleanup::{ProcessTable, SystemProcessTable},
         fs::SystemDirectoryOps,
+        trace::SystemClock,
     },
     *,
 };
@@ -109,6 +110,7 @@ fn adapter_with_table(
         runner,
         table,
         Arc::new(SystemDirectoryOps),
+        Arc::new(SystemClock),
     )
 }
 
@@ -197,6 +199,7 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
         runner,
         table,
         Arc::new(SystemDirectoryOps),
+        Arc::new(SystemClock),
     );
     let result = measure(&adapter);
     assert_eq!(

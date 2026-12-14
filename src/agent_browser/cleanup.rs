@@ -206,27 +206,38 @@ impl AgentBrowserAdapter {
 }
 
 impl AgentBrowserAdapter {
-    pub(super) fn cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
-        let started = Instant::now();
+    fn cleanup_remaining_at(&self, case_started: Instant) -> Duration {
+        self.config
+            .case_budget
+            .saturating_sub(case_started.elapsed())
+    }
+
+    pub(super) fn cleanup_at(
+        &self,
+        lease: &Lease,
+        case_started: Instant,
+    ) -> Option<MeasurementFailure> {
+        let started = self.clock.now();
         let span = tracing::info_span!(
             "agent_browser.cleanup",
             adapter_id = self.id,
             generation = lease.generation
         );
         let _cleanup_span = span.enter();
-        let failure = self.compose_cleanup(lease);
+        let failure = self.compose_cleanup(lease, case_started);
         self.emit_cleanup(lease, failure.as_ref(), started);
         failure
     }
 
-    fn compose_cleanup(&self, lease: &Lease) -> Option<MeasurementFailure> {
+    fn compose_cleanup(&self, lease: &Lease, case_started: Instant) -> Option<MeasurementFailure> {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories.
-        let close = self.close_session(lease);
+        let close = self.close_session(lease, self.cleanup_remaining_at(case_started));
         let survivors = self.inspect_survivors(&lease.namespace);
         let scratch = self.remove_case(lease);
+        let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
-        close.or(survivors).or(scratch).or(runtime)
+        close.or(survivors).or(scratch).or(browser).or(runtime)
     }
 
     fn emit_cleanup(&self, lease: &Lease, failure: Option<&MeasurementFailure>, started: Instant) {

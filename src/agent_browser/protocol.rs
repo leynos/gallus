@@ -116,6 +116,15 @@ impl Row {
             .ok_or_else(|| ProtocolError::Malformed(format!("row result has no boolean {field}")))
     }
 
+    /// Reads the `result` field as a required string.
+    pub(crate) fn eval_string(&self) -> Result<String, ProtocolError> {
+        self.result
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| ProtocolError::Malformed("eval result is not a string".to_owned()))
+    }
+
     /// Reads the `result` field as an optional string.
     pub(crate) fn optional_string(&self) -> Result<Option<String>, ProtocolError> {
         match self.result.get("result") {

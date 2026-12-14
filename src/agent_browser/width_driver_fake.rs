@@ -68,6 +68,8 @@ pub(super) struct WellFormed {
     pub(super) fractional_width: Option<String>,
     pub(super) viewport: Vec<u64>,
     pub(super) viewport_after: Option<Vec<u64>>,
+    /// An optional transform string the fake reports for the object.
+    pub(super) transform: Option<String>,
     pub(super) count: u64,
     pub(super) omit_count: bool,
     pub(super) visible: bool,
@@ -84,6 +86,7 @@ impl WellFormed {
             fractional_width: None,
             viewport: vec![1280, 800, 1, 0, 0, 1280, 800],
             viewport_after: None,
+            transform: None,
             count: 1,
             omit_count: false,
             visible: true,
@@ -272,6 +275,8 @@ fn eval_result(command: &[String], settings: &WellFormed, viewport_reads: &mut u
         json!({"result": true})
     } else if script.contains("localStorage") {
         json!({"result": settings.sentinel.clone().map_or(Value::Null, Value::String)})
+    } else if script.contains("getComputedStyle") {
+        json!({"result": settings.transform.clone().unwrap_or_else(|| "none".to_owned())})
     } else {
         Value::Null
     }

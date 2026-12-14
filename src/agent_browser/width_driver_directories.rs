@@ -7,7 +7,11 @@ use std::{
 
 use cap_std::{ambient_authority, fs::Dir};
 
-use super::{super::fs::DirectoryOps, table_tests::FakeProcessTable, *};
+use super::{
+    super::{fs::DirectoryOps, trace::SystemClock},
+    table_tests::FakeProcessTable,
+    *,
+};
 
 struct FakeDirectoryOps {
     failures: Mutex<Vec<Result<(), String>>>,
@@ -61,6 +65,7 @@ fn a_failed_lease_rollback_is_reported() {
         runner,
         table,
         directories,
+        Arc::new(SystemClock),
     );
     let generation = 1;
     let serial = adapter.serial.load(Ordering::Relaxed);
@@ -104,6 +109,7 @@ fn a_failed_case_removal_is_a_cleanup_failure() {
         runner,
         table,
         injected,
+        Arc::new(SystemClock),
     );
     let result = measure(&adapter);
     assert_eq!(

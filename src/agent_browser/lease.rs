@@ -20,6 +20,7 @@ pub(super) struct Lease {
     pub(super) name: String,
     pub(super) base: PathBuf,
     pub(super) home: PathBuf,
+    pub(super) browser: PathBuf,
     pub(super) runtime: PathBuf,
     pub(super) runtime_name: String,
     pub(super) generation: u64,
@@ -57,9 +58,17 @@ impl AgentBrowserAdapter {
                 "cannot create the exclusive case directory {name}: {error}"
             ))
         })?;
-        let base_dir = scratch.open_dir(&name).map_err(|error| {
-            MeasurementFailure::Unavailable(format!("cannot open {name}: {error}"))
-        })?;
+        let base_dir = match scratch.open_dir(&name) {
+            Ok(directory) => directory,
+            Err(error) => {
+                let rollback = self.directories.remove(&self.config.scratch_root, &name);
+                return Err(rollback_failure(
+                    format!("cannot open {name}: {error}"),
+                    &name,
+                    rollback,
+                ));
+            }
+        };
         if let Err(error) = base_dir.create_dir("home") {
             let rollback = self.directories.remove(&self.config.scratch_root, &name);
             return Err(rollback_failure(
@@ -68,7 +77,22 @@ impl AgentBrowserAdapter {
                 rollback,
             ));
         }
-        let temp = open_runtime_root(&self.config.runtime_root)?;
+        let browser = self.config.browser_root.join(&name);
+        if let Err(error) = create_exclusive_dir(&self.config.browser_root, &name) {
+            let rollback = self.directories.remove(&self.config.scratch_root, &name);
+            return Err(rollback_failure(
+                format!("cannot create the exclusive browser directory {name}: {error}"),
+                &name,
+                rollback,
+            ));
+        }
+        let temp = match open_runtime_root(&self.config.runtime_root) {
+            Ok(directory) => directory,
+            Err(failure) => {
+                let rollback = self.directories.remove(&self.config.scratch_root, &name);
+                return Err(rollback_failure(failure.to_string(), &name, rollback));
+            }
+        };
         if let Err(error) = temp.create_dir(&runtime_name) {
             let rollback = self.directories.remove(&self.config.scratch_root, &name);
             return Err(rollback_failure(
@@ -83,6 +107,7 @@ impl AgentBrowserAdapter {
             name,
             base,
             home,
+            browser,
             runtime,
             runtime_name,
             generation,
@@ -123,7 +148,21 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
         (OsString::from("XDG_RUNTIME_DIR"), runtime.clone()),
         (OsString::from("AGENT_BROWSER_SOCKET_DIR"), runtime),
         (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+        (
+            OsString::from("PLAYWRIGHT_BROWSERS_PATH"),
+            lease.browser.as_os_str().to_os_string(),
+        ),
     ]
+}
+
+fn create_exclusive_dir(root: &std::path::Path, name: &str) -> Result<(), String> {
+    Dir::create_ambient_dir_all(root, ambient_authority())
+        .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
+    let directory = Dir::open_ambient_dir(root, ambient_authority())
+        .map_err(|error| format!("cannot open {}: {error}", root.display()))?;
+    directory
+        .create_dir(name)
+        .map_err(|error| format!("cannot create {name}: {error}"))
 }
 
 fn rollback_failure(
