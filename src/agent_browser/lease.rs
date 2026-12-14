@@ -39,94 +39,113 @@ impl Lease {
 
 impl AgentBrowserAdapter {
     pub(super) fn lease(&self, generation: u64) -> Result<Lease, MeasurementFailure> {
-        let serial = self.serial.fetch_add(1, Ordering::Relaxed);
-        let unique = format!("{}-{}-{generation}-{serial}", std::process::id(), self.id);
-        let session = format!("gallus-{unique}");
-        let namespace = format!("gallus-{unique}");
+        let identities = LeaseIdentities::new(self, generation);
+        self.create_lease_directories(&identities)?;
+        Ok(identities.into_lease())
+    }
+
+    fn create_lease_directories(
+        &self,
+        identities: &LeaseIdentities,
+    ) -> Result<(), MeasurementFailure> {
+        let name = &identities.name;
+        let scratch = open_shared_root(&self.config.scratch_root)?;
+        scratch.create_dir(name).map_err(|error| {
+            MeasurementFailure::Unavailable(format!(
+                "cannot create the exclusive case directory {name}: {error}"
+            ))
+        })?;
+        let base_dir = self.open_case_dir(&identities.name)?;
+        self.create_home(&base_dir, &identities.name)?;
+        create_exclusive_dir(&self.config.browser_root, name)
+            .map_err(|error| self.rollback(&identities.name, error))?;
+        let temp = open_runtime_root(&self.config.runtime_root)
+            .map_err(|failure| self.rollback(&identities.name, failure.to_string()))?;
+        temp.create_dir(&identities.runtime_name).map_err(|error| {
+            self.rollback(
+                &identities.name,
+                format!(
+                    "cannot create the exclusive socket directory {}: {error}",
+                    identities.runtime_name
+                ),
+            )
+        })
+    }
+
+    fn rollback(&self, name: &str, primary: String) -> MeasurementFailure {
+        let rollback = self
+            .support
+            .directories
+            .remove(&self.config.scratch_root, name);
+        rollback_failure(primary, name, rollback)
+    }
+
+    fn open_case_dir(&self, name: &str) -> Result<Dir, MeasurementFailure> {
+        Dir::open_ambient_dir(&self.config.scratch_root, ambient_authority())
+            .and_then(|root| root.open_dir(name))
+            .map_err(|error| self.rollback(name, format!("cannot open {name}: {error}")))
+    }
+
+    fn create_home(&self, base: &Dir, name: &str) -> Result<(), MeasurementFailure> {
+        base.create_dir("home")
+            .map_err(|error| self.rollback(name, format!("cannot create the case home: {error}")))
+    }
+}
+
+/// The generated names and paths of one lease, fixed before any directory is
+/// created so rollback can name every acquired resource.
+struct LeaseIdentities {
+    session: String,
+    namespace: String,
+    name: String,
+    base: PathBuf,
+    home: PathBuf,
+    browser: PathBuf,
+    runtime: PathBuf,
+    runtime_name: String,
+    generation: u64,
+}
+
+impl LeaseIdentities {
+    fn new(adapter: &AgentBrowserAdapter, generation: u64) -> Self {
+        let serial = adapter.serial.fetch_add(1, Ordering::Relaxed);
+        let unique = format!(
+            "{}-{}-{generation}-{serial}",
+            std::process::id(),
+            adapter.id
+        );
         let name = format!("case-{unique}");
-        let base = self.config.scratch_root.join(&name);
-        let home = base.join("home");
+        let base = adapter.config.scratch_root.join(&name);
         // agent-browser limits a session socket path to 103 bytes. The case
         // scratch directory under the worktree is far too long, so the daemon
         // socket lives in a short, owned directory under the system temporary
         // directory.
         let runtime_name = format!("gallus-{unique}");
-        let runtime = self.config.runtime_root.join(&runtime_name);
-        let scratch = open_shared_root(&self.config.scratch_root)?;
-        scratch.create_dir(&name).map_err(|error| {
-            MeasurementFailure::Unavailable(format!(
-                "cannot create the exclusive case directory {name}: {error}"
-            ))
-        })?;
-        let base_dir = match scratch.open_dir(&name) {
-            Ok(directory) => directory,
-            Err(error) => {
-                let rollback = self
-                    .support
-                    .directories
-                    .remove(&self.config.scratch_root, &name);
-                return Err(rollback_failure(
-                    format!("cannot open {name}: {error}"),
-                    &name,
-                    rollback,
-                ));
-            }
-        };
-        if let Err(error) = base_dir.create_dir("home") {
-            let rollback = self
-                .support
-                .directories
-                .remove(&self.config.scratch_root, &name);
-            return Err(rollback_failure(
-                format!("cannot create the case home: {error}"),
-                &name,
-                rollback,
-            ));
-        }
-        let browser = self.config.browser_root.join(&name);
-        if let Err(error) = create_exclusive_dir(&self.config.browser_root, &name) {
-            let rollback = self
-                .support
-                .directories
-                .remove(&self.config.scratch_root, &name);
-            return Err(rollback_failure(
-                format!("cannot create the exclusive browser directory {name}: {error}"),
-                &name,
-                rollback,
-            ));
-        }
-        let temp = match open_runtime_root(&self.config.runtime_root) {
-            Ok(directory) => directory,
-            Err(failure) => {
-                let rollback = self
-                    .support
-                    .directories
-                    .remove(&self.config.scratch_root, &name);
-                return Err(rollback_failure(failure.to_string(), &name, rollback));
-            }
-        };
-        if let Err(error) = temp.create_dir(&runtime_name) {
-            let rollback = self
-                .support
-                .directories
-                .remove(&self.config.scratch_root, &name);
-            return Err(rollback_failure(
-                format!("cannot create the exclusive socket directory {runtime_name}: {error}"),
-                &name,
-                rollback,
-            ));
-        }
-        Ok(Lease {
-            session,
-            namespace,
-            name,
-            base,
-            home,
-            browser,
-            runtime,
+        Self {
+            session: format!("gallus-{unique}"),
+            namespace: format!("gallus-{unique}"),
+            home: base.join("home"),
+            browser: adapter.config.browser_root.join(&name),
+            runtime: adapter.config.runtime_root.join(&runtime_name),
             runtime_name,
+            base,
+            name,
             generation,
-        })
+        }
+    }
+
+    fn into_lease(self) -> Lease {
+        Lease {
+            session: self.session,
+            namespace: self.namespace,
+            name: self.name,
+            base: self.base,
+            home: self.home,
+            browser: self.browser,
+            runtime: self.runtime,
+            runtime_name: self.runtime_name,
+            generation: self.generation,
+        }
     }
 }
 
