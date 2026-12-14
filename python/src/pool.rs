@@ -186,17 +186,17 @@ fn run_cancellable(py: Python<'_>, request: CheckRequest) -> CheckOutcome {
 
 fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
     loop {
-        // The worker runs pure native code and never needs the GIL, so the main
-        // thread can keep the GIL and poll signals directly. A pending SIGINT is
-        // therefore observed on the main thread that Python installed its
-        // handler on, and the native case proceeds on its own thread meanwhile.
+        // The signal check needs the GIL and runs on the interpreter thread that
+        // installed Python's handler; the sleep releases the GIL so other Python
+        // threads (including one attempting a concurrent `check` that must be
+        // rejected as busy) keep running while the native worker proceeds.
         if let Err(signal) = py.check_signals() {
             return interrupted_outcome(signal, worker);
         }
         if worker.is_finished() {
             return CheckOutcome::Finished(join_for_result(worker));
         }
-        thread::sleep(POLL_INTERVAL);
+        py.detach(|| thread::sleep(POLL_INTERVAL));
     }
 }
 

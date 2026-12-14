@@ -270,6 +270,30 @@ fn a_fractional_width_retains_its_raw_evidence() {
 }
 
 #[test]
+fn a_non_numeric_width_is_a_protocol_error_not_fractional() {
+    let mut settings = well_formed();
+    // Replace the integer width with a JSON string, so the field is present but
+    // not a number. That is a malformed response, not fractional geometry.
+    settings.fractional_width = Some("\"not-a-number\"".to_owned());
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a non-numeric width is a protocol error"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "protocol",
+        "a malformed rectangle must not become a fractional-width result"
+    );
+    assert_eq!(
+        result.raw_width(),
+        None,
+        "a malformed rectangle carries no raw width evidence"
+    );
+}
+
+#[test]
 fn a_backend_error_containing_a_secret_is_not_echoed() {
     let mut settings = well_formed();
     settings.fail_at = Some(2);

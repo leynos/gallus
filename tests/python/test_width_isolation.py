@@ -168,8 +168,8 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:
     # surfaced as the raw KeyboardInterrupt; if the bounded case finishes its
     # own result first, the call returns a typed status. All three mean the
     # interrupt reached the in-flight call without corrupting it. The guarantee
-    # this test pins deterministically is that the interrupted case leaves no
-    # surviving owned process, whatever the race yields.
+    # this test pins deterministically is that the interrupted case stays within
+    # its budget and leaves no surviving owned process, whatever the race yields.
     elapsed = time.monotonic() - started
     assert elapsed < 120, (
         f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
