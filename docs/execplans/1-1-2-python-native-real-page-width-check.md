@@ -726,6 +726,18 @@ and evidence before declaring completion.
   duplication is refactored. The suite is 127 Rust lib, 112 conformance, 1
   doctest and 16 Python tests. The boundary items (cooperative cancellation,
   pidfd signalling, owner CodeScene exclusion analysis) await owner decisions.
+- [x] 2026-12-15 UTC. Bounded the whole subprocess run by one absolute
+  deadline: normal-path stream collection now consumes the deadline the child
+  wait was scheduled against, while the killed-child drain keeps its full grace
+  so a timeout is still reported as a timeout. Added a lingering-descendant
+  regression. CI and the deterministic gates are green on this head. The
+  remaining CodeRabbit concerns are owner scope decisions and cannot be closed
+  from implementation: identity-safe (pidfd) signalling between the identity
+  check and the signal, a quarantine rule for a same-user but ptrace-restricted
+  `/proc/<pid>/environ`, confirmed-readiness interruption with a partial report
+  (needs cooperative cancellation), host-lane transformed-fixture and
+  adapter-level pipe-holder cases, and the CodeScene exclusion analysis. This
+  is an intractable impasse awaiting owner direction.
 
 ## Surprises & discoveries
 
