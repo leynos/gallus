@@ -716,6 +716,16 @@ and evidence before declaring completion.
   partial report remains out of reach on the synchronous `thread::scope`-joined
   design, and the real-browser transform and pipe-holder cases belong to the
   host-only `make width-browser` lane.
+- [x] 2026-12-15 UTC. Third review round. Added a coordinated busy test
+  (`test_a_concurrent_call_is_rejected_as_busy`) that holds the process-wide
+  slot on a slow page and reliably observes `busy` from a second pool, and a
+  missing-width-field protocol-error regression shared with the non-numeric
+  case through one helper. Ran the host `make width-browser` lane locally to
+  supply the real-browser evidence the unit tests cannot: it passed against
+  real Chrome and agent-browser. `cs delta` is clear on the head; the one new
+  duplication is refactored. The suite is 127 Rust lib, 112 conformance, 1
+  doctest and 16 Python tests. The boundary items (cooperative cancellation,
+  pidfd signalling, owner CodeScene exclusion analysis) await owner decisions.
 
 ## Surprises & discoveries
 
