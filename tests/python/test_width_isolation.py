@@ -175,8 +175,12 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:
         f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
     )
     assert (
-        "RunCancelled" in stdout or "KeyboardInterrupt" in stdout or "RETURNED=" in stdout
-    ), f"the child must report a completed or interrupted outcome, got {stdout!r} {stderr!r}"
+        "RunCancelled" in stdout
+        or "KeyboardInterrupt" in stdout
+        or "RETURNED=" in stdout
+    ), (
+        f"the child must report a completed or interrupted outcome, got {stdout!r} {stderr!r}"
+    )
     # A partial report, when present, carries a real session identifier, and no
     # process belonging to that session survives.
     for line in stdout.splitlines():

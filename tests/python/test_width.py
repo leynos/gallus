@@ -9,6 +9,7 @@ process-isolation checks live in ``test_width_isolation``.
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 from conftest import AGENT_BROWSER, CHROME, RULE_LINE, SCRATCH, check
@@ -109,6 +110,50 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
         second_result = check(second, contract, urls["control"], "pool-b-second")
         assert first_result.status == "passed"
         assert second_result.status == "passed"
+
+
+def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
+    """While one pool's case is in flight, another pool's call reports busy."""
+    with (
+        BrowserViewPool(
+            engine="chromium",
+            workers=1,
+            executable_path=AGENT_BROWSER,
+            chrome_path=CHROME,
+            scratch_root=str(SCRATCH / "busy-a"),
+        ) as holder,
+        BrowserViewPool(
+            engine="chromium",
+            workers=1,
+            executable_path=AGENT_BROWSER,
+            chrome_path=CHROME,
+            scratch_root=str(SCRATCH / "busy-b"),
+        ) as contender,
+    ):
+        outcome = {}
+
+        def hold():
+            # The ambiguous page still loads and waits for readiness, so the
+            # process-wide slot stays held long enough to observe a busy probe.
+            outcome["holder"] = check(holder, contract, urls["ambiguous"], "holder")
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 30
+            saw_busy = False
+            while time.monotonic() < deadline and thread.is_alive():
+                probe = check(contender, contract, urls["control"], "busy-probe")
+                if probe.reason == "busy":
+                    saw_busy = True
+                    break
+                time.sleep(0.02)
+        finally:
+            thread.join(timeout=60)
+        assert outcome.get("holder") is not None, "the holder case must complete"
+        assert saw_busy, (
+            "a concurrent call must be rejected as busy while one is in flight"
+        )
 
 
 def run_concurrently(cases, contract):

@@ -294,6 +294,30 @@ fn a_non_numeric_width_is_a_protocol_error_not_fractional() {
 }
 
 #[test]
+fn a_missing_width_field_is_a_protocol_error() {
+    let mut settings = well_formed();
+    // A JSON null for the width is a present-but-absent field: malformed, not
+    // fractional, and not absence of the whole object.
+    settings.fractional_width = Some("null".to_owned());
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a null width is a protocol error"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "protocol",
+        "a missing width field must not become a fractional-width result"
+    );
+    assert_eq!(
+        result.raw_width(),
+        None,
+        "a malformed rectangle carries no raw width evidence"
+    );
+}
+
+#[test]
 fn a_backend_error_containing_a_secret_is_not_echoed() {
     let mut settings = well_formed();
     settings.fail_at = Some(2);
