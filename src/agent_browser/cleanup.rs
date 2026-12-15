@@ -15,6 +15,10 @@ use super::{
 };
 use crate::case::MeasurementFailure;
 
+/// The slice of the remaining budget kept back from `close` for the survivor
+/// scan and the directory removals that follow it.
+const CLEANUP_TAIL: Duration = Duration::from_millis(500);
+
 struct CleanupEvent {
     failed: bool,
     category: &'static str,
@@ -199,10 +203,14 @@ impl AgentBrowserAdapter {
 
     fn compose_cleanup(&self, lease: &Lease, case_started: Instant) -> Option<MeasurementFailure> {
         // Every step runs even when an earlier one fails, so a failed close
-        // still removes the scratch and runtime directories.
-        let close = self.close_session(lease, self.cleanup_remaining_at(case_started));
-        // Survivor termination uses the remaining case budget as its grace, so
-        // the whole cleanup stays inside the single 30-second allowance.
+        // still removes the scratch and runtime directories. The close leaves a
+        // small trailing slice for the survivor scan and the directory removals,
+        // so a close that times out cannot consume the whole remaining budget
+        // and push the rest of cleanup past the case budget.
+        let remaining = self.cleanup_remaining_at(case_started);
+        let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
+        // Survivor termination uses what is left as its grace, so the whole
+        // cleanup stays inside the single 30-second allowance.
         let survivors = self
             .inspect_survivors_within(&lease.ownership(), self.cleanup_remaining_at(case_started));
         let scratch = self.remove_case(lease);
