@@ -120,17 +120,23 @@ def require_variants(rows: dict[str, dict[str, object]]) -> None:
 def check_identities(
     evidence: dict[str, object], python: list[dict[str, object]]
 ) -> tuple[list[str], list[object], list[object]]:
-    """Checks that each path's sessions and processes are unique."""
+    """Checks that each path's identities are unique and the paths are distinct."""
     sessions = [row["session"] for row in python]
     pids = [run["pid"] for run in evidence["runs"]]
+    reader_pids = [row["reader_pid"] for row in python]
     mismatches = []
     if len(set(sessions)) != len(sessions):
         mismatches.append(f"sessions: Python sessions repeat: {sessions}")
     if len(set(pids)) != len(pids):
         mismatches.append(f"processes: reference pids repeat: {pids}")
-    # Sessions and PIDs are different identity kinds, so they are compared
-    # within their own path only; cross-path distinctness is established by the
-    # distinct Chrome profiles and process trees recorded with each path.
+    if len(set(reader_pids)) > 1:
+        mismatches.append(f"processes: Python rows came from more than one process: {reader_pids}")
+    # Cross-path distinctness: the Python reader process must not be any of the
+    # reference probe processes, so the two readings came from separate trees.
+    if set(reader_pids) & set(pids):
+        mismatches.append(
+            f"processes: a reader pid is also a reference probe pid: {sorted(set(reader_pids) & set(pids))}"
+        )
     return mismatches, sessions, pids
 
 

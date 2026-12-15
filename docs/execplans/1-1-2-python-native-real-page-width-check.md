@@ -1,9 +1,14 @@
 # 1.1.2. Check a real page's width from Python
 
-Status: IMPLEMENTING 2026-12-14. The owner authorized a budget exception on
-2026-12-14 that raises the code-line ceiling to 16,000, lifting the 8,000-line
-BLOCKED status. Remaining review findings and proof refinements are tracked in
-Blockers.
+Status: COMPLETE 2026-12-15. M0–M4 are delivered, roadmap task 1.1.2 is ticked,
+and the third review round's adapter-bound evidence is in place: the
+`make width-adapter` lane proves ownership, quarantine and the 30-second
+whole-case bound through the adapter, and the correspondence lane asserts
+cross-path process distinctness. The owner authorized a budget exception on
+2026-12-14 that raised the code-line ceiling to 16,000, lifting the original
+8,000-line BLOCKED status. Owner-accepted residuals, the CodeScene corpus
+exclusion and the cooperative-cancellation follow-up (issue #25) are recorded
+in Blockers.
 
 ## Purpose / big picture
 
@@ -752,6 +757,22 @@ and evidence before declaring completion.
   licence, which CodeScene reports as unsupported file types, so it scores
   nothing there. The cooperative-cancellation gap is tracked as issue #25.
 
+- [x] 2026-12-15 UTC. Closed the third assessment's three items on the
+  adapter boundary, not the runner. A new ignored host lane
+  (`make width-adapter`, `src/agent_browser/width_driver_live.rs` and its
+  stand-in CLI module) drives the production `SystemRunner` and
+  `SystemProcessTable` through `AgentBrowserAdapter`: a pipe-holding descendant
+  and a namespaced stranger in one case prove the holder is terminated, the
+  stranger is never signalled, the case returns on time and the slot stays
+  quarantined; a control run proves the slot is reused after a verified clean
+  case; and a close that blocks for 40 s proves the default 30-second
+  whole-case budget cuts it short. All five lanes pass. The correspondence
+  check now records the Python reader's pid and rejects a reader pid that is
+  also a reference probe pid, so cross-path distinctness is asserted with
+  comparable identities rather than described. `cs` reports no issue on the new
+  modules. The live lanes pass on the corrected tree, and the eight gates are
+  being re-run on that frozen head before the readiness transition.
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -835,32 +856,28 @@ of the ordinary gate graph.
 
 ## Blockers
 
-2026-12-14. Review remediation is in progress. The owner authorized the
-16,000-line budget exception, so the line overrun no longer blocks. The
-remaining review findings are being actioned; nothing is merged until the fresh
-assessments clear.
+2026-12-15. No implementation blocker remains.
 
-- The plan's original hard tolerance was "Stop above 8,000 code lines". The
-  measured code total is 11,799 net lines. The owner authorized a budget
-  exception on 2026-12-14 raising the ceiling to 16,000, recorded under
-  Tolerances. That overrun is resolved; the assessment must be refreshed.
-- The CodeRabbit completeness assessment at head
-  `4bfaf1780d3586d6ae93a91ac14ec42d1e9361f6` is blocking and says "Do not merge
-  yet". It reports plan gaps in scratch ownership, owned-process tracking and
-  the shared deadline, process-wide single-case admission, partial-lease
-  rollback, transform rejection and raw evidence, native SIGINT readiness,
-  sensitive command details, located empty-selection errors, correspondence
-  checks and precedence, and the line-count tolerance.
-- The proof assessment is conditional: it requires an explicit refinement link
-  from the generated classifier contract to `inclusive_upper_holds` and
-  pairwise exclusivity in the partition lemma.
-- At the last observation, hosted `build-test` was queued on attempt 2 and the
-  Gecko check had passed. The PR is still a draft.
+- The budget overrun is resolved by the owner's 2026-12-14 exception, recorded
+  under Tolerances: the 11,799 net code lines are within the raised 16,000
+  ceiling.
+- The earlier completeness findings were repaired round by round; the proof
+  assessment returned clear, and the third round's three remaining items are
+  now proven through the adapter (`make width-adapter`) and the correspondence
+  lane.
+- Owner-accepted residuals, recorded rather than repaired: PID reuse between
+  the start-time check and the signal, and a same-user but ptrace-restricted
+  `/proc/<pid>/environ` that could skip an owned survivor. A namespace label is
+  never authority to kill.
+- The corpus CodeScene exclusion is recorded in-repo
+  (`.codescene/code-health-rules.json`) as a validated defensive marker; the
+  corpus holds only JSON, Markdown and a licence, which CodeScene reports as
+  unsupported types, so no hosted project setting is required.
+- Cooperative cancellation that carries a partial report is out of scope for
+  this slice and tracked as issue #25.
 
-Next action: the owner must either authorize the overrun and the remaining
-repair scope, or direct a descope/split. After that decision, repair, rerun the
-deterministic and live gates, and request a fresh completeness and proof
-assessment on the new head.
+Next action: commit the adapter-bound evidence, rerun the eight gates on the
+final head, then take the PR through readiness, review reconciliation and merge.
 
 ## Outcomes & retrospective
 

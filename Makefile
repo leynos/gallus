@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser verify-width width-extension width-python width-correspondence
+.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser width-adapter verify-width width-extension width-python width-correspondence
 
 SHELL := bash
 
@@ -269,6 +269,14 @@ width-browser: width-tools width-agent-browser check-build-tools ## Check fresh 
 width-browser: export RUSTFLAGS := $(HOST_RUST_FLAGS)
 width-browser:
 	PATH="$(BUILD_TOOLS_PATH)" $(WIDTH_BROWSER_TEST)
+
+# The adapter's live ownership lane drives the production runner and process
+# table through the adapter against a stand-in CLI. It needs no browser, only
+# Linux `/proc`, so it runs wherever the host lane is available.
+WIDTH_ADAPTER_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --lib --run-ignored only -E 'test(/width_driver::live::/)' $(BUILD_JOBS),$(CARGO) test --lib $(BUILD_JOBS) -- --ignored width_driver::live::)
+
+width-adapter: check-build-tools ## Check adapter-level process ownership and deadlines
+	PATH="$(BUILD_TOOLS_PATH)" $(WIDTH_ADAPTER_TEST)
 
 # The Python boundary is a separate workspace extension. It is built from
 # source into an ignored local virtual environment, so ordinary Rust gates do

@@ -16,6 +16,7 @@ use super::{
         ownership::{CaseOwnership, OwnershipScan, ProcessTable},
         trace::SystemClock,
     },
+    fake::adapter_with_config,
     *,
 };
 
@@ -299,5 +300,36 @@ fn an_unverified_process_blocks_reuse_without_being_killed() {
         second.reason().name(),
         "quarantined",
         "an unverified process must quarantine the slot"
+    );
+}
+
+#[test]
+fn the_whole_case_is_bounded_when_close_times_out() {
+    // A close that blocks for longer than the cleanup reserve must not push the
+    // case past its whole-case budget: the adapter passes the remaining budget
+    // as the close deadline, so the close is cut short there.
+    let root = TempDir::new().expect("the scratch root should exist");
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.case_budget = Duration::from_secs(3);
+    config.cleanup_budget = Duration::from_secs(1);
+    let runner =
+        FakeRunner::with_close_delay(Mode::WellFormed(well_formed()), Duration::from_secs(30));
+    let adapter = adapter_with_config(runner, config);
+    let started = std::time::Instant::now();
+    let result = measure(&adapter);
+    let elapsed = started.elapsed();
+    // The measurement itself succeeds; the bounded close must not outlive the
+    // case budget by more than a small scheduling margin.
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "a measured control must still pass despite a slow close"
+    );
+    assert!(
+        elapsed < Duration::from_secs(6),
+        "the whole case, including a timed-out close, must stay near its budget, took {elapsed:?}"
     );
 }

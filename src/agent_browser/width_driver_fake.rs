@@ -13,6 +13,7 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -110,6 +111,7 @@ pub(super) struct FakeRunner {
     records: Mutex<Vec<Recorded>>,
     close_failure: bool,
     batches: AtomicUsize,
+    close_delay: std::time::Duration,
 }
 
 impl FakeRunner {
@@ -119,6 +121,7 @@ impl FakeRunner {
             records: Mutex::new(Vec::new()),
             close_failure: false,
             batches: AtomicUsize::new(0),
+            close_delay: std::time::Duration::ZERO,
         })
     }
 
@@ -128,6 +131,18 @@ impl FakeRunner {
             records: Mutex::new(Vec::new()),
             close_failure: true,
             batches: AtomicUsize::new(0),
+            close_delay: std::time::Duration::ZERO,
+        })
+    }
+
+    /// A runner whose `close` blocks for `delay`, to model a timed-out close.
+    pub(super) fn with_close_delay(mode: Mode, delay: std::time::Duration) -> Arc<Self> {
+        Arc::new(Self {
+            mode: Mutex::new(mode),
+            records: Mutex::new(Vec::new()),
+            close_failure: false,
+            batches: AtomicUsize::new(0),
+            close_delay: delay,
         })
     }
 
@@ -149,6 +164,12 @@ impl ProcessRunner for FakeRunner {
             });
         }
         if spec.arguments.iter().any(|argument| argument == "close") {
+            // A real runner blocks up to the deadline; sleep bounded by the
+            // requested deadline plus a small margin so a test that models a
+            // timed-out close does not outlive the case budget indefinitely.
+            if !self.close_delay.is_zero() {
+                std::thread::sleep(self.close_delay.min(spec.deadline + Duration::from_secs(1)));
+            }
             return Ok(ProcessOutput {
                 status: Some(i32::from(self.close_failure)),
                 stdout: Vec::new(),
@@ -292,11 +313,22 @@ fn eval_result(command: &[String], settings: &WellFormed, viewport_reads: &mut u
 }
 
 pub(super) fn adapter(runner: Arc<FakeRunner>, root: &TempDir) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_runner_and_processes(
+    adapter_with_config(
+        runner,
         AgentBrowserConfig::new(
             PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
+    )
+}
+
+/// Builds an adapter around a caller-supplied config, for budget tests.
+pub(super) fn adapter_with_config(
+    runner: Arc<FakeRunner>,
+    config: AgentBrowserConfig,
+) -> AgentBrowserAdapter {
+    AgentBrowserAdapter::with_runner_and_processes(
+        config,
         runner,
         Support {
             processes: Arc::new(SystemProcessTable),

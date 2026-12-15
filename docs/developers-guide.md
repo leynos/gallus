@@ -285,6 +285,16 @@ adapter constructor, and tests substitute a fake table for cleanup, quarantine
 and survivor transitions. `DirectoryOps` isolates case and runtime directory
 removal, and `AgentBrowserConfig` carries the survivor grace.
 
+The rule is also exercised against real processes, not only the fakes.
+`make width-adapter` runs the ignored `width_driver::live` lane, which drives
+the production `SystemRunner` and `SystemProcessTable` through the adapter
+against a stand-in CLI. One case leaves a detached descendant holding the batch
+pipe while an unrelated process names the session in its arguments: the holder
+must be terminated, the stranger left alone, the case must return on time and
+the slot must stay quarantined. A close that blocks for 40 s proves the default
+30-second whole-case budget cuts it short before cleanup. This lane complements
+`make width-browser`, which proves the same adapter against a real browser.
+
 The adapter emits bounded `tracing` spans named `agent_browser.case`,
 `agent_browser.batch` and `agent_browser.cleanup`, plus events for lease
 acquisition and failure, busy rejection, batch and cleanup outcome, quarantine

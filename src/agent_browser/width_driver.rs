@@ -13,6 +13,10 @@ mod errors;
 mod fake;
 #[path = "width_driver_lease.rs"]
 mod lease_tests;
+#[path = "width_driver_live.rs"]
+mod live;
+#[path = "width_driver_live_cli.rs"]
+mod live_cli;
 #[path = "width_driver_ownership.rs"]
 mod ownership_tests;
 #[path = "width_driver_process.rs"]

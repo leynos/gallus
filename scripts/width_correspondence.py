@@ -84,6 +84,9 @@ def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
     chrome = required_env("GALLUS_CHROME")
     scratch = required_env("GALLUS_SCRATCH")
     hashes = fixture_hashes()
+    # The interpreter's own pid is a comparable, cross-path identity: it proves
+    # the Python reader process is distinct from the reference Java probe pids.
+    reader_pid = os.getpid()
     rows = []
     with BrowserViewPool(
         engine="chromium",
@@ -108,6 +111,7 @@ def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
                     "variant": variant,
                     "fixture_sha256": hashes[variant],
                     "session": result.evidence["session"],
+                    "reader_pid": reader_pid,
                     "requested_viewport": result.requested_viewport,
                     "observed_viewport": result.observed_viewport,
                     "selection_count": result.selection_count,
