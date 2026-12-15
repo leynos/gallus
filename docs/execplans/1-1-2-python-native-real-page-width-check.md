@@ -773,6 +773,17 @@ and evidence before declaring completion.
   modules. The live lanes pass on the corrected tree, and the eight gates are
   being re-run on that frozen head before the readiness transition.
 
+- [x] 2026-12-15 UTC. The reviewer showed the close-timeout lane allowed 38 s
+  against a 30 s budget. The subprocess runner waited for the full budget and
+  added its reap and drain graces on top, and cleanup spent the whole remaining
+  budget on the close. The runner now reserves its teardown from the budget and
+  caps every phase by one absolute deadline; cleanup keeps a short trailing
+  slice for the survivor scan and directory removals; and a timeout is reported
+  with precedence over an incomplete drain, so no phase outlives the deadline.
+  The lane asserts the complete case returns within 30 s and passes (whole lane
+  25.85 s). The mixed-ownership `/proc` rescan now settles under load instead
+  of sampling once.
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
