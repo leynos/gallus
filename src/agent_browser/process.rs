@@ -61,27 +61,65 @@ pub(crate) trait ProcessRunner: Send + Sync {
 /// The production runner.
 pub(crate) struct SystemRunner;
 
+/// The outcome of waiting for the child to exit.
+struct WaitOutcome {
+    status: Option<i32>,
+    is_timed_out: bool,
+    wait_error: Option<String>,
+}
+
+impl WaitOutcome {
+    /// Classifies the wait result.
+    fn classify(wait: std::io::Result<Option<std::process::ExitStatus>>) -> Self {
+        match wait {
+            Ok(Some(status)) => Self {
+                status: status.code(),
+                is_timed_out: false,
+                wait_error: None,
+            },
+            Ok(None) => Self {
+                status: None,
+                is_timed_out: true,
+                wait_error: None,
+            },
+            Err(error) => Self {
+                status: None,
+                is_timed_out: false,
+                wait_error: Some(error.to_string()),
+            },
+        }
+    }
+
+    /// Whether the child must be terminated before its streams are read.
+    const fn is_unsettled(&self) -> bool { self.is_timed_out || self.wait_error.is_some() }
+}
+
+/// Builds the child command with its environment and, on Unix, its own group.
+fn build_command(spec: &ProcessSpec) -> Command {
+    let mut command = Command::new(&spec.program);
+    command
+        .args(&spec.arguments)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (name, value) in &spec.environment {
+        command.env(name, value);
+    }
+    if let Some(directory) = &spec.working_directory {
+        command.current_dir(directory);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    command
+}
+
 impl ProcessRunner for SystemRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
-        let mut command = Command::new(&spec.program);
-        command
-            .args(&spec.arguments)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (name, value) in &spec.environment {
-            command.env(name, value);
-        }
-        if let Some(directory) = &spec.working_directory {
-            command.current_dir(directory);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            command.process_group(0);
-        }
-        let mut child = command
+        let mut child = build_command(spec)
             .spawn()
             .map_err(|error| spawn_failure(spec, &error))?;
         // One absolute deadline bounds the child wait and, on the normal path,
@@ -91,14 +129,8 @@ impl ProcessRunner for SystemRunner {
         let (sender, receiver) = mpsc::channel();
         start_reader(&mut child, false, sender.clone())?;
         start_reader(&mut child, true, sender)?;
-        let wait = child.wait_timeout(spec.deadline);
-        let (status, is_timed_out, wait_error) = match wait {
-            Ok(Some(status)) => (status.code(), false, None),
-            Ok(None) => (None, true, None),
-            Err(error) => (None, false, Some(error.to_string())),
-        };
-        let unsettled = is_unsettled(is_timed_out, wait_error.as_ref());
-        if unsettled && !terminate(&mut child) {
+        let wait = WaitOutcome::classify(child.wait_timeout(spec.deadline));
+        if wait.is_unsettled() && !terminate(&mut child) {
             return Err(MeasurementFailure::Transport(
                 "cannot terminate the measurement process".to_owned(),
             ));
@@ -107,29 +139,28 @@ impl ProcessRunner for SystemRunner {
         // that drain must get its full grace; capping it by an already-expired
         // absolute deadline would misreport a timeout as a transport error. The
         // normal path shares the absolute deadline.
-        let collect_deadline = if unsettled { None } else { Some(deadline) };
+        let collect_deadline = if wait.is_unsettled() {
+            None
+        } else {
+            Some(deadline)
+        };
         let (stdout, is_truncated) = collect(&receiver, &mut child, collect_deadline)?;
-        if let Some(detail) = wait_error {
+        if let Some(detail) = wait.wait_error {
             return Err(MeasurementFailure::Transport(format!(
                 "cannot wait for the measurement process: {detail}"
             )));
         }
-        if is_timed_out {
+        if wait.is_timed_out {
             return Err(MeasurementFailure::Timeout {
                 phase: "batch".to_owned(),
             });
         }
         Ok(ProcessOutput {
-            status,
+            status: wait.status,
             stdout,
             is_truncated,
         })
     }
-}
-
-/// Reports whether the child needs terminating before its streams are read.
-const fn is_unsettled(is_timed_out: bool, wait_error: Option<&String>) -> bool {
-    is_timed_out || wait_error.is_some()
 }
 
 fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {
