@@ -29,9 +29,6 @@ pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
 const COLLECT_GRACE: Duration = Duration::from_secs(2);
 /// The most a killed child may keep the wait bound before it is abandoned.
 const REAP_GRACE: Duration = Duration::from_secs(2);
-/// The least time a killed child's streams are drained for, so a timeout is
-/// still reported as a timeout when teardown consumes the whole budget.
-const DRAIN_FLOOR: Duration = Duration::from_millis(500);
 
 /// One bounded subprocess request.
 pub(crate) struct ProcessSpec {
@@ -148,17 +145,11 @@ impl ProcessRunner for SystemRunner {
                 "cannot terminate the measurement process".to_owned(),
             ));
         }
-        // The drain shares the absolute deadline. After a kill the readers must
-        // still observe the pipes close, so a drain that would otherwise get no
-        // time keeps a small floor: without it a timeout would be misreported
-        // as a transport failure, and a kill cannot leave a live pipe behind
-        // for long enough to matter.
-        let drain_deadline = if wait.is_unsettled() {
-            deadline.max(Instant::now() + DRAIN_FLOOR)
-        } else {
-            deadline
-        };
-        let (stdout, is_truncated) = collect(&receiver, &mut child, drain_deadline)?;
+        // The drain shares the absolute deadline. A timed-out child was killed,
+        // so its output is irrelevant and a drain that could not finish is not
+        // an additional failure: the timeout is reported with precedence, which
+        // is why the drain needs no grace past the deadline.
+        let collected = collect(&receiver, &mut child, deadline);
         if let Some(detail) = wait.wait_error {
             return Err(MeasurementFailure::Transport(format!(
                 "cannot wait for the measurement process: {detail}"
@@ -169,6 +160,7 @@ impl ProcessRunner for SystemRunner {
                 phase: "batch".to_owned(),
             });
         }
+        let (stdout, is_truncated) = collected?;
         Ok(ProcessOutput {
             status: wait.status,
             stdout,
