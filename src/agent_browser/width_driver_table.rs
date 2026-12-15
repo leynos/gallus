@@ -321,12 +321,19 @@ fn the_whole_case_is_bounded_when_close_times_out() {
     let started = std::time::Instant::now();
     let result = measure(&adapter);
     let elapsed = started.elapsed();
-    // The measurement itself succeeds; the bounded close must not outlive the
-    // case budget by more than a small scheduling margin.
+    // A close that runs past the budget leaves the survivor scan unbounded, so
+    // it is skipped and the case reports a bounded cleanup failure rather than a
+    // pass: cleanup could not verify the slot. The whole case still returns near
+    // its budget.
     assert_eq!(
         result.status(),
-        CaseStatus::Passed,
-        "a measured control must still pass despite a slow close"
+        CaseStatus::Error,
+        "a close that overruns the budget must not yield a passing case: {result:?}"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the overrun must be reported as a cleanup failure: {result:?}"
     );
     assert!(
         elapsed < Duration::from_secs(6),

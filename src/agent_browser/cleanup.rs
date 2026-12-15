@@ -211,19 +211,46 @@ impl AgentBrowserAdapter {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories. The close leaves a
         // small trailing slice for the survivor scan and the directory removals,
-        // so a close that times out cannot consume the whole remaining budget
-        // and push the rest of cleanup past the case budget.
+        // so a close that times out cannot consume the whole remaining budget.
+        //
+        // The survivor scan and its `kill` are additionally gated by one
+        // absolute deadline: once the whole-case budget is spent, the scan is
+        // not started, because its `/proc` walk and signals have no other bound.
+        // The directory removals are local and effectively instant, so they run
+        // regardless; skipping them would leak scratch state for a budget the
+        // case has already, at worst, marginally exceeded.
+        let deadline = case_started + self.config.case_budget;
         let remaining = self.cleanup_remaining_at(case_started);
         let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
-        // Survivor termination uses the configured grace capped by what is
-        // left, so the whole cleanup stays inside the single 30-second
-        // allowance even when a survivor ignores TERM.
-        let survivors = self
-            .inspect_survivors_within(&lease.ownership(), self.cleanup_remaining_at(case_started));
+        let survivors = Self::within(deadline, || {
+            self.inspect_survivors_within(
+                &lease.ownership(),
+                self.cleanup_remaining_at(case_started),
+            )
+        });
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
         close.or(survivors).or(scratch).or(browser).or(runtime)
+    }
+
+    /// Runs the survivor scan only while the whole-case deadline has not passed.
+    ///
+    /// The scan walks `/proc` and may signal survivors, neither of which has
+    /// another bound; once the budget is spent it is not started and reports a
+    /// bounded cleanup failure instead. Skips appear as a quarantine-worthy
+    /// failure rather than a clean result, so an unbounded scan is never
+    /// silently assumed to have found nothing.
+    fn within(
+        deadline: Instant,
+        step: impl FnOnce() -> Option<MeasurementFailure>,
+    ) -> Option<MeasurementFailure> {
+        if Instant::now() >= deadline {
+            return Some(MeasurementFailure::Cleanup(
+                "the survivor scan was skipped at the whole-case deadline".to_owned(),
+            ));
+        }
+        step()
     }
 }
 
