@@ -4,8 +4,10 @@
 //! deadlock the parent. Standard output and error are drained concurrently,
 //! each capped at 64 KiB, and collected under the same deadline as the child.
 //! A timed-out or unreadable child is terminated as a process group and reaped
-//! within a bounded grace period; a termination that cannot be confirmed is a
-//! transport failure, never a timeout.
+//! within a bounded grace period. Every phase is capped by one absolute
+//! deadline, so a timed-out close cannot spend its budget and then add a reap
+//! and a drain on top. A termination that cannot be confirmed is a transport
+//! failure, never a timeout.
 
 use std::{
     ffi::OsString,
@@ -23,8 +25,13 @@ use crate::case::MeasurementFailure;
 
 /// The byte cap for each standard stream.
 pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
+/// The post-exit drain budget; also the most the reap may take.
 const COLLECT_GRACE: Duration = Duration::from_secs(2);
+/// The most a killed child may keep the wait bound before it is abandoned.
 const REAP_GRACE: Duration = Duration::from_secs(2);
+/// The least time a killed child's streams are drained for, so a timeout is
+/// still reported as a timeout when teardown consumes the whole budget.
+const DRAIN_FLOOR: Duration = Duration::from_millis(500);
 
 /// One bounded subprocess request.
 pub(crate) struct ProcessSpec {
@@ -122,29 +129,36 @@ impl ProcessRunner for SystemRunner {
         let mut child = build_command(spec)
             .spawn()
             .map_err(|error| spawn_failure(spec, &error))?;
-        // One absolute deadline bounds the child wait and, on the normal path,
-        // the stream collection too, so the whole run stays within its budget.
-        let deadline = Instant::now() + spec.deadline;
+        // One absolute deadline bounds the whole run. The teardown graces are
+        // reserved from the budget in advance, so a close that times out cannot
+        // spend its budget and then add a reap and a drain on top; a short
+        // budget instead keeps half of itself for the wait, because killing a
+        // child that had almost finished is worse than a brief overrun.
+        let started = Instant::now();
+        let deadline = started + spec.deadline;
+        let teardown = REAP_GRACE + COLLECT_GRACE;
+        let wait_budget = (spec.deadline / 2).max(spec.deadline.saturating_sub(teardown));
         start_writer(&mut child, spec.stdin.clone())?;
         let (sender, receiver) = mpsc::channel();
         start_reader(&mut child, false, sender.clone())?;
         start_reader(&mut child, true, sender)?;
-        let wait = WaitOutcome::classify(child.wait_timeout(spec.deadline));
-        if wait.is_unsettled() && !terminate(&mut child) {
+        let wait = WaitOutcome::classify(child.wait_timeout(wait_budget));
+        if wait.is_unsettled() && !terminate(&mut child, deadline) {
             return Err(MeasurementFailure::Transport(
                 "cannot terminate the measurement process".to_owned(),
             ));
         }
-        // A killed child's readers observe end-of-file as the pipes close, so
-        // that drain must get its full grace; capping it by an already-expired
-        // absolute deadline would misreport a timeout as a transport error. The
-        // normal path shares the absolute deadline.
-        let collect_deadline = if wait.is_unsettled() {
-            None
+        // The drain shares the absolute deadline. After a kill the readers must
+        // still observe the pipes close, so a drain that would otherwise get no
+        // time keeps a small floor: without it a timeout would be misreported
+        // as a transport failure, and a kill cannot leave a live pipe behind
+        // for long enough to matter.
+        let drain_deadline = if wait.is_unsettled() {
+            deadline.max(Instant::now() + DRAIN_FLOOR)
         } else {
-            Some(deadline)
+            deadline
         };
-        let (stdout, is_truncated) = collect(&receiver, &mut child, collect_deadline)?;
+        let (stdout, is_truncated) = collect(&receiver, &mut child, drain_deadline)?;
         if let Some(detail) = wait.wait_error {
             return Err(MeasurementFailure::Transport(format!(
                 "cannot wait for the measurement process: {detail}"
@@ -212,14 +226,12 @@ fn start_reader(
 fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
-    absolute: Option<Instant>,
+    absolute: Instant,
 ) -> Result<(Vec<u8>, bool), MeasurementFailure> {
-    // The drain is capped by a short post-exit grace, and on the normal path
-    // also by the run's absolute deadline so a lingering descendant cannot hold
-    // the reader open past the run budget. After a kill the drain gets the full
-    // grace, because the readers must observe the pipes close.
-    let grace_deadline = Instant::now() + COLLECT_GRACE;
-    let deadline = absolute.map_or(grace_deadline, |end| end.min(grace_deadline));
+    // The drain is capped by a short post-exit grace but never past the run's
+    // absolute deadline, so neither a lingering descendant nor a timed-out
+    // close can keep the reader open beyond the run budget.
+    let deadline = (Instant::now() + COLLECT_GRACE).min(absolute);
     let mut stdout = None;
     let mut stderr_truncated = false;
     for _ in 0..2 {
@@ -228,7 +240,7 @@ fn collect(
             Ok((false, bytes, truncated)) => stdout = Some((bytes, truncated)),
             Ok((true, _bytes, truncated)) => stderr_truncated = truncated,
             Err(_) => {
-                let _ = terminate(child);
+                let _ = terminate(child, deadline);
                 return Err(MeasurementFailure::Transport(
                     "the measurement process left its output streams open".to_owned(),
                 ));
@@ -254,12 +266,20 @@ fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
 }
 
 /// Terminates the child and its group, returning whether the child was reaped.
-fn terminate(child: &mut Child) -> bool {
+///
+/// The reap is capped by `absolute`, so teardown after a timed-out close stays
+/// inside the run's budget rather than adding a fresh grace on top.
+fn terminate(child: &mut Child, absolute: Instant) -> bool {
     #[cfg(unix)]
     {
         let pid = child.id();
         super::termination::kill_group(pid);
     }
     drop(child.kill());
-    child.wait_timeout(REAP_GRACE).ok().flatten().is_some()
+    let reap = REAP_GRACE.min(absolute.saturating_duration_since(Instant::now()));
+    child
+        .wait_timeout(reap.max(Duration::from_millis(1)))
+        .ok()
+        .flatten()
+        .is_some()
 }

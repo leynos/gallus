@@ -252,10 +252,10 @@ fn a_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
 #[ignore = "drives real processes; run the host lane with `make width-adapter`"]
 fn the_default_case_budget_bounds_a_timed_out_close() {
     // With the production defaults (a 30 s whole-case budget), a close that
-    // blocks for 40 s must be cut short at the remaining budget and followed by
-    // cleanup. A floor above the 5 s reserve and the 2 s collection grace
-    // proves the deadline came from the whole-case budget, and the ceiling
-    // proves the close did not run to completion.
+    // blocks for 40 s must be cut short inside that budget and followed by
+    // cleanup. The floor proves the close was given the whole-case budget and
+    // not the short cleanup reserve; the ceiling proves the entire case,
+    // including the runner's reap and drain graces, stays within 30 s.
     let root = scratch_root().expect("the scratch root should exist");
     let adapter = adapter_with(&root, Behaviour::SlowClose, |_config| {})
         .expect("the slow-close adapter should build");
@@ -273,9 +273,9 @@ fn the_default_case_budget_bounds_a_timed_out_close() {
          {elapsed:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(38),
+        elapsed < Duration::from_secs(30),
         "the whole case, including the timed-out close and cleanup, must stay within the 30 s \
-         budget plus bounded grace: took {elapsed:?}"
+         budget: took {elapsed:?}"
     );
     let second = measure(&adapter);
     assert_eq!(

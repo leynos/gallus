@@ -2,6 +2,7 @@
 
 use std::{
     ffi::OsString,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -196,11 +197,20 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         "the unrelated process must be left alone"
     );
     // The stranger keeps the slot from being certified clean until it is gone.
-    let recheck = table.scan(&ownership).expect("the rescan should succeed");
-    assert!(
-        recheck.owned.is_empty() && !recheck.unverified.is_empty(),
-        "the owned descendant is gone and the stranger blocks reuse: {recheck:?}"
-    );
+    // A TERM-ignoring child can outlive the terminate grace by a scheduling
+    // moment, so the scan is polled until it settles rather than sampled once.
+    let settle = Instant::now() + Duration::from_secs(10);
+    loop {
+        let recheck = table.scan(&ownership).expect("the rescan should succeed");
+        if recheck.owned.is_empty() && !recheck.unverified.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < settle,
+            "the owned descendant never cleared and the stranger never blocked reuse: {recheck:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     drop(stranger.kill());
     drop(stranger.wait());
 }

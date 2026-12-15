@@ -873,8 +873,13 @@ of the ordinary gate graph.
   (`.codescene/code-health-rules.json`) as a validated defensive marker; the
   corpus holds only JSON, Markdown and a licence, which CodeScene reports as
   unsupported types, so no hosted project setting is required.
-- Cooperative cancellation that carries a partial report is out of scope for
-  this slice and tracked as issue #25.
+- Confirmed-readiness interruption with `RunCancelled` and a partial report is
+  delivered and tested (`tests/python/test_width.py`); issue #25 tracks only
+  the remaining gap of prompt cancellation while the native case is in flight.
+- The whole-case deadline now bounds the runner's own teardown: the reap and
+  drain graces are reserved from the budget, so a close that times out returns
+  inside the 30-second limit. The live lane asserts the complete case stays
+  under 30 seconds.
 
 Next action: commit the adapter-bound evidence, rerun the eight gates on the
 final head, then take the PR through readiness, review reconciliation and merge.

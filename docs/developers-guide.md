@@ -305,7 +305,12 @@ entry and survivor-scan failures. It also emits the counters
 limited to bounded categories and phases; event fields add the adapter
 identity, generation and elapsed milliseconds. The library uses only the
 tracing and metrics facades and installs neither a subscriber nor a recorder.
-See [design §11](gallus-design.md#11-browser-pool-and-execution).
+The process runner bounds every phase by one absolute deadline. A subprocess is
+waited for until the budget less a reserved teardown, and the reap and the
+post-exit drain are both capped by the same deadline, so a `close` that times
+out returns inside the whole-case budget rather than adding its own graces on
+top. A killed child keeps a small drain floor so a timeout is still reported as
+a timeout. See [design §11](gallus-design.md#11-browser-pool-and-execution).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
