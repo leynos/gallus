@@ -30,6 +30,9 @@ pub(super) enum Behaviour {
     Mixed,
     /// Answers the batch, then blocks in `close` past any sane budget.
     SlowClose,
+    /// Leaves a TERM-ignoring owned survivor and blocks in `close`, so one case
+    /// exercises the timed-out close and the survivor-termination path together.
+    SlowCloseSurvivor,
 }
 
 impl Behaviour {
@@ -40,6 +43,7 @@ impl Behaviour {
             Self::Stranger => "stranger",
             Self::Mixed => "mixed",
             Self::SlowClose => "slow_close",
+            Self::SlowCloseSurvivor => "slow_close_survivor",
         }
     }
 }
@@ -79,6 +83,17 @@ def spawn_stranger(namespace):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     record("stranger.pid", child.pid)
 
+def spawn_owned_survivor():
+    # Inherits this process's environment, so the lease values the adapter wrote
+    # (session namespace, home and runtime paths) are carried, which is exactly
+    # what makes the process verified-owned. It ignores TERM, so only the KILL
+    # after the survivor grace can end it.
+    child = subprocess.Popen(
+        ["/usr/bin/setsid", "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    record("survivor.pid", child.pid)
+
 def rows(commands):
     out = []
     for command in commands:
@@ -116,7 +131,7 @@ def rows(commands):
 args = sys.argv[1:]
 namespace = args[args.index("--namespace") + 1] if "--namespace" in args else ""
 if "close" in args:
-    if MODE == "slow_close":
+    if MODE in ("slow_close", "slow_close_survivor"):
         time.sleep(40)
     sys.exit(0)
 mode_rows = rows(json.load(sys.stdin))
@@ -125,6 +140,8 @@ if once():
         spawn_holder()
     if MODE in ("stranger", "mixed"):
         spawn_stranger(namespace)
+    if MODE == "slow_close_survivor":
+        spawn_owned_survivor()
 json.dump(mode_rows, sys.stdout)
 sys.stdout.flush()
 "#;

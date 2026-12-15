@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from conftest import AGENT_BROWSER, CHROME, SCRATCH, SOURCE
 from gallus import BrowserViewPool, RunError
-from interrupt_support import CHILD, hanging_server, read_until, surviving_processes
+from interrupt_support import CHILD, hanging_server, surviving_processes
 
 COLLISION_CHILD = """\
 import os
@@ -145,17 +145,20 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:
         env=os.environ.copy(),
     )
     try:
-        # WAITING is printed by the child immediately before the blocking
-        # readiness call, so SIGINT is delivered while that native wait is the
-        # only work outstanding. Startup (agent-browser and Chrome cold start)
-        # can take tens of seconds under load, so allow a generous window before
-        # the readiness wait begins.
-        handshake = read_until(process.stdout, {"WAITING"}, timeout=90)
-        assert handshake == "WAITING", (
-            f"the child must enter its native readiness wait before SIGINT: {handshake!r}"
+        # The page has loaded (its `/loaded` beacon fired) and its readiness
+        # marker never appears. The batch runs navigate and then the readiness
+        # wait with no other work between them, so once the page has loaded the
+        # only step that can still be outstanding is that blocking wait: the
+        # interruption is confirmed-readiness, not one that lands before the
+        # native case starts. Startup (agent-browser and Chrome cold start) can
+        # take tens of seconds under load, so the beacon gets a generous window.
+        requested_ready = requested.wait(timeout=90)
+        assert requested_ready, (
+            "the page must load and confirm the readiness wait is in progress"
+            " before SIGINT"
         )
         process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=60)
+        stdout, stderr = process.communicate(timeout=90)
     finally:
         if process.poll() is None:
             process.kill()
@@ -163,30 +166,26 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    # A signal delivered while the native case is in flight is observed and
-    # either cancels the call (RunCancelled, a KeyboardInterrupt subclass) or is
-    # surfaced as the raw KeyboardInterrupt; if the bounded case finishes its
-    # own result first, the call returns a typed status. All three mean the
-    # interrupt reached the in-flight call without corrupting it. The guarantee
-    # this test pins deterministically is that the interrupted case stays within
-    # its budget and leaves no surviving owned process, whatever the race yields.
+    # The signal lands while the native readiness wait is the only work
+    # outstanding, so the call must be cancelled with the module's typed error
+    # and a partial report that names the owned session.
     elapsed = time.monotonic() - started
     assert elapsed < 120, (
         f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
     )
-    assert (
-        "RunCancelled" in stdout
-        or "KeyboardInterrupt" in stdout
-        or "RETURNED=" in stdout
-    ), (
-        f"the child must report a completed or interrupted outcome, got {stdout!r} {stderr!r}"
+    assert "RunCancelled" in stdout, (
+        "a confirmed-readiness interrupt must raise RunCancelled, not return or"
+        f" surface a raw interrupt: {stdout!r} {stderr!r}"
     )
-    # A partial report, when present, carries a real session identifier, and no
-    # process belonging to that session survives.
-    for line in stdout.splitlines():
-        if line.startswith("SESSION="):
-            session = line.split("=", 1)[1]
-            assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
-                f"the partial report must carry a real session identifier, got {session!r}"
-            )
-            assert not surviving_processes(session)
+    sessions = [
+        line.split("=", 1)[1]
+        for line in stdout.splitlines()
+        if line.startswith("SESSION=")
+    ]
+    assert sessions, f"RunCancelled must carry a partial report with a session: {stdout!r}"
+    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", sessions[0]), (
+        f"the partial report must carry a real session identifier, got {sessions[0]!r}"
+    )
+    assert not surviving_processes(sessions[0]), (
+        f"the cancelled case must leave no surviving owned process: {sessions[0]}"
+    )

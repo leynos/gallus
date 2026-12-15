@@ -250,6 +250,43 @@ fn a_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "drives real processes; run the host lane with `make width-adapter`"]
+fn a_timed_out_close_with_an_owned_survivor_stays_in_budget() {
+    // The close and the survivor-termination path can both run in one case. The
+    // survivor ignores TERM, so terminate sleeps its whole grace before KILL;
+    // that grace must be the configured survivor grace capped by the remaining
+    // budget, never the whole remainder, or the case would exceed 30 seconds.
+    let root = scratch_root().expect("the scratch root should exist");
+    let adapter = adapter_with(&root, Behaviour::SlowCloseSurvivor, |_config| {})
+        .expect("the slow-close-survivor adapter should build");
+    let started = Instant::now();
+    let first = measure(&adapter);
+    let elapsed = started.elapsed();
+    let survivor = recorded(root.path(), "survivor.pid").expect("the survivor pid is recorded");
+    assert_eq!(
+        first.reason().name(),
+        "cleanup",
+        "a timed-out close with a survivor is a cleanup failure: {first:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(30),
+        "the case, including the timed-out close and survivor termination, must stay within 30 s: \
+         took {elapsed:?}"
+    );
+    assert!(
+        settles_within(Duration::from_secs(5), || !is_alive(survivor)),
+        "the owned TERM-ignoring survivor must be killed within the case (pid {survivor})"
+    );
+    let second = measure(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "the timed-out close must still quarantine the slot: {second:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "drives real processes; run the host lane with `make width-adapter`"]
 fn the_default_case_budget_bounds_a_timed_out_close() {
     // With the production defaults (a 30 s whole-case budget), a close that
     // blocks for 40 s must be cut short inside that budget and followed by

@@ -77,7 +77,7 @@ impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
         ownership: &CaseOwnership,
-        grace: Duration,
+        remaining: Duration,
     ) -> Option<MeasurementFailure> {
         let scan = match self.scan_survivors(ownership) {
             Ok(scan) => scan,
@@ -85,9 +85,15 @@ impl AgentBrowserAdapter {
         };
         // Verified-owned processes are terminated first, whatever else the
         // scan found, so a labelled stranger cannot strand the real workload.
+        // The grace is the configured survivor grace capped by what is left of
+        // the budget, never the whole remainder: `terminate` sleeps the grace,
+        // so passing the remainder would let a TERM-ignoring survivor consume
+        // the case budget before KILL and the removals even run.
         let had_owned = !scan.owned.is_empty();
         if had_owned {
-            self.support.processes.terminate(&scan.owned, grace);
+            self.support
+                .processes
+                .terminate(&scan.owned, self.config.survivor_grace.min(remaining));
         }
         self.cleanup_verdict(&scan, ownership, had_owned)
     }
@@ -209,8 +215,9 @@ impl AgentBrowserAdapter {
         // and push the rest of cleanup past the case budget.
         let remaining = self.cleanup_remaining_at(case_started);
         let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
-        // Survivor termination uses what is left as its grace, so the whole
-        // cleanup stays inside the single 30-second allowance.
+        // Survivor termination uses the configured grace capped by what is
+        // left, so the whole cleanup stays inside the single 30-second
+        // allowance even when a survivor ignores TERM.
         let survivors = self
             .inspect_survivors_within(&lease.ownership(), self.cleanup_remaining_at(case_started));
         let scratch = self.remove_case(lease);
