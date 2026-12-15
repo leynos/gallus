@@ -706,6 +706,16 @@ and evidence before declaring completion.
   consumes the reference's explicit readiness evidence, the mixed isolation
   test now includes a genuine owned descendant, and `test_width.py` is split
   under the 400-line limit. The proof assessment returned clear.
+- [x] 2026-12-14 UTC. The second review round then found a regression: the
+  signal poll held the GIL across its wait, so a second Python thread could not
+  reach the busy rejection. `poll_for_interrupt` now releases the GIL during
+  the sleep and holds it only for the signal check. A regression test proves a
+  non-numeric rectangle width is a protocol error, not a fractional width,
+  through the adapter boundary. The two-pool test asserts the invariant that at
+  most one racing call reports `busy`. Prompt cancellation that also carries a
+  partial report remains out of reach on the synchronous `thread::scope`-joined
+  design, and the real-browser transform and pipe-holder cases belong to the
+  host-only `make width-browser` lane.
 
 ## Surprises & discoveries
 
