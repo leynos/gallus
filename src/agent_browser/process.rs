@@ -84,6 +84,9 @@ impl ProcessRunner for SystemRunner {
         let mut child = command
             .spawn()
             .map_err(|error| spawn_failure(spec, &error))?;
+        // One absolute deadline bounds the child wait and, on the normal path,
+        // the stream collection too, so the whole run stays within its budget.
+        let deadline = Instant::now() + spec.deadline;
         start_writer(&mut child, spec.stdin.clone())?;
         let (sender, receiver) = mpsc::channel();
         start_reader(&mut child, false, sender.clone())?;
@@ -94,12 +97,18 @@ impl ProcessRunner for SystemRunner {
             Ok(None) => (None, true, None),
             Err(error) => (None, false, Some(error.to_string())),
         };
-        if is_unsettled(is_timed_out, wait_error.as_ref()) && !terminate(&mut child) {
+        let unsettled = is_unsettled(is_timed_out, wait_error.as_ref());
+        if unsettled && !terminate(&mut child) {
             return Err(MeasurementFailure::Transport(
                 "cannot terminate the measurement process".to_owned(),
             ));
         }
-        let (stdout, is_truncated) = collect(&receiver, &mut child, spec.deadline)?;
+        // A killed child's readers observe end-of-file as the pipes close, so
+        // that drain must get its full grace; capping it by an already-expired
+        // absolute deadline would misreport a timeout as a transport error. The
+        // normal path shares the absolute deadline.
+        let collect_deadline = if unsettled { None } else { Some(deadline) };
+        let (stdout, is_truncated) = collect(&receiver, &mut child, collect_deadline)?;
         if let Some(detail) = wait_error {
             return Err(MeasurementFailure::Transport(format!(
                 "cannot wait for the measurement process: {detail}"
@@ -172,11 +181,14 @@ fn start_reader(
 fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
-    budget: Duration,
+    absolute: Option<Instant>,
 ) -> Result<(Vec<u8>, bool), MeasurementFailure> {
-    // Collection shares one deadline with the child: stream draining must not
-    // add a separate grace on top of the phase budget.
-    let deadline = Instant::now() + budget.min(COLLECT_GRACE);
+    // The drain is capped by a short post-exit grace, and on the normal path
+    // also by the run's absolute deadline so a lingering descendant cannot hold
+    // the reader open past the run budget. After a kill the drain gets the full
+    // grace, because the readers must observe the pipes close.
+    let grace_deadline = Instant::now() + COLLECT_GRACE;
+    let deadline = absolute.map_or(grace_deadline, |end| end.min(grace_deadline));
     let mut stdout = None;
     let mut stderr_truncated = false;
     for _ in 0..2 {

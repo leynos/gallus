@@ -98,6 +98,33 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
     );
 }
 
+#[test]
+fn a_lingering_descendant_is_bounded_by_the_collection_grace() {
+    // Even with a long declared deadline, a descendant that holds the pipe open
+    // after the child exits must not keep the run alive for the whole deadline:
+    // collection is capped by the short post-exit grace.
+    let spec = process_spec(
+        "/bin/sh",
+        &["-c", "(sleep 30) & exit 0"],
+        Duration::from_secs(20),
+    );
+    let started = Instant::now();
+    let outcome = SystemRunner.run(&spec);
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Transport(ref detail))
+                if detail.contains("output streams")
+        ),
+        "a lingering descendant must surface as a bounded transport failure: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "collection must be capped by the grace, not the declared deadline: took {:?}",
+        started.elapsed()
+    );
+}
+
 /// The full review scenario: an owned descendant that inherits the lease
 /// environment holds a pipe open while the short-lived command exits, and an
 /// unrelated process carries the same namespace in its arguments. The owned
