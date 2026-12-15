@@ -269,52 +269,41 @@ fn a_fractional_width_retains_its_raw_evidence() {
     );
 }
 
-#[test]
-fn a_non_numeric_width_is_a_protocol_error_not_fractional() {
+/// Runs a case whose width field is replaced by `token` and asserts the
+/// response is a protocol error with no raw width evidence, not a fractional
+/// width. Shared by the malformed-rectangle regressions.
+fn assert_malformed_width_is_protocol(token: &str) {
     let mut settings = well_formed();
-    // Replace the integer width with a JSON string, so the field is present but
-    // not a number. That is a malformed response, not fractional geometry.
-    settings.fractional_width = Some("\"not-a-number\"".to_owned());
+    settings.fractional_width = Some(token.to_owned());
     let result = run(settings);
     assert_eq!(
         result.status(),
         CaseStatus::Error,
-        "a non-numeric width is a protocol error"
+        "a malformed width {token} must be a protocol error"
     );
     assert_eq!(
         result.reason().name(),
         "protocol",
-        "a malformed rectangle must not become a fractional-width result"
+        "a malformed width {token} must not become a fractional-width result"
     );
     assert_eq!(
         result.raw_width(),
         None,
-        "a malformed rectangle carries no raw width evidence"
+        "a malformed width {token} carries no raw width evidence"
     );
 }
 
 #[test]
+fn a_non_numeric_width_is_a_protocol_error_not_fractional() {
+    // A JSON string is present but not a number: malformed, not fractional.
+    assert_malformed_width_is_protocol("\"not-a-number\"");
+}
+
+#[test]
 fn a_missing_width_field_is_a_protocol_error() {
-    let mut settings = well_formed();
-    // A JSON null for the width is a present-but-absent field: malformed, not
-    // fractional, and not absence of the whole object.
-    settings.fractional_width = Some("null".to_owned());
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Error,
-        "a null width is a protocol error"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "protocol",
-        "a missing width field must not become a fractional-width result"
-    );
-    assert_eq!(
-        result.raw_width(),
-        None,
-        "a malformed rectangle carries no raw width evidence"
-    );
+    // A JSON null is a present-but-absent field: malformed, not fractional, and
+    // not absence of the whole object.
+    assert_malformed_width_is_protocol("null");
 }
 
 #[test]
