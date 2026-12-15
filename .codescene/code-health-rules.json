@@ -1,0 +1,11 @@
+{
+  "usage" : "Repo-scoped CodeScene overrides. The corpus is sealed Galen oracle data: JSON manifests, JSON case files, Markdown and a licence. CodeScene reports all of them as unsupported file types, so it scores nothing here; this rule set is a defensive marker so a stray source file under the corpus stays tracked without gating on the advisory Large Method rule. Every critical rule is left at its default.",
+  "rule_sets" : [ {
+    "matching_content_path" : "tests/conformance/corpus/**",
+    "matching_content_path_doc" : "Sealed corpus data, not authored source; confirmed unscored because the file types are unsupported.",
+    "rules" : [ {
+      "name" : "Large Method",
+      "weight" : 0.0
+    } ]
+  } ]
+}

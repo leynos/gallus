@@ -139,12 +139,13 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
 
     let namespace = format!("gallus-mixed-{}-{}", std::process::id(), line!());
     // An owned descendant: it inherits the lease environment value the daemon
-    // sets, and it ignores TERM so only the escalation reaches it.
+    // sets, holds a pipe open (its stdout is a pipe the parent keeps alive), and
+    // ignores TERM so only the escalation reaches it.
     let mut owned = std::process::Command::new("/bin/sh")
         .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
         .env("AGENT_BROWSER_SESSION", &namespace)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the owned descendant should start");

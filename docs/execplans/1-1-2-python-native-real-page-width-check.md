@@ -738,6 +738,19 @@ and evidence before declaring completion.
   (needs cooperative cancellation), host-lane transformed-fixture and
   adapter-level pipe-holder cases, and the CodeScene exclusion analysis. This
   is an intractable impasse awaiting owner direction.
+- [x] 2026-12-15 UTC. Owner dispositions recorded. The owner **accepts** the
+  PID-reuse residual on the start-time-guarded TERM/KILL rather than funding
+  pidfd signalling, and **accepts the risk** that a same-user but
+  ptrace-restricted `/proc/<pid>/environ` could cause an owned survivor to be
+  skipped rather than quarantined. On the host-lane item: the
+  transformed-element and transformed-ancestor fixtures now run in the live
+  `width-browser` lane asserting a `capability` failure on a real browser, and
+  the mixed process test now starts its owned descendant with a pipe it
+  genuinely holds open. The CodeScene corpus exclusion is recorded in-repo at
+  `.codescene/code-health-rules.json` (validated with
+  `cs rules-config validate`); the corpus holds only JSON, Markdown and a
+  licence, which CodeScene reports as unsupported file types, so it scores
+  nothing there. The cooperative-cancellation gap is tracked as issue #25.
 
 ## Surprises & discoveries
 

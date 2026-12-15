@@ -128,6 +128,7 @@ fn width_browser_fresh_sessions_and_isolation() {
     );
     let mut sessions = assert_verdicts(&adapter, &server);
     sessions.extend(assert_storage_isolation(&adapter, &server));
+    sessions.extend(assert_transforms_rejected(&adapter, &server));
     sessions.push(assert_missing_marker(&adapter, &server));
     assert_no_survivors(&sessions);
     let reused = reuse::reused_session(&paths, &server);
@@ -226,6 +227,49 @@ fn assert_storage_isolation(adapter: &AgentBrowserAdapter, server: &FixtureServe
         "a fresh case must not see the previous case's storage"
     );
     session_names(&[&sentinel, &after])
+}
+
+/// The transform guard must reject a real transformed element and a real
+/// transformed ancestor as capability failures, not silently measure them.
+fn assert_transforms_rejected(
+    adapter: &AgentBrowserAdapter,
+    server: &FixtureServer,
+) -> Vec<String> {
+    let element = case(
+        adapter,
+        server.url("transformed-element.html"),
+        "[data-test-ready]",
+        "transformed-element",
+    );
+    assert_eq!(
+        element.status(),
+        CaseStatus::Inconclusive,
+        "a transformed element must be inconclusive: {:?}",
+        element.reason()
+    );
+    assert_eq!(
+        element.reason().name(),
+        "capability",
+        "a transformed element is a capability failure, not a measurement"
+    );
+    let ancestor = case(
+        adapter,
+        server.url("transformed-ancestor.html"),
+        "[data-test-ready]",
+        "transformed-ancestor",
+    );
+    assert_eq!(
+        ancestor.status(),
+        CaseStatus::Inconclusive,
+        "a transformed ancestor must be inconclusive: {:?}",
+        ancestor.reason()
+    );
+    assert_eq!(
+        ancestor.reason().name(),
+        "capability",
+        "a transformed ancestor is a capability failure, not a measurement"
+    );
+    session_names(&[&element, &ancestor])
 }
 
 fn assert_missing_marker(adapter: &AgentBrowserAdapter, server: &FixtureServer) -> String {
