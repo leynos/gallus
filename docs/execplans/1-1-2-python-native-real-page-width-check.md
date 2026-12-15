@@ -784,6 +784,17 @@ and evidence before declaring completion.
   25.85 s). The mixed-ownership `/proc` rescan now settles under load instead
   of sampling once.
 
+- [x] 2026-12-15 UTC. Closed the fourth assessment's two items. Survivor
+  termination no longer receives the whole remaining budget as its TERM-to-KILL
+  grace; it is the configured 200 ms grace capped by the remainder, so a
+  TERM-ignoring survivor cannot consume the budget before KILL and the
+  directory removals. A live lane leaves an owned TERM-ignoring survivor and
+  blocks close in one case, asserting a sub-30-second return and the kill. The
+  interruption test now signals only once the never-ready page has loaded, when
+  the blocking readiness wait is the last step, and requires `RunCancelled`
+  with a partial report naming the session and no surviving process; the Python
+  lane passes 16/16.
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
