@@ -795,6 +795,15 @@ and evidence before declaring completion.
   with a partial report naming the session and no surviving process; the Python
   lane passes 16/16.
 
+- [x] 2026-12-16 UTC. The reviewer showed the survivor scan and its `kill`
+  had no bound of their own. Cleanup now gates the scan on one absolute
+  whole-case deadline: once the budget is spent the scan is not started and the
+  case reports a bounded cleanup failure rather than a pass, because the slot
+  could not be verified. The directory removals still run (local and
+  effectively instant). The fake-runner budget test now asserts that bounded
+  cleanup error, and the live survivor lane still returns under 30 s. Clippy's
+  `unused_self` forced the gate helper to be an associated function.
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
