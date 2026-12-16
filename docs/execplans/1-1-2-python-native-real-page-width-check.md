@@ -908,7 +908,7 @@ design exclude, and neither is an implementable defect in the delivered code.
 
 Next action: the plan owner decides whether to (a) accept the current evidence
 (the page-load beacon plus the batch ordering, where navigate returns before
-the readiness wait and nothing else blocks in the window), or (b) authorise
+the readiness wait and nothing else blocks in the window), or (b) authorize
 restructuring the measurement batch to carry a wait-start signal, which belongs
 with the cooperative-cancellation work in issue #25.
 
