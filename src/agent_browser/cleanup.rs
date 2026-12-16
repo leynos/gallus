@@ -77,9 +77,12 @@ impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
         ownership: &CaseOwnership,
-        remaining: Duration,
+        deadline: Instant,
     ) -> Option<MeasurementFailure> {
-        let scan = match self.scan_survivors(ownership) {
+        // The scan itself is bounded by `deadline`: a `/proc` walk can outlast
+        // the budget under load, and a truncated walk is a failure, not a clean
+        // result, so an unvisited process is never assumed absent.
+        let scan = match self.scan_survivors_before(ownership, deadline) {
             Ok(scan) => scan,
             Err(failure) => return Some(failure),
         };
@@ -89,55 +92,53 @@ impl AgentBrowserAdapter {
         // the budget, never the whole remainder: `terminate` sleeps the grace,
         // so passing the remainder would let a TERM-ignoring survivor consume
         // the case budget before KILL and the removals even run.
+        let remaining = deadline.saturating_duration_since(Instant::now());
         let had_owned = !scan.owned.is_empty();
         if had_owned {
             self.support
                 .processes
                 .terminate(&scan.owned, self.config.survivor_grace.min(remaining));
         }
-        self.cleanup_verdict(&scan, ownership, had_owned)
-    }
-
-    /// Decides whether a scan leaves the slot reusable.
-    ///
-    /// Unverified processes are never signalled — a label in an argument is not
-    /// authority to kill — so their presence outranks any survivor the rescan
-    /// reports and quarantines the slot instead.
-    fn cleanup_verdict(
-        &self,
-        scan: &OwnershipScan,
-        ownership: &CaseOwnership,
-        had_owned: bool,
-    ) -> Option<MeasurementFailure> {
-        if let Some(failure) = unverified_failure(scan) {
+        // Unverified processes are never signalled — a label in an argument is
+        // not authority to kill — so their presence outranks any survivor the
+        // rescan reports and quarantines the slot instead.
+        if let Some(failure) = unverified_failure(&scan) {
             return Some(failure);
         }
         had_owned
-            .then(|| self.remaining_survivors(ownership))
+            .then(|| self.remaining_survivors(ownership, deadline))
             .flatten()
     }
 
-    fn scan_survivors(
+    fn scan_survivors_before(
         &self,
         ownership: &CaseOwnership,
+        deadline: Instant,
     ) -> Result<OwnershipScan, MeasurementFailure> {
-        self.support.processes.scan(ownership).map_err(|error| {
-            metrics::counter!(
-                "gallus.browser.survivor_scan.failures",
-                "category" => "scan"
-            )
-            .increment(1);
-            tracing::warn!(
-                adapter_id = self.id,
-                category = "survivor_scan",
-                "cannot inspect owned processes"
-            );
-            MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
-        })
+        self.support
+            .processes
+            .scan_before(ownership, deadline)
+            .map_err(|error| {
+                metrics::counter!(
+                    "gallus.browser.survivor_scan.failures",
+                    "category" => "scan"
+                )
+                .increment(1);
+                tracing::warn!(
+                    adapter_id = self.id,
+                    category = "survivor_scan",
+                    "cannot inspect owned processes"
+                );
+                MeasurementFailure::Cleanup(format!("cannot inspect owned processes: {error}"))
+            })
     }
 
-    fn remaining_survivors(&self, ownership: &CaseOwnership) -> Option<MeasurementFailure> {
-        match self.scan_survivors(ownership) {
+    fn remaining_survivors(
+        &self,
+        ownership: &CaseOwnership,
+        deadline: Instant,
+    ) -> Option<MeasurementFailure> {
+        match self.scan_survivors_before(ownership, deadline) {
             Ok(scan) => survivor_state(&scan),
             Err(failure) => Some(failure),
         }
@@ -223,10 +224,7 @@ impl AgentBrowserAdapter {
         let remaining = self.cleanup_remaining_at(case_started);
         let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
         let survivors = Self::within(deadline, || {
-            self.inspect_survivors_within(
-                &lease.ownership(),
-                self.cleanup_remaining_at(case_started),
-            )
+            self.inspect_survivors_within(&lease.ownership(), deadline)
         });
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);

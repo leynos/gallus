@@ -9,7 +9,11 @@
 //! environment carries a lease-scoped value; a process that merely names the
 //! session in its arguments is *unverified* and is never signalled.
 
-use std::{path::PathBuf, thread, time::Duration};
+use std::{
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use cap_std::{ambient_authority, fs::Dir};
 
@@ -68,6 +72,17 @@ pub(crate) trait ProcessTable: Send + Sync {
     /// Returns the owned and unverified processes for one case.
     fn scan(&self, ownership: &CaseOwnership) -> Result<OwnershipScan, String>;
 
+    /// Returns the owned and unverified processes, stopping at `deadline`.
+    ///
+    /// The default ignores the deadline, so a fake need not model time.
+    fn scan_before(
+        &self,
+        ownership: &CaseOwnership,
+        _deadline: Instant,
+    ) -> Result<OwnershipScan, String> {
+        self.scan(ownership)
+    }
+
     /// Sends TERM to the verified processes, then KILL those that survive
     /// `grace`.
     fn terminate(&self, processes: &[u32], grace: Duration);
@@ -79,6 +94,14 @@ pub(crate) struct SystemProcessTable;
 impl ProcessTable for SystemProcessTable {
     fn scan(&self, ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
         scan_owned_processes(ownership)
+    }
+
+    fn scan_before(
+        &self,
+        ownership: &CaseOwnership,
+        deadline: Instant,
+    ) -> Result<OwnershipScan, String> {
+        scan_owned_processes_before(ownership, Some(deadline))
     }
 
     fn terminate(&self, processes: &[u32], grace: Duration) { terminate(processes, grace); }
@@ -97,6 +120,23 @@ impl ProcessTable for SystemProcessTable {
 /// read for a reason other than the process having exited or being owned by
 /// another user.
 pub fn scan_owned_processes(ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
+    scan_owned_processes_before(ownership, None)
+}
+
+/// Scans `/proc`, stopping once `deadline` passes.
+///
+/// A walk over every PID can outlast a case budget under load, so a bounded
+/// walk returns what it has and reports the truncation by error rather than
+/// silently treating the unvisited remainder as clean. `None` walks to the end.
+///
+/// # Errors
+///
+/// As [`scan_owned_processes`], and additionally when `deadline` passes before
+/// every entry has been classified.
+pub(crate) fn scan_owned_processes_before(
+    ownership: &CaseOwnership,
+    deadline: Option<Instant>,
+) -> Result<OwnershipScan, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
         .map_err(|error| format!("cannot open /proc: {error}"))?;
     let entries = proc_dir
@@ -105,6 +145,9 @@ pub fn scan_owned_processes(ownership: &CaseOwnership) -> Result<OwnershipScan, 
     let own_pid = std::process::id();
     let mut scan = OwnershipScan::default();
     for raw_entry in entries {
+        if deadline.is_some_and(|limit| Instant::now() >= limit) {
+            return Err("the process scan reached its deadline".to_owned());
+        }
         let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
