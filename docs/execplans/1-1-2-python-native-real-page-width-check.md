@@ -885,32 +885,32 @@ independent interval specification and lemmas; `target/width-verification/`
 holds only generated output. `make verify-width` is host-only and is not part
 of the ordinary gate graph.
 
-2026-12-16. One review item remains open and is an architecture boundary, not a
-defect.
+2026-12-16. One review item was an architecture boundary, not a defect, and the
+owner has now decided it.
 
 All implementable findings from five review rounds are fixed, gate-green and
-CI-green on `fc1ced5`: verified environment-based ownership, the whole-case
-deadline bounding the subprocess run and the `/proc` walk, deadline-gated
-survivor cleanup with the configured grace, the pipe-holder/stranger lane, the
+CI-green: verified environment-based ownership, the whole-case deadline
+bounding the subprocess run and the `/proc` walk, deadline-gated survivor
+cleanup with the configured grace, the pipe-holder/stranger lane, the
 reader-pid correspondence check, and confirmed-readiness interruption raising
-`RunCancelled` with a partial report. CodeRabbit accepted each; the last reply
+`RunCancelled` with a partial report. CodeRabbit accepted each; its last reply
 accepts the `/proc` scan fix explicitly.
 
-The open item is the readiness-wait-start hook. CodeRabbit asks for an
-observable signal that the readiness `wait` has begun when SIGINT is sent. The
-case runs as one `batch --json --bail` subprocess whose commands execute inside
-the CLI; the CLI emits no per-command progress, and the design commits to "one
-batched read-only probe script for ordinary predicates". A genuine wait-start
-signal therefore needs either the CLI to report per-command progress (it does
-not) or splitting the batch so the adapter issues `wait` separately and can
-signal just before it. Both are changes to the execution model the plan and
-design exclude, and neither is an implementable defect in the delivered code.
+The readiness-wait-start hook is the one item CodeRabbit could not clear from
+evidence. The case runs as one `batch --json --bail` subprocess whose commands
+execute inside the CLI; the CLI emits no per-command progress, and the design
+commits to "one batched read-only probe script for ordinary predicates". The
+current test signals after the page-load beacon, when `navigate` has returned
+and the blocking readiness `wait` is the only step left; this strongly
+evidences but cannot formally prove the interrupt lands inside the wait.
 
-Next action: the plan owner decides whether to (a) accept the current evidence
-(the page-load beacon plus the batch ordering, where navigate returns before
-the readiness wait and nothing else blocks in the window), or (b) authorize
-restructuring the measurement batch to carry a wait-start signal, which belongs
-with the cooperative-cancellation work in issue #25.
+**Owner decision (Option B), 2026-12-17.** Accept the current test as this
+slice's confirmed-readiness evidence, and defer a provable wait-start signal —
+which needs the measurement batch restructured to carry an observable boundary
+— to issue #25, where the synchronous, joined execution model is already being
+reworked for cooperative cancellation. The CodeScene post-landing exclusion
+analysis, which the plan defines as a post-landing step, is a post-merge
+follow-up and not a pre-merge gate.
 
 ## Blockers
 
@@ -932,12 +932,15 @@ with the cooperative-cancellation work in issue #25.
   corpus holds only JSON, Markdown and a licence, which CodeScene reports as
   unsupported types, so no hosted project setting is required.
 - Confirmed-readiness interruption with `RunCancelled` and a partial report is
-  delivered and tested (`tests/python/test_width.py`); issue #25 tracks only
-  the remaining gap of prompt cancellation while the native case is in flight.
+  delivered and tested (`tests/python/test_width.py`). The owner (Option B,
+  2026-12-17) accepted the page-load-beacon evidence for this slice; a provable
+  wait-start signal, needing the batch restructured, is deferred to issue #25
+  alongside prompt in-flight cancellation.
 - The whole-case deadline now bounds the runner's own teardown: the reap and
   drain graces are reserved from the budget, so a close that times out returns
   inside the 30-second limit. The live lane asserts the complete case stays
-  under 30 seconds.
+  under 30 seconds. The owner confirmed the post-landing CodeScene exclusion
+  analysis is a post-merge follow-up, not a pre-merge gate.
 
 Next action: commit the adapter-bound evidence, rerun the eight gates on the
 final head, then take the PR through readiness, review reconciliation and merge.
