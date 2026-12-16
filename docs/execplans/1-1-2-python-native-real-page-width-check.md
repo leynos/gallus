@@ -885,6 +885,33 @@ independent interval specification and lemmas; `target/width-verification/`
 holds only generated output. `make verify-width` is host-only and is not part
 of the ordinary gate graph.
 
+2026-12-16. One review item remains open and is an architecture boundary, not a
+defect.
+
+All implementable findings from five review rounds are fixed, gate-green and
+CI-green on `fc1ced5`: verified environment-based ownership, the whole-case
+deadline bounding the subprocess run and the `/proc` walk, deadline-gated
+survivor cleanup with the configured grace, the pipe-holder/stranger lane, the
+reader-pid correspondence check, and confirmed-readiness interruption raising
+`RunCancelled` with a partial report. CodeRabbit accepted each; the last reply
+accepts the `/proc` scan fix explicitly.
+
+The open item is the readiness-wait-start hook. CodeRabbit asks for an
+observable signal that the readiness `wait` has begun when SIGINT is sent. The
+case runs as one `batch --json --bail` subprocess whose commands execute inside
+the CLI; the CLI emits no per-command progress, and the design commits to "one
+batched read-only probe script for ordinary predicates". A genuine wait-start
+signal therefore needs either the CLI to report per-command progress (it does
+not) or splitting the batch so the adapter issues `wait` separately and can
+signal just before it. Both are changes to the execution model the plan and
+design exclude, and neither is an implementable defect in the delivered code.
+
+Next action: the plan owner decides whether to (a) accept the current evidence
+(the page-load beacon plus the batch ordering, where navigate returns before
+the readiness wait and nothing else blocks in the window), or (b) authorise
+restructuring the measurement batch to carry a wait-start signal, which belongs
+with the cooperative-cancellation work in issue #25.
+
 ## Blockers
 
 2026-12-15. No implementation blocker remains.
