@@ -196,10 +196,22 @@ def main(
     perturb_width : int | None
         When set, corrupt the seeded Gallus rectangle width.
     expect_failure : bool
-        Require the perturbation to produce a geometry mismatch.
+        Require the perturbation to produce a seeded-row geometry mismatch.
     """
+    if expect_failure and perturb_width is None:
+        raise SystemExit(
+            "--expect-failure requires --perturb-width; the negative control "
+            "needs an injected mismatch to detect"
+        )
     evidence = load_reference(reference)
     rows = measured_rows()
+    # The negative control is self-contained: the unperturbed readings must
+    # agree first, so a genuine disagreement cannot masquerade as the
+    # perturbation's effect.
+    if expect_failure:
+        baseline, _ = compare(evidence, rows)
+        if baseline:
+            fail_with(baseline)
     apply_perturbation(rows, perturb_width)
     mismatches, summary = compare(evidence, rows)
     write_report(output, build_report(reference, perturb_width, rows, summary))
@@ -327,9 +339,15 @@ def require_geometry_mismatch(mismatches: list[str]) -> None:
     SystemExit
         When no mismatch, or no geometry mismatch, was found.
     """
-    geometry = [item for item in mismatches if "geometry" in item]
-    if not mismatches or not geometry:
-        raise SystemExit("the perturbation did not produce a geometry mismatch")
+    # The perturbation corrupts the seeded row, so the mismatch must name that
+    # row. An unrelated geometry disagreement in another row does not prove the
+    # perturbation was detected.
+    geometry = [item for item in mismatches if "geometry" in item and "seeded" in item]
+    if not geometry:
+        raise SystemExit(
+            "the perturbation did not produce a seeded-row geometry mismatch: "
+            f"{mismatches}"
+        )
     print(f"perturbation rejected with {len(mismatches)} mismatches")
 
 

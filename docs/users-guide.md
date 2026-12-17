@@ -141,7 +141,10 @@ These exceptions carry the result in their `result` attribute.
 
 `BrowserViewPool.check()` itself raises `RunCancelled`, a `KeyboardInterrupt`
 subclass carrying a partial result in `report`, when a pending interrupt stops
-the check.
+the check. The interrupt does not cancel the in-flight native case: the worker
+finishes its bounded run (including cleanup) and `check()` then raises
+`RunCancelled` with the partial report. Callers should therefore not expect the
+browser work to stop immediately.
 
 Compilation and configuration fail before a result exists:
 

@@ -18,20 +18,35 @@ use super::{
 use crate::case::{CaseRequest, Measurement, MeasurementFailure};
 
 impl AgentBrowserAdapter {
+    /// Runs the measurement batch, returning the observed exit code with the
+    /// result.
+    ///
+    /// The exit is returned separately so it survives a failure: a batch that
+    /// exited non-zero and then failed response processing still recorded that
+    /// exit, and the caller's evidence keeps it rather than reporting `None`.
     pub(super) fn execute_at(
         &self,
         lease: &Lease,
         request: &CaseRequest<'_>,
         started: Instant,
-    ) -> Result<Measurement, MeasurementFailure> {
-        let commands = commands::build(request, self.config.readiness_budget)?;
-        let input = batch_input(&commands)?;
-        let output = self.run_batch(lease, input, self.measurement_remaining_at(started))?;
+    ) -> (Option<i32>, Result<Measurement, MeasurementFailure>) {
+        let commands = match commands::build(request, self.config.readiness_budget) {
+            Ok(commands) => commands,
+            Err(failure) => return (None, Err(failure)),
+        };
+        let input = match batch_input(&commands) {
+            Ok(input) => input,
+            Err(failure) => return (None, Err(failure)),
+        };
+        let output = match self.run_batch(lease, input, self.measurement_remaining_at(started)) {
+            Ok(output) => output,
+            Err(failure) => return (None, Err(failure)),
+        };
         let exit = output.status;
-        let rows = protocol::parse(&output.stdout, &commands, exit, output.is_truncated)
-            .map_err(|error| MeasurementFailure::Protocol(error.to_string()))?;
-        let evidence = lease.evidence(exit);
-        rows::measurement_from_rows(&rows, evidence)
+        let measured = protocol::parse(&output.stdout, &commands, exit, output.is_truncated)
+            .map_err(|error| MeasurementFailure::Protocol(error.to_string()))
+            .and_then(|rows| rows::measurement_from_rows(&rows, lease.evidence(exit)));
+        (exit, measured)
     }
 
     fn run_batch(

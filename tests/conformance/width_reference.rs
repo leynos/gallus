@@ -178,10 +178,11 @@ fn probe_fixture(paths: &ProbePaths, server: &FixtureServer, fixture: &Fixture) 
     let (pid, status) = wait_for(child, &run_dir);
     if !status.success() {
         // The Java main has exited, but a failed driver.quit() can leave
-        // Chrome descendants in the probe's process group.
-        kill_process_group(pid);
+        // Chrome descendants in the probe's process group. The group-kill
+        // outcome is included so a failed cleanup is not silent.
+        let group = kill_process_group(pid);
         let stderr = read_text(&run_dir, "stderr.log");
-        panic!("the real-page probe failed with {status}: {stderr}");
+        panic!("the real-page probe failed with {status}: {stderr}; group kill: {group:?}");
     }
     let text = read_text(&run_dir, "response.json");
     let response = required_context(
@@ -296,39 +297,62 @@ fn wait_for(mut child: Child, run_dir: &Utf8Path) -> (u32, std::process::ExitSta
         Ok(waited) => waited,
         Err(error) => {
             // A wait error leaves the child's state unknown, so the probe is
-            // terminated and reaped before the panic reports the error.
-            kill_process_group(pid);
-            drop(child.kill());
-            drop(child.wait());
-            panic!("cannot wait for the probe: {error}");
+            // terminated and reaped before the panic reports both the error and
+            // the cleanup outcome, so a failed kill is not silently lost.
+            let cleanup = cleanup_probe(&mut child, pid);
+            panic!("cannot wait for the probe: {error}; {cleanup}");
         }
     };
     waited.map_or_else(
         || {
-            kill_process_group(pid);
-            drop(child.kill());
-            drop(child.wait());
+            let cleanup = cleanup_probe(&mut child, pid);
             let stderr = read_text(run_dir, "stderr.log");
-            panic!("the real-page probe exceeded {PROBE_DEADLINE:?}: {stderr}");
+            panic!("the real-page probe exceeded {PROBE_DEADLINE:?}: {stderr}; {cleanup}");
         },
         |status| (pid, status),
     )
 }
 
+/// Terminates and reaps the probe, describing what succeeded or failed.
+fn cleanup_probe(child: &mut Child, pid: u32) -> String {
+    // Collect each outcome as a description, then report the whole set. A
+    // single joined check keeps the control flow flat.
+    let outcomes = [
+        (
+            "group",
+            kill_process_group(pid).err().map(|e| e.to_string()),
+        ),
+        ("kill", child.kill().err().map(|e| e.to_string())),
+        ("reap", child.wait().err().map(|e| e.to_string())),
+    ];
+    let failures: Vec<String> = outcomes
+        .iter()
+        .filter_map(|(step, failure)| failure.as_ref().map(|error| format!("{step}: {error}")))
+        .collect();
+    if failures.is_empty() {
+        "the probe was killed and reaped".to_owned()
+    } else {
+        format!("probe cleanup failed: {}", failures.join("; "))
+    }
+}
+
 #[cfg(unix)]
-fn kill_process_group(pid: u32) {
-    drop(
-        Command::new("kill")
-            .arg("-KILL")
-            .arg(format!("-{pid}"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
+fn kill_process_group(pid: u32) -> std::io::Result<()> {
+    let status = Command::new("kill")
+        .arg("-KILL")
+        .arg(format!("-{pid}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("kill exited with {status}")))
+    }
 }
 
 #[cfg(not(unix))]
-fn kill_process_group(_pid: u32) {}
+fn kill_process_group(_pid: u32) -> std::io::Result<()> { Ok(()) }
 
 fn read_text(run_dir: &Utf8Path, name: &str) -> String {
     let Ok(dir) = Dir::open_ambient_dir(run_dir, ambient_authority()) else {

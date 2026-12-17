@@ -8,6 +8,7 @@ process-isolation checks live in ``test_width_isolation``.
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 
@@ -115,6 +116,11 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
 def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
     """While one pool's case is in flight, another pool's call reports busy."""
     holder_root = SCRATCH / "busy-a"
+    # A leftover `case-*` from an earlier interrupted run would satisfy the
+    # holder-admitted wait before this holder is admitted, letting the contender
+    # take the slot. Clear the caller-supplied root so only a new lease counts.
+    if holder_root.exists():
+        shutil.rmtree(holder_root)
     with (
         BrowserViewPool(
             engine="chromium",

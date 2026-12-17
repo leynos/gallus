@@ -132,18 +132,31 @@ fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
 
 /// Reports whether a selector is one CSS id.
 ///
-/// CSS admits a leading hyphen, so `#-checkout` is a valid id. A bare numeric id
-/// such as `#123` stays rejected, as does anything after the id itself.
+/// CSS admits a leading hyphen only when a name-start character or a second
+/// hyphen follows, so `#-checkout` and `#--x` are valid ids while `#-1`, `#-`,
+/// `#123` and anything after the id itself stay rejected.
 fn is_single_id(selector: &str) -> bool {
     let Some(rest) = selector.strip_prefix('#').filter(|rest| !rest.is_empty()) else {
         return false;
     };
-    let is_first =
-        |character: char| character.is_alphabetic() || character == '_' || character == '-';
+    let is_name_start = |character: char| character.is_alphabetic() || character == '_';
     let is_rest = |character: char| character.is_alphanumeric() || matches!(character, '-' | '_');
-    // A lone hyphen is not an identifier, so one character must follow it.
-    let has_body = rest.len() > 1 || !rest.starts_with('-');
-    has_body && rest.chars().next().is_some_and(is_first) && rest.chars().all(is_rest)
+    let characters: Vec<char> = rest.chars().collect();
+    let header_len = if characters.first() == Some(&'-') {
+        match characters.get(1) {
+            // A leading hyphen needs a name-start character or a second hyphen.
+            Some('-') => 2,
+            Some(&next) if is_name_start(next) => 2,
+            _ => return false,
+        }
+    } else if characters.first().copied().is_some_and(is_name_start) {
+        1
+    } else {
+        return false;
+    };
+    characters
+        .get(header_len..)
+        .is_some_and(|tail| tail.iter().copied().all(is_rest))
 }
 
 fn exactly_one<T>(

@@ -219,9 +219,9 @@ impl MeasurementPort for AgentBrowserAdapter {
             Ok(lease) => lease,
             Err(outcome) => return *outcome,
         };
-        let measured = self.execute_at(&lease, request, case_started);
+        let (batch_exit, measured) = self.execute_at(&lease, request, case_started);
         let cleanup = self.cleanup_at(&lease, case_started);
-        let outcome = rows::assemble(measured, cleanup, &lease);
+        let outcome = rows::assemble(measured, cleanup, &lease, batch_exit);
         self.record_quarantine(&mut slot, &outcome, generation);
         metrics::counter!(
             "gallus.browser.case.outcomes",

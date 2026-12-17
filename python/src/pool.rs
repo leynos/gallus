@@ -119,7 +119,9 @@ impl BrowserViewPool {
     /// Removes an owned scratch root explicitly.
     ///
     /// The pool is closed even when the removal fails: a half-removed scratch
-    /// root must not be re-adopted by a later check.
+    /// root must not be re-adopted by a later check. If removal fails,
+    /// `owns_scratch` stays set, so a caller can retry `close` to finish the
+    /// removal; every `check` before a successful retry is rejected.
     fn close(&mut self) -> PyResult<()> {
         self.is_closed = true;
         self.remove_scratch()

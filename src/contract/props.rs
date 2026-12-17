@@ -20,7 +20,11 @@ fn arbitrary_source() -> impl Strategy<Value = String> {
 /// Generates well-formed sources, so the successful-span property is exercised
 /// on accepted input rather than only on the rare arbitrary source that happens
 /// to compile. Arbitrary UTF-8 still drives the rejection properties.
-fn admitted_source() -> impl Strategy<Value = String> {
+///
+/// Each sample carries the inclusive `lower`/`upper` bounds it encoded, so the
+/// property can assert the compiled contract matches them: a contract bound to
+/// the wrong range then fails rather than passing an unordered-only check.
+fn admitted_source() -> impl Strategy<Value = (String, u32, u32)> {
     (
         prop::sample::select(ADMITTED_NAMES),
         prop::sample::select(ADMITTED_NAMES),
@@ -35,9 +39,13 @@ fn admitted_source() -> impl Strategy<Value = String> {
             } else {
                 format!("width {lower} px")
             };
-            format!(
-                "@objects\n    {name} css #{name}\n\n= {section} =\n    {name}:\n        \
-                 {predicate}\n"
+            (
+                format!(
+                    "@objects\n    {name} css #{name}\n\n= {section} =\n    {name}:\n        \
+                     {predicate}\n"
+                ),
+                lower,
+                upper,
             )
         })
 }
@@ -49,7 +57,7 @@ proptest! {
     }
 
     #[test]
-    fn admitted_sources_compile_with_consistent_spans(source in admitted_source()) {
+    fn admitted_sources_compile_with_consistent_spans((source, lower, upper) in admitted_source()) {
         let contract = Contract::from_galen(&source, "galen-core-v1")
             .expect("a generated admitted source must compile");
         let span = contract.rule_span();
@@ -58,9 +66,17 @@ proptest! {
         let prefix = source.get(..span.start()).unwrap_or("");
         let line = u32::try_from(prefix.matches('\n').count() + 1).unwrap_or(u32::MAX);
         prop_assert_eq!(contract.rule_line(), line);
-        prop_assert!(
-            contract.width().lower().get() <= contract.width().upper().get(),
-            "the admitted range must stay ordered"
+        // The compiled contract must match the range the generator encoded, so
+        // a contract bound to the wrong bounds fails this property.
+        prop_assert_eq!(
+            contract.width().lower().get(),
+            lower,
+            "the compiled lower bound must match the generated one"
+        );
+        prop_assert_eq!(
+            contract.width().upper().get(),
+            upper,
+            "the compiled upper bound must match the generated one"
         );
     }
 

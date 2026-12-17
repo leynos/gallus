@@ -72,12 +72,13 @@ fn adapter_with_table(
     root: &TempDir,
     runner: Arc<FakeRunner>,
     table: Arc<FakeProcessTable>,
-) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_runner_and_processes(
-        AgentBrowserConfig::new(
-            PathBuf::from("/usr/bin/agent-browser"),
-            root.path().to_path_buf(),
-        ),
+) -> (AgentBrowserAdapter, AgentBrowserConfig) {
+    let config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+        config.clone(),
         runner,
         Support {
             processes: table,
@@ -85,7 +86,8 @@ fn adapter_with_table(
             clock: Arc::new(SystemClock),
             admission: Arc::new(OpenAdmission),
         },
-    )
+    );
+    (adapter, config)
 }
 
 #[rstest]
@@ -107,12 +109,8 @@ fn survivor_scans_drive_cleanup(
     let root = TempDir::new().expect("the scratch root should exist");
     let table = Arc::new(FakeProcessTable::new(scans));
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let adapter = adapter_with_table(&root, runner, Arc::clone(&table));
-    let survivor_grace = AgentBrowserConfig::new(
-        PathBuf::from("/usr/bin/agent-browser"),
-        root.path().to_path_buf(),
-    )
-    .survivor_grace;
+    let (adapter, config) = adapter_with_table(&root, runner, Arc::clone(&table));
+    let survivor_grace = config.survivor_grace;
     let result = measure(&adapter);
     assert_eq!(
         result.status(),
@@ -151,7 +149,7 @@ fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
         Err("proc unavailable".to_owned()),
     ]));
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let adapter = adapter_with_table(&root, runner, table);
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
     let first = measure(&adapter);
     assert_eq!(
         first.status(),
@@ -210,7 +208,7 @@ fn a_cleanup_failure_emits_a_quarantine_event() {
     let root = TempDir::new().expect("the scratch root should exist");
     let runner = FakeRunner::with_close_failure(Mode::WellFormed(well_formed()));
     let table = Arc::new(FakeProcessTable::new(Vec::new()));
-    let adapter = adapter_with_table(&root, runner, table);
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
     let result = measure(&adapter);
     assert_eq!(
         result.reason().name(),
@@ -231,7 +229,7 @@ fn the_adapter_records_bounded_metrics() {
         let root = TempDir::new().expect("the scratch root should exist");
         let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
         let table = Arc::new(FakeProcessTable::new(Vec::new()));
-        let adapter = adapter_with_table(&root, runner, table);
+        let (adapter, _config) = adapter_with_table(&root, runner, table);
         let result = measure(&adapter);
         assert_eq!(
             result.status(),
@@ -264,7 +262,7 @@ proptest! {
         let root = TempDir::new().expect("the scratch root should exist");
         let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
         let table = Arc::new(FakeProcessTable::new(Vec::new()));
-        let adapter = adapter_with_table(&root, runner, table);
+        let (adapter, _config) = adapter_with_table(&root, runner, table);
         let mut generations = Vec::new();
         let mut sessions = std::collections::HashSet::new();
         for _ in 0..count {
@@ -293,7 +291,7 @@ fn an_unverified_process_blocks_reuse_without_being_killed() {
         unverified: vec![99],
     })]));
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let adapter = adapter_with_table(&root, runner, table);
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
     let result = measure(&adapter);
     assert_eq!(
         result.reason().name(),

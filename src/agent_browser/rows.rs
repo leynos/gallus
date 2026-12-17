@@ -33,19 +33,20 @@ pub(super) fn assemble(
     measured: Result<Measurement, MeasurementFailure>,
     cleanup: Option<MeasurementFailure>,
     lease: &Lease,
+    batch_exit: Option<i32>,
 ) -> MeasurementOutcome {
     match measured {
         Ok(measurement) => MeasurementOutcome {
             measurement: Some(measurement),
             failure: None,
             cleanup,
-            evidence: Some(lease.evidence(None)),
+            evidence: Some(lease.evidence(batch_exit)),
         },
         Err(failure) => MeasurementOutcome {
             measurement: None,
             failure: Some(failure),
             cleanup,
-            evidence: Some(lease.evidence(None)),
+            evidence: Some(lease.evidence(batch_exit)),
         },
     }
 }
