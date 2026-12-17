@@ -2,6 +2,12 @@
 
 SHELL := bash
 
+# Defined before any `:=` expansion that uses it. The bulk of the tool config
+# lives in the include below, but several immediately-expanded variables above
+# that include (TEST_CMD, ORACLE_*_TEST, RELEASE_CARGO) need `$(CARGO)` at
+# parse time, so this default must precede them. The include also sets
+# `CARGO ?= cargo`, which then becomes a no-op.
+CARGO ?= cargo
 
 TARGET ?= libgallus.rlib
 

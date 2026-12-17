@@ -84,7 +84,7 @@ impl BrowserViewPool {
         let (scratch, owns_scratch) = create_scratch_root(scratch_root)?;
         let mut config = AgentBrowserConfig::new(executable, scratch.clone());
         if let Some(chrome) = chrome_path {
-            config = config.with_chrome(PathBuf::from(chrome));
+            config = config.with_chrome(absolutize(PathBuf::from(chrome))?);
         }
         let adapter = Arc::new(AgentBrowserAdapter::new(config));
         Ok(Self {
@@ -284,7 +284,11 @@ impl Drop for BrowserViewPool {
 
 fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf> {
     if let Some(path) = given {
-        return Ok(PathBuf::from(path));
+        // A caller-supplied path is made absolute against the process working
+        // directory (the caller's), never left relative: the adapter runs each
+        // case with `current_dir` set to the case directory, so a relative path
+        // would resolve beneath it and the executable would appear missing.
+        return absolutize(PathBuf::from(path));
     }
     let found = py
         .import("shutil")?
@@ -294,7 +298,25 @@ fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf
             "agent-browser is not on PATH; install it or pass executable_path",
         ));
     }
-    Ok(PathBuf::from(found.extract::<String>()?))
+    absolutize(PathBuf::from(found.extract::<String>()?))
+}
+
+/// Returns `path` as an absolute path, resolved against the current directory.
+///
+/// An already-absolute path is returned unchanged. Resolution failure is a
+/// configuration error rather than a silently-kept relative path.
+fn absolutize(path: PathBuf) -> PyResult<PathBuf> {
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    std::env::current_dir()
+        .map(|base| base.join(&path))
+        .map_err(|error| {
+            ConfigurationError::new_err(format!(
+                "cannot resolve {} against the working directory: {error}",
+                path.display()
+            ))
+        })
 }
 
 /// Claims a generated scratch name exclusively, refusing a pre-existing root.
