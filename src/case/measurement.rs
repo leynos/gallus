@@ -167,5 +167,14 @@ pub struct MeasurementOutcome {
 pub trait MeasurementPort {
     /// Measures the requested case. The implementation never panics and never
     /// retries implicitly.
+    ///
+    /// # Parameters
+    ///
+    /// - `request`: the compiled contract, scenario, and requested viewport.
+    ///
+    /// # Returns
+    ///
+    /// The measurement outcome, which may carry a completed measurement, a
+    /// failure, a later cleanup failure, or evidence alone.
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome;
 }

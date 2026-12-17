@@ -43,7 +43,7 @@ To use an installed build:
 - No Java runtime. Java and Maven are development-only dependencies of the
   Galen oracle.
 
-To build from source you also need the Rust toolchain pinned by
+Building from source also requires the Rust toolchain pinned by
 `rust-toolchain.toml` and maturin 1.16.0. The extension is built from
 `python/Cargo.toml`; the core library is `gallus`.
 
@@ -129,16 +129,19 @@ the system temporary directory.
 `assert_passed()` returns only when every required predicate passed on valid
 evidence. Otherwise it raises one of the result exceptions:
 
-| Exception           | Raised when                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `LayoutViolation`   | A valid measurement establishes a violation.                                                                       |
-| `InconclusiveCheck` | Required evidence or a capability is unavailable.                                                                  |
-| `RunError`          | Readiness, transport, protocol, or cleanup failed.                                                                 |
-| `RunCancelled`      | A pending interrupt stopped the check; it is a `KeyboardInterrupt` subclass carrying a partial result in `report`. |
+| Exception           | Raised when                                        |
+| ------------------- | -------------------------------------------------- |
+| `LayoutViolation`   | A valid measurement establishes a violation.       |
+| `InconclusiveCheck` | Required evidence or a capability is unavailable.  |
+| `RunError`          | Readiness, transport, protocol, or cleanup failed. |
 
 Table 1: Exceptions raised by `assert_passed()` for a completed check.
 
 These exceptions carry the result in their `result` attribute.
+
+`BrowserViewPool.check()` itself raises `RunCancelled`, a `KeyboardInterrupt`
+subclass carrying a partial result in `report`, when a pending interrupt stops
+the check.
 
 Compilation and configuration fail before a result exists:
 

@@ -14,6 +14,20 @@ use std::{
 use wait_timeout::ChildExt;
 
 use super::super::ownership::{CaseOwnership, OwnershipScan, ProcessTable, SystemProcessTable};
+#[cfg(target_os = "linux")]
+use super::super::termination;
+
+/// Kills a process when the test ends, whether it passed or panicked.
+///
+/// The children below ignore TERM and run an infinite loop, so an assertion
+/// failure before the explicit cleanup would otherwise leak them.
+#[cfg(target_os = "linux")]
+struct KillGuard(u32);
+
+#[cfg(target_os = "linux")]
+impl Drop for KillGuard {
+    fn drop(&mut self) { termination::signal("-KILL", self.0); }
+}
 
 /// Polls the scan until `predicate` holds, so a freshly spawned child that has
 /// not yet appeared in `/proc` does not make the test racy under load.
@@ -53,6 +67,7 @@ fn a_known_owned_process_is_found_and_terminated() {
         .stderr(Stdio::null())
         .spawn()
         .expect("the survivor process should start");
+    let _guard = KillGuard(child.id());
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
     let scan = scan_until(&table, &ownership, |current| {
@@ -92,6 +107,7 @@ fn a_label_only_process_is_unverified_not_killed() {
         .stderr(Stdio::null())
         .spawn()
         .expect("the labelled process should start");
+    let _guard = KillGuard(child.id());
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
     let scan = scan_until(&table, &ownership, |current| {
@@ -114,12 +130,20 @@ fn a_label_only_process_is_unverified_not_killed() {
     drop(child.wait());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ownership_requires_a_whole_argument() {
     let namespace = format!("gallus-own-{}-{}", std::process::id(), line!());
     let lookalike = format!("http://example.test/{namespace}.html");
+    // A loop keeps `sh` alive as the process whose argv is inspected: a single
+    // `sleep 30` body would be exec-optimised into `sleep`, dropping the
+    // lookalike argument and no longer testing argument matching at all.
     let mut decoy = Command::new("/bin/sh")
-        .args(["-c", "sleep 30", lookalike.as_str()])
+        .args([
+            "-c",
+            "trap '' TERM; while :; do sleep 1; done",
+            lookalike.as_str(),
+        ])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::null())
@@ -127,6 +151,7 @@ fn ownership_requires_a_whole_argument() {
         .stderr(Stdio::null())
         .spawn()
         .expect("the decoy process should start");
+    let _guard = KillGuard(decoy.id());
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
     // A negative assertion must first establish the decoy is visible in /proc,
@@ -144,6 +169,7 @@ fn ownership_requires_a_whole_argument() {
 }
 
 /// Waits until a freshly spawned process has an entry under `/proc`.
+#[cfg(target_os = "linux")]
 fn wait_until_visible(pid: u32) {
     use cap_std::{ambient_authority, fs::Dir};
 

@@ -23,9 +23,10 @@ use super::{
 use crate::width::WidthRange;
 
 pub(crate) fn lower(profile: Profile, page: &LocatedPage) -> Result<Contract, ContractError> {
-    let object = single_object(&page.objects)?;
+    let object = single_object(page)?;
+    validate_object_name(object)?;
     validate_locator(object)?;
-    let section = single_section(&page.sections)?;
+    let section = single_section(page)?;
     let block = single_block(section)?;
     if block.name != object.name {
         return Err(ContractError::UnknownObject {
@@ -51,11 +52,14 @@ pub(crate) fn lower(profile: Profile, page: &LocatedPage) -> Result<Contract, Co
     })
 }
 
-fn single_object(objects: &[LocatedObject]) -> Result<&LocatedObject, ContractError> {
+fn single_object(page: &LocatedPage) -> Result<&LocatedObject, ContractError> {
+    let objects = &page.objects;
     if objects.is_empty() {
+        // The declaration was expected directly after `@objects`, so the header
+        // gives the real position even when blank lines precede it.
         return Err(no_assertions(
-            1,
-            Span::ordered(0, 0),
+            page.header_line,
+            page.header_end,
             "an object declaration",
         ));
     }
@@ -78,8 +82,34 @@ fn single_object(objects: &[LocatedObject]) -> Result<&LocatedObject, ContractEr
                 "more than one object declaration",
             )
         },
-        || no_assertions(1, Span::ordered(0, 0), "an object declaration"),
+        || no_assertions(page.header_line, page.header_end, "an object declaration"),
     )
+}
+
+/// Rejects object names that are Galen syntax rather than page objects.
+///
+/// The structural parser accepts any single token as a name, so a special form
+/// such as `check!` would otherwise be lowered and bound as if it named a real
+/// element. Only an ordinary identifier is admitted.
+fn validate_object_name(object: &LocatedObject) -> Result<(), ContractError> {
+    if is_object_name(&object.name) {
+        return Ok(());
+    }
+    Err(unsupported(
+        object.line,
+        object.name_span,
+        "object names other than one identifier",
+    ))
+}
+
+/// Reports whether a name is an ordinary object identifier.
+fn is_object_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    (first.is_alphabetic() || first == '_')
+        && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
@@ -100,16 +130,20 @@ fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
     Ok(())
 }
 
+/// Reports whether a selector is one CSS id.
+///
+/// CSS admits a leading hyphen, so `#-checkout` is a valid id. A bare numeric id
+/// such as `#123` stays rejected, as does anything after the id itself.
 fn is_single_id(selector: &str) -> bool {
-    let Some(rest) = selector.strip_prefix('#') else {
+    let Some(rest) = selector.strip_prefix('#').filter(|rest| !rest.is_empty()) else {
         return false;
     };
-    let mut characters = rest.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    (first.is_alphabetic() || first == '_')
-        && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
+    let is_first =
+        |character: char| character.is_alphabetic() || character == '_' || character == '-';
+    let is_rest = |character: char| character.is_alphanumeric() || matches!(character, '-' | '_');
+    // A lone hyphen is not an identifier, so one character must follow it.
+    let has_body = rest.len() > 1 || !rest.starts_with('-');
+    has_body && rest.chars().next().is_some_and(is_first) && rest.chars().all(is_rest)
 }
 
 fn exactly_one<T>(
@@ -123,11 +157,13 @@ fn exactly_one<T>(
     items.first().ok_or_else(missing)
 }
 
-fn single_section(sections: &[LocatedSection]) -> Result<&LocatedSection, ContractError> {
+fn single_section(page: &LocatedPage) -> Result<&LocatedSection, ContractError> {
     exactly_one(
-        sections,
+        &page.sections,
         |second| unsupported(second.line, second.span, "more than one section"),
-        || no_assertions(1, Span::ordered(0, 0), "a named section"),
+        // The section was expected after the `@objects` block, which ends at the
+        // last source line; a fixed line 1 would misreport a blank first line.
+        || no_assertions(page.end_line, page.end_span, "a named section"),
     )
 }
 

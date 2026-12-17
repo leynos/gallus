@@ -6,10 +6,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+use crate::agent_browser::termination;
 use crate::{
     agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
     case::MeasurementFailure,
 };
+
+/// Kills a process on drop, so a failed assertion cannot leak a TERM-ignoring
+/// child that the test spawned.
+#[cfg(target_os = "linux")]
+struct KillGuard(u32);
+
+#[cfg(target_os = "linux")]
+impl Drop for KillGuard {
+    fn drop(&mut self) { termination::signal("-KILL", self.0); }
+}
 
 fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> ProcessSpec {
     ProcessSpec {
@@ -150,6 +162,7 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the owned descendant should start");
+    let _owned_guard = KillGuard(owned.id());
     // An unrelated process that names the namespace in its arguments but does
     // not inherit the lease environment, standing in for a stranger whose
     // command line merely mentions the session.
@@ -166,6 +179,7 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the stranger process should start");
+    let _stranger_guard = KillGuard(stranger.id());
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
     let scan = table

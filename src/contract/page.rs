@@ -55,10 +55,18 @@ pub(crate) struct LocatedSection {
 }
 
 /// The structural tree, before semantic lowering.
+///
+/// `header_line` and `header_end` locate the `@objects` header, where a missing
+/// object declaration was expected; `end_line` and `end_span` locate the end of
+/// the source, where a missing section was expected.
 #[derive(Debug, Clone)]
 pub(crate) struct LocatedPage {
     pub(crate) objects: Vec<LocatedObject>,
     pub(crate) sections: Vec<LocatedSection>,
+    pub(crate) header_line: u32,
+    pub(crate) header_end: Span,
+    pub(crate) end_line: u32,
+    pub(crate) end_span: Span,
 }
 
 const OBJECT_HEADER: &str = "@objects";
@@ -77,7 +85,7 @@ struct Parser {
 
 impl Parser {
     fn parse_page(&mut self) -> Result<LocatedPage, ContractError> {
-        self.expect_header()?;
+        let header = self.expect_header()?;
         let objects = self.parse_objects()?;
         let sections = self.parse_sections()?;
         if let Some(line) = self.peek() {
@@ -87,18 +95,40 @@ impl Parser {
                 "unexpected text after the last section",
             ));
         }
-        Ok(LocatedPage { objects, sections })
+        let (end_line, end_span) = self.end_position();
+        Ok(LocatedPage {
+            objects,
+            sections,
+            header_line: header.number,
+            header_end: header.text_span,
+            end_line,
+            end_span,
+        })
     }
 
-    fn expect_header(&mut self) -> Result<(), ContractError> {
+    /// Returns the line and empty span at which the source ends.
+    fn end_position(&self) -> (u32, Span) {
+        self.lines.last().map_or_else(
+            || (1, Span::ordered(0, 0)),
+            |last| {
+                (
+                    last.number,
+                    Span::ordered(last.text_span.end(), last.text_span.end()),
+                )
+            },
+        )
+    }
+
+    fn expect_header(&mut self) -> Result<Line, ContractError> {
         let Some(line) = self.peek() else {
             return Err(no_assertions(1, Span::ordered(0, 0), "an @objects header"));
         };
         if line.indent != 0 || line.text != OBJECT_HEADER {
             return Err(syntax(line, line.text_span, "expected an @objects header"));
         }
+        let header = line.clone();
         self.index += 1;
-        Ok(())
+        Ok(header)
     }
 
     fn parse_objects(&mut self) -> Result<Vec<LocatedObject>, ContractError> {

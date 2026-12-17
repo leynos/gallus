@@ -114,13 +114,14 @@ def test_two_pools_share_the_process_wide_active_case(urls, contract) -> None:
 
 def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
     """While one pool's case is in flight, another pool's call reports busy."""
+    holder_root = SCRATCH / "busy-a"
     with (
         BrowserViewPool(
             engine="chromium",
             workers=1,
             executable_path=AGENT_BROWSER,
             chrome_path=CHROME,
-            scratch_root=str(SCRATCH / "busy-a"),
+            scratch_root=str(holder_root),
         ) as holder,
         BrowserViewPool(
             engine="chromium",
@@ -141,6 +142,15 @@ def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
         thread.start()
         try:
             deadline = time.monotonic() + 30
+            # The holder's lease directory exists only after its case acquired
+            # the process-wide slot, so waiting for it before probing proves the
+            # holder is admitted rather than merely that its thread started.
+            while (
+                time.monotonic() < deadline
+                and thread.is_alive()
+                and not has_case_directory(holder_root)
+            ):
+                time.sleep(0.01)
             saw_busy = False
             while time.monotonic() < deadline and thread.is_alive():
                 probe = check(contender, contract, urls["control"], "busy-probe")
@@ -154,6 +164,13 @@ def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
         assert saw_busy, (
             "a concurrent call must be rejected as busy while one is in flight"
         )
+
+
+def has_case_directory(root) -> bool:
+    """Reports whether the adapter created an owned case directory under root."""
+    if not root.exists():
+        return False
+    return any(entry.name.startswith("case-") for entry in root.iterdir())
 
 
 def run_concurrently(cases, contract):
@@ -185,8 +202,18 @@ def run_concurrently(cases, contract):
 def test_a_fresh_case_does_not_see_storage(pool, contract, urls) -> None:
     """The sentinel written by one page is absent from the next case."""
     sentinel = check(pool, contract, urls["sentinel"], "sentinel")
+    assert sentinel.status == "passed", (
+        f"the sentinel page must check successfully, got {sentinel.status}: "
+        f"{sentinel.reason}"
+    )
     assert sentinel.storage_sentinel == "1"
     after = check(pool, contract, urls["control"], "after-sentinel")
+    # A failed second check also reports no sentinel, so the isolation claim
+    # needs the second case to have completed successfully.
+    assert after.status == "passed", (
+        f"the following case must check successfully, got {after.status}: "
+        f"{after.reason}"
+    )
     assert after.storage_sentinel is None
 
 

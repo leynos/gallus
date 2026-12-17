@@ -52,7 +52,7 @@ impl Lease {
 
 impl AgentBrowserAdapter {
     pub(super) fn lease(&self, generation: u64) -> Result<Lease, MeasurementFailure> {
-        let identities = LeaseIdentities::new(self, generation);
+        let identities = LeaseIdentities::new(self, generation)?;
         self.create_lease_directories(&identities)?;
         Ok(identities.into_lease())
     }
@@ -149,7 +149,7 @@ struct LeaseIdentities {
 }
 
 impl LeaseIdentities {
-    fn new(adapter: &AgentBrowserAdapter, generation: u64) -> Self {
+    fn new(adapter: &AgentBrowserAdapter, generation: u64) -> Result<Self, MeasurementFailure> {
         let serial = adapter.serial.fetch_add(1, Ordering::Relaxed);
         let unique = format!(
             "{}-{}-{generation}-{serial}",
@@ -157,23 +157,30 @@ impl LeaseIdentities {
             adapter.id
         );
         let name = format!("case-{unique}");
-        let base = adapter.config.scratch_root.join(&name);
+        // The home directory is written into the child's HOME, and the child
+        // runs with `current_dir` set to the case directory. A relative root
+        // would therefore resolve the home beneath the case and be handed to
+        // the child as a relative HOME, so every root is made absolute first.
+        let scratch_root = absolute_root("scratch", &adapter.config.scratch_root)?;
+        let browser_root = absolute_root("browser", &adapter.config.browser_root)?;
+        let runtime_root = absolute_root("runtime", &adapter.config.runtime_root)?;
+        let base = scratch_root.join(&name);
         // agent-browser limits a session socket path to 103 bytes. The case
         // scratch directory under the worktree is far too long, so the daemon
         // socket lives in a short, owned directory under the system temporary
         // directory.
         let runtime_name = format!("gallus-{unique}");
-        Self {
+        Ok(Self {
             session: format!("gallus-{unique}"),
             namespace: format!("gallus-{unique}"),
             home: base.join("home"),
-            browser: adapter.config.browser_root.join(&name),
-            runtime: adapter.config.runtime_root.join(&runtime_name),
+            browser: browser_root.join(&name),
+            runtime: runtime_root.join(&runtime_name),
             runtime_name,
             base,
             name,
             generation,
-        }
+        })
     }
 
     fn into_lease(self) -> Lease {
@@ -229,6 +236,31 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
             lease.browser.as_os_str().to_os_string(),
         ),
     ]
+}
+
+/// Returns `root` as an absolute path, resolved against the working directory.
+///
+/// The child inherits the case home as `HOME`, and the runner sets the case
+/// directory as the child's working directory, so a relative root would be
+/// ambiguous. An empty root is rejected rather than silently meaning the
+/// working directory.
+fn absolute_root(label: &str, root: &std::path::Path) -> Result<PathBuf, MeasurementFailure> {
+    if root.as_os_str().is_empty() {
+        return Err(MeasurementFailure::Unavailable(format!(
+            "the {label} root is empty"
+        )));
+    }
+    if root.is_absolute() {
+        return Ok(root.to_path_buf());
+    }
+    std::env::current_dir()
+        .map(|base| base.join(root))
+        .map_err(|error| {
+            MeasurementFailure::Unavailable(format!(
+                "cannot resolve the {label} root {}: {error}",
+                root.display()
+            ))
+        })
 }
 
 fn create_exclusive_dir(root: &std::path::Path, name: &str) -> Result<(), String> {

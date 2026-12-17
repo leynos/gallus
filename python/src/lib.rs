@@ -19,6 +19,13 @@ pub use result::CaseResult;
 
 mod errors;
 mod exceptions {
+    //! The Python exception hierarchy raised at the binding boundary.
+    //!
+    //! Each type maps one core failure class: a confirmed layout violation, an
+    //! inconclusive check, an execution error, a cancellation, an unsupported
+    //! feature, and the two pre-flight value errors. Creating them here keeps the
+    //! native error names stable for Python callers.
+
     use pyo3::create_exception;
 
     use super::PyException;

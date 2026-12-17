@@ -53,6 +53,8 @@ pub struct BrowserViewPool {
     adapter: Arc<AgentBrowserAdapter>,
     scratch: PathBuf,
     owns_scratch: bool,
+    /// Set by `close`, so a later check fails instead of recreating scratch state.
+    is_closed: bool,
 }
 
 #[pymethods]
@@ -91,6 +93,7 @@ impl BrowserViewPool {
             adapter,
             scratch,
             owns_scratch,
+            is_closed: false,
         })
     }
 
@@ -114,7 +117,11 @@ impl BrowserViewPool {
     }
 
     /// Removes an owned scratch root explicitly.
+    ///
+    /// The pool is closed even when the removal fails: a half-removed scratch
+    /// root must not be re-adopted by a later check.
     fn close(&mut self) -> PyResult<()> {
+        self.is_closed = true;
         self.remove_scratch()
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
     }
@@ -130,6 +137,11 @@ impl BrowserViewPool {
         contract: PyRef<'_, Contract>,
         viewport: PyRef<'_, Viewport>,
     ) -> PyResult<CaseResult> {
+        // A closed pool must not run a case: its scratch root is gone, and a
+        // fresh lease would recreate it as if the scope were still open.
+        if self.is_closed {
+            return Err(RunError::new_err("the pool is closed"));
+        }
         let request = CheckRequest {
             adapter: Arc::clone(&self.adapter),
             scenario: scenario.inner.clone(),
@@ -191,7 +203,7 @@ fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>
         // threads (including one attempting a concurrent `check` that must be
         // rejected as busy) keep running while the native worker proceeds.
         if let Err(signal) = py.check_signals() {
-            return interrupted_outcome(signal, worker);
+            return interrupted_outcome(py, signal, worker);
         }
         if worker.is_finished() {
             return CheckOutcome::Finished(join_for_result(worker));
@@ -200,15 +212,22 @@ fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>
     }
 }
 
-fn interrupted_outcome(signal: PyErr, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
+fn interrupted_outcome(
+    py: Python<'_>,
+    signal: PyErr,
+    worker: ScopedJoinHandle<'_, NativeResult>,
+) -> CheckOutcome {
     // An interrupt cannot stop native work already in flight. Returning early
     // would hand the slot back while its browser tree might still be live, so
     // the wait here is deliberate: the case owns a hard 30-second budget with a
     // 5-second cleanup reserve, and its cleanup only releases the slot after a
-    // verified scan. The pending signal is preserved across the wait.
+    // verified scan. The pending signal is preserved across the wait. The join
+    // releases the GIL: the worker needs no interpreter, and holding it would
+    // block every other Python thread for up to the case budget.
+    let report = py.detach(|| join_for_result(worker));
     CheckOutcome::Interrupted {
         signal,
-        report: Some(join_for_result(worker)),
+        report: Some(report),
     }
 }
 
@@ -223,17 +242,18 @@ fn join_for_result(worker: ScopedJoinHandle<'_, NativeResult>) -> NativeResult {
 ///
 /// `poll_for_interrupt` only reaches this path when `check_signals` reported a
 /// pending signal, so a keyboard interrupt is surfaced as the module's
-/// `RunCancelled` type, which carries the partial report. A non-keyboard signal
-/// (for example a `SystemExit`) is returned unchanged.
+/// `RunCancelled` type, which carries the partial report. Any other exception
+/// (a `SystemExit`, or a handler that raised something else) is returned
+/// unchanged so its type and message are preserved.
 fn interrupted(py: Python<'_>, signal: PyErr, report: Option<NativeResult>) -> PyErr {
-    // Any signal observed here is a Python-level interrupt or exit; surface it
-    // as the module's `RunCancelled` (a `KeyboardInterrupt` subclass) so callers
-    // get a partial report, unless it is a `SystemExit`, which must propagate.
-    let is_system_exit = signal.is_instance_of::<pyo3::exceptions::PySystemExit>(py);
-    let error = if is_system_exit {
-        signal
-    } else {
+    // Only a keyboard interrupt is the cancellation this module promises to
+    // report; any other pending exception is the caller's to see, not ours to
+    // replace.
+    let is_keyboard_interrupt = signal.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py);
+    let error = if is_keyboard_interrupt {
         RunCancelled::new_err("the width check was interrupted")
+    } else {
+        signal
     };
     let Some(report) = report else {
         return error;

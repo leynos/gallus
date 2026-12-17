@@ -293,12 +293,24 @@ impl Contract {
 ///
 /// # Errors
 ///
-/// Returns a located syntax error, an [`ContractError::UnsupportedFeature`] for
-/// a recognized form outside the profile, or
+/// Returns [`ContractError::TooLarge`] before tokenization when the line
+/// exceeds [`MAX_SOURCE_BYTES`] (the same cap [`Contract::from_galen`] applies),
+/// a located syntax error, an [`ContractError::UnsupportedFeature`] for a
+/// recognized form outside the profile, or
 /// [`ContractError::ReversedBounds`] for an ordered violation.
 pub fn compile_width_predicate(line: &str) -> Result<WidthRange, ContractError> {
-    let whole = Span::ordered(0, line.len());
-    let parsed = dimension::parse(line).map_err(|failure| ContractError::Syntax {
+    // Trailing whitespace is insignificant to the predicated grammar, and the
+    // page parser trims every line, so it is trimmed here too rather than
+    // reported as a divergent syntax error.
+    let predicate = line.trim_end();
+    if predicate.len() > MAX_SOURCE_BYTES {
+        return Err(ContractError::TooLarge {
+            limit: MAX_SOURCE_BYTES,
+            actual: predicate.len(),
+        });
+    }
+    let whole = Span::ordered(0, predicate.len());
+    let parsed = dimension::parse(predicate).map_err(|failure| ContractError::Syntax {
         line: 1,
         span: Span::ordered(failure.range.start, failure.range.end),
         message: failure.message,

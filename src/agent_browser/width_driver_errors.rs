@@ -157,12 +157,22 @@ fn a_busy_adapter_rejects_immediately() {
         release: Mutex::new(release_events),
     });
     let runner: Arc<dyn ProcessRunner> = Arc::clone(&blocking) as Arc<dyn ProcessRunner>;
-    let adapter = AgentBrowserAdapter::with_runner(
+    // The admission gate is opened so the contender reaches the adapter's own
+    // slot lock; the process-wide gate would otherwise reject it first and the
+    // slot rejection would never be exercised.
+    let adapter = AgentBrowserAdapter::with_runner_and_processes(
         AgentBrowserConfig::new(
             std::path::PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
         runner,
+        super::super::Support {
+            processes: Arc::new(super::super::ownership::SystemProcessTable),
+            directories: Arc::new(super::super::fs::SystemDirectoryOps),
+            clock: Arc::new(super::super::trace::SystemClock),
+            admission: Arc::new(super::super::admission::OpenAdmission)
+                as Arc<dyn super::super::admission::Admission>,
+        },
     );
     std::thread::scope(|scope| {
         let first = scope.spawn(|| measure(&adapter));

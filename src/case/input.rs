@@ -27,6 +27,15 @@ pub struct Dpr(f64);
 
 impl Dpr {
     /// Admits a finite ratio in `(0, MAX_DPR]`.
+    ///
+    /// # Parameters
+    ///
+    /// - `value`: the requested device pixel ratio.
+    ///
+    /// # Returns
+    ///
+    /// The admitted ratio, or `None` when it is non-finite, not positive, or
+    /// above [`MAX_DPR`].
     #[must_use]
     pub fn new(value: f64) -> Option<Self> {
         if !value.is_finite() {
@@ -60,6 +69,17 @@ pub struct Viewport {
 
 impl Viewport {
     /// Admits a viewport with positive bounded dimensions and scale.
+    ///
+    /// # Parameters
+    ///
+    /// - `width`: the layout viewport width in CSS pixels.
+    /// - `height`: the layout viewport height in CSS pixels.
+    /// - `dpr`: an already admitted device pixel ratio.
+    ///
+    /// # Returns
+    ///
+    /// The viewport, or `None` when either dimension is zero or above
+    /// [`MAX_VIEWPORT_DIMENSION`].
     #[must_use]
     pub const fn new(width: u32, height: u32, dpr: Dpr) -> Option<Self> {
         if is_dimension(width) && is_dimension(height) {
@@ -88,6 +108,15 @@ pub struct Selector(String);
 
 impl Selector {
     /// Admits a non-empty selector without control characters.
+    ///
+    /// # Parameters
+    ///
+    /// - `value`: the CSS selector text.
+    ///
+    /// # Returns
+    ///
+    /// The validated selector, or `None` when it is empty, above
+    /// [`MAX_SELECTOR_BYTES`], or contains a control character.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();
@@ -111,7 +140,16 @@ impl Selector {
 pub struct Url(String);
 
 impl Url {
-    /// Admits an absolute HTTP(S) URL with no user information.
+    /// Admits an absolute HTTP(S) URL with no user information and a valid port.
+    ///
+    /// # Parameters
+    ///
+    /// - `value`: the complete URL, at most [`MAX_URL_BYTES`] bytes.
+    ///
+    /// # Returns
+    ///
+    /// The validated URL, or `None` when it is not an absolute HTTP(S) URL, has
+    /// user information, or carries a non-numeric or out-of-range port.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();
@@ -142,10 +180,40 @@ fn has_valid_authority(rest: &str) -> bool {
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let host = authority
-        .rsplit_once(':')
-        .map_or(authority, |(host, _port)| host);
-    !host.is_empty()
+    let Some((host, port)) = split_host_port(authority) else {
+        return false;
+    };
+    !host.is_empty() && port.is_none_or(is_port)
+}
+
+/// Splits an authority into its host and optional port.
+///
+/// A bracketed IPv6 literal is not split at its internal colons: its port, when
+/// present, follows the closing bracket. Any other authority is split at its
+/// last colon. An unterminated bracket is not an admitted host.
+fn split_host_port(authority: &str) -> Option<(&str, Option<&str>)> {
+    if let Some(literal) = authority.strip_prefix('[') {
+        let (host, remainder) = literal.split_once(']')?;
+        return match remainder {
+            "" => Some((host, None)),
+            _ => remainder.strip_prefix(':').map(|port| (host, Some(port))),
+        };
+    }
+    Some(
+        authority
+            .rsplit_once(':')
+            .map_or((authority, None), |(host, port)| (host, Some(port))),
+    )
+}
+
+/// Reports whether `port` is decimal digits within the 16-bit port range.
+///
+/// A malformed port would otherwise be forwarded verbatim to the browser, so it
+/// is rejected here with the same error as any other invalid URL.
+fn is_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
 }
 
 /// A scenario under test.
@@ -159,6 +227,17 @@ pub struct Scenario {
 
 impl Scenario {
     /// Builds a scenario from validated parts.
+    ///
+    /// # Parameters
+    ///
+    /// - `url`: an admitted scenario URL.
+    /// - `ready_selector`: the selector the page's readiness marker matches.
+    /// - `fixture_id`: the fixture identifier, at most 256 bytes.
+    /// - `app_revision`: the application revision, at most 256 bytes.
+    ///
+    /// # Returns
+    ///
+    /// The scenario, or `None` when either identity string is empty or too long.
     #[must_use]
     pub fn new(
         url: Url,

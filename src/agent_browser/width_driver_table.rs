@@ -108,6 +108,11 @@ fn survivor_scans_drive_cleanup(
     let table = Arc::new(FakeProcessTable::new(scans));
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
     let adapter = adapter_with_table(&root, runner, Arc::clone(&table));
+    let survivor_grace = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    )
+    .survivor_grace;
     let result = measure(&adapter);
     assert_eq!(
         result.status(),
@@ -128,13 +133,13 @@ fn survivor_scans_drive_cleanup(
         vec![vec![42]],
         "the injected process table must receive the survivor set"
     );
-    // The grace is drawn from the remaining case budget, so it must be
-    // positive yet never exceed the whole-case budget.
+    // The grace is the configured survivor grace capped by the remaining case
+    // budget, so it must be positive yet never exceed the configured grace.
     assert!(
         terminated
             .iter()
-            .all(|(_, grace)| *grace > Duration::ZERO && *grace <= Duration::from_secs(30)),
-        "the survivor grace must stay inside the case budget: {terminated:?}"
+            .all(|(_, grace)| *grace > Duration::ZERO && *grace <= survivor_grace),
+        "the survivor grace must stay inside the configured grace: {terminated:?}"
     );
 }
 

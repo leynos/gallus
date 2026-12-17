@@ -14,8 +14,8 @@ fractional widths, other engines, warm reuse, or parallel scheduling.
 ## Decision
 
 In the context of the first Python width check, facing a Galen oracle that
-accepts reversed bounds and a browser that reports fractional geometry, we
-decided:
+accepts reversed bounds and a browser that reports fractional geometry, the
+decision is:
 
 1. Admit exactly one `width` predicate per compiled contract, written as
    `width L to U px` or `width L px`, with inclusive integer bounds in
@@ -31,8 +31,12 @@ decided:
    session, namespace, home directory, daemon, and browser tree; it sends one
    `batch --json --bail` request with argument vectors and fixed scripts, waits
    for the readiness marker and two stable frames, performs one read-only probe
-   pass, and closes within a five-second cleanup budget. Cleanup failure
-   quarantines the adapter; there are no retries, no queue, and no warm reuse.
+   pass, and closes within a five-second cleanup budget. The budget is
+   best-effort: a synchronous termination or recursive directory removal that
+   has already started can finish after the deadline, so the case returns near
+   rather than strictly within it (see the accepted 30-second whole-case
+   residual in the ExecPlan). Cleanup failure quarantines the adapter; there
+   are no retries, no queue, and no warm reuse.
 4. Pin Chrome for Testing 159.0.8154.6 and its matching driver for both the
    Selenium reference lane and the agent-browser lane, provisioned under
    `target/` from committed SHA-256 checksums.

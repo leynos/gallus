@@ -292,11 +292,18 @@ fn create_stdio(run_dir: &Utf8Path, name: &str) -> Stdio {
 
 fn wait_for(mut child: Child, run_dir: &Utf8Path) -> (u32, std::process::ExitStatus) {
     let pid = child.id();
-    required_context(
-        child.wait_timeout(PROBE_DEADLINE),
-        "cannot wait for the probe",
-    )
-    .map_or_else(
+    let waited = match child.wait_timeout(PROBE_DEADLINE) {
+        Ok(waited) => waited,
+        Err(error) => {
+            // A wait error leaves the child's state unknown, so the probe is
+            // terminated and reaped before the panic reports the error.
+            kill_process_group(pid);
+            drop(child.kill());
+            drop(child.wait());
+            panic!("cannot wait for the probe: {error}");
+        }
+    };
+    waited.map_or_else(
         || {
             kill_process_group(pid);
             drop(child.kill());

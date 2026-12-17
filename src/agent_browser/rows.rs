@@ -123,14 +123,17 @@ fn complete_measurement_with_evidence(
     let displayed = row(rows, 6)?
         .boolean("visible")
         .map_err(|error| protocol_failure(&error))?;
-    let first = match rect_evidence(row(rows, 7)?) {
-        Ok(values) => values,
-        Err(error) => return Err(rect_evidence_failure(error)),
-    };
-    let after_frames = match rect_evidence(row(rows, 9)?) {
-        Ok(values) => values,
-        Err(error) => return Err(rect_evidence_failure(error)),
-    };
+    // A zero selection count can race the display probe: a later probe may still
+    // report the element visible. Treating that as a pass is unsafe because
+    // `present` is derived from the count, so the pairing is rejected as
+    // unstable rather than admitted as evidence.
+    if count == 0 && displayed {
+        return Err(MeasurementFailure::Unstable(
+            "the selection count is zero while the object probe reports it visible".to_owned(),
+        ));
+    }
+    let first = rect_evidence(row(rows, 7)?)?;
+    let after_frames = rect_evidence(row(rows, 9)?)?;
     if !same_raw(&first.0, &after_frames.0) {
         return Err(MeasurementFailure::Unstable(
             "geometry changed across two animation frames".to_owned(),
@@ -292,16 +295,7 @@ fn value_number(values: &[serde_json::Value], index: usize) -> Result<f64, Measu
 }
 
 fn rect_from(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
-    let raw = RawRect {
-        left: row.number("x").map_err(|error| protocol_failure(&error))?,
-        top: row.number("y").map_err(|error| protocol_failure(&error))?,
-        width: row
-            .number("width")
-            .map_err(|error| protocol_failure(&error))?,
-        height: row
-            .number("height")
-            .map_err(|error| protocol_failure(&error))?,
-    };
+    let raw = raw_rect(row)?;
     let rect = Rect {
         left: integer(raw.left)?,
         top: integer(raw.top)?,
@@ -311,45 +305,49 @@ fn rect_from(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
     Ok((raw, rect))
 }
 
-/// Parses a rectangle, keeping the raw subpixel values for a fractional failure.
+/// Reads the four subpixel rectangle fields, rejecting a malformed row.
+fn raw_rect(row: &Row) -> Result<RawRect, MeasurementFailure> {
+    Ok(RawRect {
+        left: row.number("x").map_err(|error| protocol_failure(&error))?,
+        top: row.number("y").map_err(|error| protocol_failure(&error))?,
+        width: row
+            .number("width")
+            .map_err(|error| protocol_failure(&error))?,
+        height: row
+            .number("height")
+            .map_err(|error| protocol_failure(&error))?,
+    })
+}
+
+/// Parses a rectangle, keeping the raw subpixel width for a fractional failure.
 ///
-/// Only a genuine capability failure (fractional or out-of-domain geometry)
-/// retains the raw width for typed evidence. A missing or non-numeric field is
-/// a protocol error and propagates unchanged, so a malformed response never
-/// masquerades as an inconclusive fractional width.
-fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), RectEvidenceError> {
-    let raw = RawRect {
-        left: row.number("x").unwrap_or(f64::NAN),
-        top: row.number("y").unwrap_or(f64::NAN),
-        width: row.number("width").unwrap_or(f64::NAN),
-        height: row.number("height").unwrap_or(f64::NAN),
-    };
+/// Only a fractional *width* supplies `FractionalWidth` evidence; a fractional
+/// offset is still a capability failure, but it is preserved as-is rather than
+/// misattributed to the width. A missing or non-numeric field is a protocol
+/// error, so a malformed response never masquerades as a fractional width.
+fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
     match rect_from(row) {
         Ok(values) => Ok(values),
-        Err(failure @ MeasurementFailure::Capability(_)) => {
-            Err(RectEvidenceError::Fractional(raw, failure))
+        Err(failure @ MeasurementFailure::Capability(_)) if is_fractional_only_at_width(row) => {
+            let raw_bits = row.number("width").unwrap_or(f64::NAN).to_bits();
+            Err(MeasurementFailure::FractionalWidth {
+                raw_bits,
+                detail: capability_detail(&failure),
+            })
         }
-        Err(failure) => Err(RectEvidenceError::Other(failure)),
+        Err(failure) => Err(failure),
     }
 }
 
-/// A rectangle parse failure, split by whether the raw width is meaningful.
-enum RectEvidenceError {
-    /// Geometry could be read but lies outside the admitted profile.
-    Fractional(RawRect, MeasurementFailure),
-    /// The row was malformed; the failure is preserved as-is.
-    Other(MeasurementFailure),
-}
-
-/// Converts a rectangle-evidence failure into the typed measurement failure.
-fn rect_evidence_failure(error: RectEvidenceError) -> MeasurementFailure {
-    match error {
-        RectEvidenceError::Fractional(raw, failure) => MeasurementFailure::FractionalWidth {
-            raw_bits: raw.width.to_bits(),
-            detail: capability_detail(&failure),
-        },
-        RectEvidenceError::Other(failure) => failure,
-    }
+/// Reports whether the width is the only non-integral axis.
+fn is_fractional_only_at_width(row: &Row) -> bool {
+    let is_integral = |field: &str| {
+        row.number(field)
+            .is_ok_and(|value| value.is_finite() && value.fract().total_cmp(&0.0).is_eq())
+    };
+    row.number("width")
+        .is_ok_and(|width| width.is_finite() && width.fract().total_cmp(&0.0).is_ne())
+        && ["x", "y", "height"].into_iter().all(is_integral)
 }
 
 #[expect(

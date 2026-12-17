@@ -6,24 +6,24 @@
 
 use std::process::{Command, Stdio};
 
-pub(crate) fn signal(signal: &str, pid: u32) {
+/// The system `kill` command.
+///
+/// An absolute path is deliberate: these calls run with a fixed `PATH` on
+/// behalf of an owned process tree, so a PATH lookup could reach a different
+/// binary. Signalling remains fire-and-forget; a failed send is not recoverable
+/// here and the caller's survivor scan reports the consequence.
+const KILL: &str = "/bin/kill";
+
+fn send(arguments: &[&str]) {
     drop(
-        Command::new("kill")
-            .arg(signal)
-            .arg(pid.to_string())
+        Command::new(KILL)
+            .args(arguments)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status(),
     );
 }
 
-pub(crate) fn kill_group(pid: u32) {
-    drop(
-        Command::new("kill")
-            .arg("-KILL")
-            .arg(format!("-{pid}"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
-}
+pub(crate) fn signal(signal: &str, pid: u32) { send(&[signal, &pid.to_string()]); }
+
+pub(crate) fn kill_group(pid: u32) { send(&["-KILL", &format!("-{pid}")]); }

@@ -132,13 +132,21 @@ impl ProcessRunner for SystemRunner {
         // budget instead keeps half of itself for the wait, because killing a
         // child that had almost finished is worse than a brief overrun.
         let started = Instant::now();
-        let deadline = started + spec.deadline;
+        let (deadline, budget) = representable_deadline(started, spec.deadline);
         let teardown = REAP_GRACE + COLLECT_GRACE;
-        let wait_budget = (spec.deadline / 2).max(spec.deadline.saturating_sub(teardown));
-        start_writer(&mut child, spec.stdin.clone())?;
+        let wait_budget = (budget / 2).max(budget.saturating_sub(teardown));
         let (sender, receiver) = mpsc::channel();
-        start_reader(&mut child, false, sender.clone())?;
-        start_reader(&mut child, true, sender)?;
+        // A worker that cannot be spawned leaves the already-started child
+        // without its pipes drained, so it must be terminated and reaped here.
+        let setup = start_writer(&mut child, spec.stdin.clone())
+            .and_then(|()| start_reader(&mut child, false, sender.clone()))
+            .and_then(|()| start_reader(&mut child, true, sender));
+        if let Err(failure) = setup {
+            // The child has started, so it must be terminated and reaped even
+            // though its pipes are incomplete; the setup failure is reported.
+            let _ = terminate(&mut child, deadline);
+            return Err(failure);
+        }
         let wait = WaitOutcome::classify(child.wait_timeout(wait_budget));
         if wait.is_unsettled() && !terminate(&mut child, deadline) {
             return Err(MeasurementFailure::Transport(
@@ -169,12 +177,43 @@ impl ProcessRunner for SystemRunner {
     }
 }
 
+/// The largest budget a run will attempt to represent.
+///
+/// `Instant + Duration` panics when the sum is outside the platform's range, so
+/// a caller-supplied budget (up to `Duration::MAX`) is capped first. No runner
+/// needs more than a day, and every real budget is far shorter.
+const MAX_RUN_BUDGET: Duration = Duration::from_hours(24);
+
+/// Returns the absolute deadline and the budget actually granted.
+///
+/// A budget the platform cannot add to `started` is treated as already spent,
+/// so the run reports a bounded timeout rather than panicking.
+fn representable_deadline(started: Instant, requested: Duration) -> (Instant, Duration) {
+    let granted = requested.min(MAX_RUN_BUDGET);
+    started
+        .checked_add(granted)
+        .map_or((started, Duration::ZERO), |deadline| (deadline, granted))
+}
+
 fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {
     if error.kind() == std::io::ErrorKind::NotFound {
         MeasurementFailure::Unavailable(format!("cannot start {}: {error}", spec.program.display()))
     } else {
         MeasurementFailure::Transport(format!("cannot start {}: {error}", spec.program.display()))
     }
+}
+
+/// Spawns a detached worker, reporting an operating-system refusal.
+fn spawn_worker(
+    task: impl FnOnce() + Send + 'static,
+    stream: &str,
+) -> Result<(), MeasurementFailure> {
+    thread::Builder::new()
+        .spawn(task)
+        .map(drop)
+        .map_err(|error| {
+            MeasurementFailure::Transport(format!("cannot start the {stream} worker: {error}"))
+        })
 }
 
 fn start_writer(child: &mut Child, input: Vec<u8>) -> Result<(), MeasurementFailure> {
@@ -184,10 +223,12 @@ fn start_writer(child: &mut Child, input: Vec<u8>) -> Result<(), MeasurementFail
         .ok_or_else(|| MeasurementFailure::Transport("standard input is unavailable".to_owned()))?;
     // The writer is detached: the child's exit closes the read end, so a
     // blocked write fails rather than trapping the adapter in a join.
-    thread::spawn(move || {
-        drop(stdin.write_all(&input));
-    });
-    Ok(())
+    spawn_worker(
+        move || {
+            drop(stdin.write_all(&input));
+        },
+        "standard input",
+    )
 }
 
 fn start_reader(
@@ -195,24 +236,41 @@ fn start_reader(
     is_stderr: bool,
     sender: mpsc::Sender<(bool, Vec<u8>, bool)>,
 ) -> Result<(), MeasurementFailure> {
-    if is_stderr {
-        let mut reader = child.stderr.take().ok_or_else(|| {
+    let (stream, reader) = if is_stderr {
+        let reader = child.stderr.take().ok_or_else(|| {
             MeasurementFailure::Transport("standard error is unavailable".to_owned())
         })?;
-        thread::spawn(move || {
-            let (bytes, truncated) = read_limited(&mut reader);
-            drop(sender.send((is_stderr, bytes, truncated)));
-        });
+        ("standard error", ChildStream::Stderr(reader))
     } else {
-        let mut reader = child.stdout.take().ok_or_else(|| {
+        let reader = child.stdout.take().ok_or_else(|| {
             MeasurementFailure::Transport("standard output is unavailable".to_owned())
         })?;
-        thread::spawn(move || {
-            let (bytes, truncated) = read_limited(&mut reader);
+        ("standard output", ChildStream::Stdout(reader))
+    };
+    spawn_worker(
+        move || {
+            let (bytes, truncated) = read_limited(reader);
             drop(sender.send((is_stderr, bytes, truncated)));
-        });
+        },
+        stream,
+    )
+}
+
+/// One owned child pipe, so both readers share one worker-spawn path.
+enum ChildStream {
+    /// Standard output.
+    Stdout(std::process::ChildStdout),
+    /// Standard error.
+    Stderr(std::process::ChildStderr),
+}
+
+impl Read for ChildStream {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Stdout(reader) => reader.read(buffer),
+            Self::Stderr(reader) => reader.read(buffer),
+        }
     }
-    Ok(())
 }
 
 fn collect(

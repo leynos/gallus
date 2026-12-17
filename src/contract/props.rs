@@ -9,15 +9,59 @@ use proptest::prelude::*;
 
 use super::Contract;
 
+/// The names the admitted object grammar allows.
+const ADMITTED_NAMES: &[&str] = &["checkout", "_checkout", "main", "a1", "box-2"];
+
 fn arbitrary_source() -> impl Strategy<Value = String> {
     prop::collection::vec(any::<char>(), 0..256)
         .prop_map(|characters| characters.into_iter().collect())
+}
+
+/// Generates well-formed sources, so the successful-span property is exercised
+/// on accepted input rather than only on the rare arbitrary source that happens
+/// to compile. Arbitrary UTF-8 still drives the rejection properties.
+fn admitted_source() -> impl Strategy<Value = String> {
+    (
+        prop::sample::select(ADMITTED_NAMES),
+        prop::sample::select(ADMITTED_NAMES),
+        0u32..=2_147_483_647,
+        0u32..=2_147_483_647,
+        any::<bool>(),
+    )
+        .prop_map(|(name, section, first, second, is_range)| {
+            let (lower, upper) = (first.min(second), first.max(second));
+            let predicate = if is_range {
+                format!("width {lower} to {upper} px")
+            } else {
+                format!("width {lower} px")
+            };
+            format!(
+                "@objects\n    {name} css #{name}\n\n= {section} =\n    {name}:\n        \
+                 {predicate}\n"
+            )
+        })
 }
 
 proptest! {
     #[test]
     fn compilation_is_total_for_arbitrary_sources(source in arbitrary_source()) {
         drop(Contract::from_galen(&source, "galen-core-v1"));
+    }
+
+    #[test]
+    fn admitted_sources_compile_with_consistent_spans(source in admitted_source()) {
+        let contract = Contract::from_galen(&source, "galen-core-v1")
+            .expect("a generated admitted source must compile");
+        let span = contract.rule_span();
+        prop_assert!(span.text(&source).is_some(), "rule span is not on a character boundary");
+        prop_assert!(span.end() <= source.len(), "rule span exceeds source length");
+        let prefix = source.get(..span.start()).unwrap_or("");
+        let line = u32::try_from(prefix.matches('\n').count() + 1).unwrap_or(u32::MAX);
+        prop_assert_eq!(contract.rule_line(), line);
+        prop_assert!(
+            contract.width().lower().get() <= contract.width().upper().get(),
+            "the admitted range must stay ordered"
+        );
     }
 
     #[test]

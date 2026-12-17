@@ -245,23 +245,37 @@ fn parse_row(index: usize, value: &Value, expected: &[CommandArgs]) -> Result<Ro
 }
 
 #[cfg(test)]
-mod width_protocol {
-    //! Protocol tests for short, reordered, contradictory, and oversized
-    //! responses.
+mod test_support {
+    //! Test fixtures shared by the two protocol test groups.
 
-    use super::{CommandArgs, MAX_BATCH_BYTES, ProtocolError, parse};
+    use super::CommandArgs;
 
-    fn command(parts: &[&str]) -> CommandArgs {
+    /// Builds a valid command from string parts.
+    pub(super) fn command(parts: &[&str]) -> CommandArgs {
         CommandArgs::new(parts.iter().map(|part| (*part).to_owned()))
             .expect("the test command should be valid")
     }
 
-    fn response(command: &CommandArgs, success: bool) -> String {
+    /// Encodes one row echoing `command` with the given success flag.
+    pub(super) fn response(command: &CommandArgs, success: bool) -> String {
         format!(
             "{{\"command\":{},\"success\":{success},\"result\":{{}},\"error\":null}}",
             serde_json::to_string(command.as_slice()).expect("the command encodes")
         )
     }
+}
+
+#[cfg(test)]
+mod width_protocol {
+    //! Protocol tests for short, reordered, contradictory, and oversized
+    //! responses.
+
+    use super::{
+        MAX_BATCH_BYTES,
+        ProtocolError,
+        parse,
+        test_support::{command, response},
+    };
 
     #[test]
     fn a_short_success_response_is_partial() {
@@ -324,19 +338,11 @@ mod width_protocol {
 mod width_protocol_exit {
     //! Exit-status checks for failed or signalled frames.
 
-    use super::{CommandArgs, ProtocolError, parse};
-
-    fn command(parts: &[&str]) -> CommandArgs {
-        CommandArgs::new(parts.iter().map(|part| (*part).to_owned()))
-            .expect("the test command should be valid")
-    }
-
-    fn row(command: &CommandArgs, success: bool) -> String {
-        format!(
-            "{{\"command\":{},\"success\":{success},\"result\":{{}},\"error\":null}}",
-            serde_json::to_string(command.as_slice()).expect("the command encodes")
-        )
-    }
+    use super::{
+        ProtocolError,
+        parse,
+        test_support::{command, response as row},
+    };
 
     #[test]
     fn a_success_exit_with_a_failed_row_is_contradictory() {

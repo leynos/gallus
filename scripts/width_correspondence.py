@@ -50,7 +50,14 @@ READY_SELECTOR = "[data-test-ready]"
 
 @contextmanager
 def running_server() -> Iterator[dict[str, str]]:
-    """Serves the committed fixtures for the duration of the block."""
+    """Serves the committed fixtures for the duration of the block.
+
+    Yields
+    ------
+    dict[str, str]
+        One absolute loopback URL per fixture variant. The server is shut down
+        and its socket closed when the block exits.
+    """
     server = create_server(FIXTURES)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -63,7 +70,24 @@ def running_server() -> Iterator[dict[str, str]]:
 
 
 def required_env(name: str) -> str:
-    """Returns a required development-lane environment value."""
+    """Returns a required development-lane environment value.
+
+    Parameters
+    ----------
+    name : str
+        Environment variable the lane requires.
+
+    Returns
+    -------
+    str
+        The variable's non-empty value.
+
+    Raises
+    ------
+    SystemExit
+        When the variable is unset or empty, naming the Makefile target that
+        supplies it.
+    """
     value = os_environ(name)
     if not value:
         raise SystemExit(
@@ -73,12 +97,35 @@ def required_env(name: str) -> str:
 
 
 def os_environ(name: str) -> str:
-    """Reads one environment value for the development lane."""
+    """Reads one environment value for the development lane.
+
+    Parameters
+    ----------
+    name : str
+        Environment variable to read.
+
+    Returns
+    -------
+    str
+        The variable's value, or the empty string when it is unset.
+    """
     return os.environ.get(name, "")
 
 
 def python_rows(urls: dict[str, str]) -> list[dict[str, object]]:
-    """Runs the Python checks and returns one record per variant."""
+    """Runs the Python checks and returns one record per variant.
+
+    Parameters
+    ----------
+    urls : dict[str, str]
+        One served fixture URL per variant.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        One comparable record per variant, holding the session, reader pid,
+        viewports, geometry, verdict, and rule line.
+    """
     contract = Contract.from_galen(SOURCE, profile="galen-core-v1")
     executable = required_env("GALLUS_AGENT_BROWSER")
     chrome = required_env("GALLUS_CHROME")
@@ -160,13 +207,29 @@ def main(
 
 
 def measured_rows() -> list[dict[str, object]]:
-    """Serves the fixtures and returns one Python measurement per variant."""
+    """Serves the fixtures and returns one Python measurement per variant.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        One comparable record per variant, measured while the fixture server is
+        running.
+    """
     with running_server() as urls:
         return python_rows(urls)
 
 
 def apply_perturbation(rows: list[dict[str, object]], width: int | None) -> None:
-    """Corrupts the seeded Gallus reading when a perturbation is requested."""
+    """Corrupts the seeded Gallus reading when a perturbation is requested.
+
+    Parameters
+    ----------
+    rows : list[dict[str, object]]
+        The measured records, mutated in place.
+    width : int | None
+        Replacement integer width for the seeded rectangle, or ``None`` to leave
+        the reading unchanged.
+    """
     if width is None:
         return
     for row in rows:
@@ -185,7 +248,24 @@ def build_report(
     rows: list[dict[str, object]],
     summary: dict[str, object],
 ) -> dict[str, object]:
-    """Builds the comparison report."""
+    """Builds the comparison report.
+
+    Parameters
+    ----------
+    reference : Path
+        Selenium evidence the run compared against.
+    perturb_width : int | None
+        The requested perturbation, or ``None``.
+    rows : list[dict[str, object]]
+        The Python measurement records.
+    summary : dict[str, object]
+        The sessions, pids, and mismatches from the comparison.
+
+    Returns
+    -------
+    dict[str, object]
+        The JSON-ready report document.
+    """
     return {
         "run_id": time.time_ns(),
         "source_sha256": sha256(SOURCE),
@@ -197,13 +277,35 @@ def build_report(
 
 
 def write_report(output: Path, report: dict[str, object]) -> None:
-    """Writes the comparison report."""
+    """Writes the comparison report.
+
+    Parameters
+    ----------
+    output : Path
+        Destination JSON path; missing parent directories are created.
+    report : dict[str, object]
+        The report document to encode.
+    """
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 def report_outcome(mismatches: list[str], expect_failure: bool) -> None:
-    """Prints the outcome and applies the lane's exit contract."""
+    """Prints the outcome and applies the lane's exit contract.
+
+    Parameters
+    ----------
+    mismatches : list[str]
+        The mismatches the comparison found.
+    expect_failure : bool
+        When set, require the perturbation to have produced a geometry mismatch
+        rather than requiring agreement.
+
+    Raises
+    ------
+    SystemExit
+        When the run should fail the lane.
+    """
     if expect_failure:
         require_geometry_mismatch(mismatches)
         return
@@ -213,7 +315,18 @@ def report_outcome(mismatches: list[str], expect_failure: bool) -> None:
 
 
 def require_geometry_mismatch(mismatches: list[str]) -> None:
-    """Requires the perturbation to produce a geometry mismatch."""
+    """Requires the perturbation to produce a geometry mismatch.
+
+    Parameters
+    ----------
+    mismatches : list[str]
+        The mismatches the comparison found.
+
+    Raises
+    ------
+    SystemExit
+        When no mismatch, or no geometry mismatch, was found.
+    """
     geometry = [item for item in mismatches if "geometry" in item]
     if not mismatches or not geometry:
         raise SystemExit("the perturbation did not produce a geometry mismatch")
@@ -221,7 +334,18 @@ def require_geometry_mismatch(mismatches: list[str]) -> None:
 
 
 def fail_with(mismatches: list[str]) -> None:
-    """Prints each mismatch and exits non-zero."""
+    """Prints each mismatch and exits non-zero.
+
+    Parameters
+    ----------
+    mismatches : list[str]
+        The mismatches to print.
+
+    Raises
+    ------
+    SystemExit
+        Always, with status 1.
+    """
     for item in mismatches:
         print(item)
     raise SystemExit(1)

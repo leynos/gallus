@@ -2,13 +2,13 @@
 
 Status: COMPLETE 2026-12-15. M0–M4 are delivered, roadmap task 1.1.2 is ticked,
 and the third review round's adapter-bound evidence is in place: the
-`make width-adapter` lane proves ownership, quarantine and the 30-second
-whole-case bound through the adapter, and the correspondence lane asserts
-cross-path process distinctness. The owner authorized a budget exception on
-2026-12-14 that raised the code-line ceiling to 16,000, lifting the original
-8,000-line BLOCKED status. Owner-accepted residuals, the CodeScene corpus
-exclusion and the cooperative-cancellation follow-up (issue #25) are recorded
-in Blockers.
+`make width-adapter` lane proves ownership, quarantine and the best-effort
+30-second whole-case bound through the adapter (see the accepted residual
+below), and the correspondence lane asserts cross-path process distinctness.
+The owner authorized a budget exception on 2026-12-14 that raised the code-line
+ceiling to 16,000, lifting the original 8,000-line BLOCKED status.
+Owner-accepted residuals, the CodeScene corpus exclusion and the
+cooperative-cancellation follow-up (issue #25) are recorded in Blockers.
 
 ## Purpose / big picture
 
@@ -449,6 +449,8 @@ complete candidate, excluding the ExecPlan:
 | Documentation               | 618        | 276       | 342        |
 | Fixtures, snapshots, sealed | 947        | 29        | 918        |
 | ExecPlan (excluded)         | 673        | 0         | 673        |
+
+Table 1: Code-line budget spend against the authorized 16,000-line ceiling.
 
 The code total is 74% of the new 16,000 ceiling, leaving 4,201 lines of
 headroom for the remaining review repairs. The previous plan's experience,

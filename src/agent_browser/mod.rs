@@ -3,9 +3,11 @@
 //! One case owns one unique session, namespace, home directory, daemon, and
 //! browser process tree. The adapter sends a single `batch --json --bail`
 //! request, verifies every echoed command and response, performs a read-only
-//! probe pass, and closes the session within the cleanup budget. A cleanup
-//! failure quarantines the adapter so a later case cannot reuse uncertain
-//! state. JSON, process handles, and session names stay outside the domain.
+//! probe pass, and closes the session within the cleanup budget on a
+//! best-effort basis: a synchronous termination or directory removal that has
+//! already started may finish after the deadline. A cleanup failure quarantines
+//! the adapter so a later case cannot reuse uncertain state. JSON, process
+//! handles, and session names stay outside the domain.
 
 mod admission;
 mod cleanup;

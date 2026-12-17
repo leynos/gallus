@@ -262,6 +262,8 @@ fn a_timed_out_close_with_an_owned_survivor_stays_in_budget() {
     let first = measure(&adapter);
     let elapsed = started.elapsed();
     let survivor = recorded(root.path(), "survivor.pid").expect("the survivor pid is recorded");
+    // The survivor ignores TERM, so a failed assertion below must not leak it.
+    let _guard = KillGuard(survivor);
     assert_eq!(
         first.reason().name(),
         "cleanup",
