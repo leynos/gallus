@@ -914,16 +914,18 @@ follow-up and not a pre-merge gate.
 
 **Owner decision (accepted risk), 2026-12-17.** The 30-second whole-case budget
 is a best-effort bound under the synchronous execution model. Every phase is
-capped by one absolute deadline, the runner's reap and drain graces are
-reserved from the budget, and cleanup does not *start* the survivor scan or any
-step after the deadline. Two operations that have no interruptible form cannot
-be bounded once they have begun: the synchronous `kill` in
-`src/agent_browser/termination.rs` and the recursive directory removal in
-`src/agent_browser/fs.rs`. A pathological slow `kill` or a very large directory
-tree can therefore overrun 30 s by a margin not observed in testing; this is
-accepted rather than solved, because bounding in-progress syscalls needs the
-async execution model deferred to issue #25. The accepted residual is recorded
-there with the strict-bound work.
+capped by one absolute deadline and the runner's reap and drain graces are
+reserved from the budget; the survivor scan is skipped once the deadline has
+passed (a skip is a bounded cleanup failure, never a pass). Three operations
+have no interruptible form and no deadline of their own: the synchronous `kill`
+in `src/agent_browser/termination.rs`, and the three recursive directory
+removals in `src/agent_browser/fs.rs`, which cleanup runs unconditionally so
+the scratch, browser and runtime directories are not leaked. A pathological slow
+`kill` or a very large directory tree can therefore start late or overrun 30 s
+by a margin not observed in testing; this is accepted rather than solved,
+because bounding in-progress syscalls needs the async execution model deferred
+to issue #25. The accepted residual is recorded there with the strict-bound
+work.
 
 ## Blockers
 
@@ -955,12 +957,13 @@ there with the strict-bound work.
   under 30 seconds. The owner confirmed the post-landing CodeScene exclusion
   analysis is a post-merge follow-up, not a pre-merge gate.
 - Owner-accepted residual (2026-12-17): the 30-second budget is best-effort for
-  an already-running synchronous `kill` (`src/agent_browser/termination.rs`) or
-  recursive directory removal (`src/agent_browser/fs.rs`), which have no
-  interruptible form in the synchronous model. The strict bound is deferred to
-  issue #25 with the async work; see the Outcomes note for the full disposition.
+  a synchronous `kill` (`src/agent_browser/termination.rs`) and the three
+  directory removals (`src/agent_browser/fs.rs`), which run unconditionally and
+  have no interruptible form in the synchronous model, so either can start late
+  or overrun. The strict bound is deferred to issue #25 with the async work;
+  see the Outcomes note for the full disposition.
 
-Next action: commit the adapter-bound evidence, rerun the eight gates on the
+Next action: commit the corrected disposition, rerun the eight gates on the
 final head, then take the PR through readiness, review reconciliation and merge.
 
 ## Outcomes & retrospective
