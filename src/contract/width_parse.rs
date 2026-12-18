@@ -8,7 +8,7 @@
 
 use rstest::rstest;
 
-use super::{Contract, ContractError, MAX_SOURCE_BYTES};
+use super::{Contract, ContractError, MAX_SOURCE_BYTES, compile_width_predicate};
 use crate::width::MAX_CSS_PIXELS;
 
 const CENTRAL: &str =
@@ -299,5 +299,94 @@ fn multiple_assertions_are_not_recovered_partially() {
     assert!(
         matches!(error, ContractError::UnsupportedFeature { line: 7, .. }),
         "a second assertion must not be ignored, got {error:?}"
+    );
+}
+
+#[rstest]
+#[case("@objects\n    check! css #checkout\n", 2, "syntax")]
+#[case(
+    "@objects\n    checkout css #checkout\n\n= Checkout =\n    check!:\n        width 0 px\n",
+    5,
+    "syntax"
+)]
+fn malformed_object_names_are_syntax_errors(
+    #[case] source: &str,
+    #[case] line: u32,
+    #[case] kind: &str,
+) {
+    let error = rejected(source);
+    assert!(
+        matches!(error, ContractError::Syntax { line: actual, .. } if actual == line),
+        "a malformed {kind} object name on line {line} must be syntax, got {error:?}"
+    );
+}
+
+#[rstest]
+#[case("@objects\n    item-* css #item\n", 2)]
+#[case(
+    "@objects\n    item-* css #item\n\n= Items =\n    item-*:\n        width 0 px\n",
+    2
+)]
+fn wildcard_object_names_are_unsupported(#[case] source: &str, #[case] line: u32) {
+    let error = rejected(source);
+    assert!(
+        matches!(error, ContractError::UnsupportedFeature { line: actual, ref feature, .. }
+            if actual == line && feature.contains("wildcard")),
+        "a wildcard object name on line {line} must be named unsupported, got {error:?}"
+    );
+}
+
+#[test]
+fn hyphenated_object_names_and_selectors_keep_css_rules() {
+    for selector in ["#-checkout", "#--", "#_a"] {
+        let source = format!(
+            "@objects\n    checkout-panel css {selector}\n\n= Checkout =\n    \
+             checkout-panel:\n        width 0 px\n"
+        );
+        let contract = compile(&source).expect("a valid identifier name and selector are admitted");
+        assert_eq!(
+            contract.object().as_str(),
+            "checkout-panel",
+            "the hyphenated object name must be admitted"
+        );
+        assert_eq!(
+            contract.selector().as_str(),
+            selector,
+            "the identifier selector {selector} must be admitted"
+        );
+    }
+    for selector in ["#-1", "#-", "#123", "#-0a"] {
+        let source = format!("@objects\n    checkout css {selector}\n");
+        let error = rejected(&source);
+        assert!(
+            matches!(error, ContractError::UnsupportedFeature { .. }),
+            "the selector {selector} must stay unsupported, got {error:?}"
+        );
+    }
+}
+
+#[test]
+fn standalone_predicate_cap_checks_the_original_length() {
+    let prefix = "width 0 px";
+    let at_cap = format!("{prefix}{}", " ".repeat(MAX_SOURCE_BYTES - prefix.len()));
+    assert!(
+        compile_width_predicate(&at_cap).is_ok(),
+        "a predicate padded to exactly the cap must compile"
+    );
+    let over_trailing = format!("{at_cap} ");
+    assert!(
+        matches!(
+            compile_width_predicate(&over_trailing),
+            Err(ContractError::TooLarge { actual, .. }) if actual == MAX_SOURCE_BYTES + 1
+        ),
+        "one trailing byte over the cap must be TooLarge"
+    );
+    let over_interior = format!("{} {prefix}", " ".repeat(MAX_SOURCE_BYTES - prefix.len()));
+    assert!(
+        matches!(
+            compile_width_predicate(&over_interior),
+            Err(ContractError::TooLarge { actual, .. }) if actual == MAX_SOURCE_BYTES + 1
+        ),
+        "over-cap leading whitespace must be counted before trimming"
     );
 }

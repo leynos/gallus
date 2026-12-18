@@ -7,21 +7,11 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
-use crate::agent_browser::termination;
+use super::guard::ChildGuard;
 use crate::{
     agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
     case::MeasurementFailure,
 };
-
-/// Kills a process on drop, so a failed assertion cannot leak a TERM-ignoring
-/// child that the test spawned.
-#[cfg(target_os = "linux")]
-struct KillGuard(u32);
-
-#[cfg(target_os = "linux")]
-impl Drop for KillGuard {
-    fn drop(&mut self) { termination::signal("-KILL", self.0); }
-}
 
 fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> ProcessSpec {
     ProcessSpec {
@@ -146,40 +136,40 @@ fn a_lingering_descendant_is_bounded_by_the_collection_grace() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
-    use wait_timeout::ChildExt as _;
-
     use super::super::ownership::{CaseOwnership, ProcessTable, SystemProcessTable};
 
     let namespace = format!("gallus-mixed-{}-{}", std::process::id(), line!());
     // An owned descendant: it inherits the lease environment value the daemon
     // sets, holds a pipe open (its stdout is a pipe the parent keeps alive), and
     // ignores TERM so only the escalation reaches it.
-    let mut owned = std::process::Command::new("/bin/sh")
-        .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
-        .env("AGENT_BROWSER_SESSION", &namespace)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("the owned descendant should start");
-    let _owned_guard = KillGuard(owned.id());
+    let mut owned = ChildGuard::new(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+            .env("AGENT_BROWSER_SESSION", &namespace)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the owned descendant should start"),
+    );
     // An unrelated process that names the namespace in its arguments but does
     // not inherit the lease environment, standing in for a stranger whose
     // command line merely mentions the session.
-    let mut stranger = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "trap '' TERM; while :; do sleep 1; done",
-            namespace.as_str(),
-        ])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("the stranger process should start");
-    let _stranger_guard = KillGuard(stranger.id());
+    let mut stranger = ChildGuard::new(
+        std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap '' TERM; while :; do sleep 1; done",
+                namespace.as_str(),
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the stranger process should start"),
+    );
     let ownership = CaseOwnership::new(&namespace, &namespace, Vec::new());
     let table = SystemProcessTable;
     let scan = table
@@ -195,7 +185,9 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
     );
     // Terminating the verified set kills the owned descendant and leaves the
     // stranger untouched.
-    table.terminate(&scan.owned, Duration::from_millis(200));
+    table
+        .terminate(&scan.owned, Duration::from_millis(200))
+        .expect("the verified owned set should be signalled");
     assert!(
         owned
             .wait_timeout(Duration::from_secs(5))
@@ -225,6 +217,5 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         );
         thread::sleep(Duration::from_millis(50));
     }
-    drop(stranger.kill());
-    drop(stranger.wait());
+    stranger.kill_and_reap();
 }

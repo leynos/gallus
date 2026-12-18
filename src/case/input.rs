@@ -49,6 +49,10 @@ impl Dpr {
     }
 
     /// Returns the ratio.
+    ///
+    /// # Returns
+    ///
+    /// The admitted positive finite ratio.
     #[must_use]
     pub const fn get(self) -> f64 { self.0 }
 }
@@ -90,14 +94,26 @@ impl Viewport {
     }
 
     /// Returns the width.
+    ///
+    /// # Returns
+    ///
+    /// The admitted layout width in CSS pixels.
     #[must_use]
     pub const fn width(self) -> u32 { self.width }
 
     /// Returns the height.
+    ///
+    /// # Returns
+    ///
+    /// The admitted layout height in CSS pixels.
     #[must_use]
     pub const fn height(self) -> u32 { self.height }
 
     /// Returns the device pixel ratio.
+    ///
+    /// # Returns
+    ///
+    /// The admitted device pixel ratio.
     #[must_use]
     pub const fn dpr(self) -> Dpr { self.dpr }
 }
@@ -131,6 +147,10 @@ impl Selector {
     }
 
     /// Returns the selector.
+    ///
+    /// # Returns
+    ///
+    /// The validated selector text.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.0 }
 }
@@ -149,7 +169,7 @@ impl Url {
     /// # Returns
     ///
     /// The validated URL, or `None` when it is not an absolute HTTP(S) URL, has
-    /// user information, or carries a non-numeric or out-of-range port.
+    /// user information, or carries a malformed host or port.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();
@@ -166,6 +186,10 @@ impl Url {
     }
 
     /// Returns the URL.
+    ///
+    /// # Returns
+    ///
+    /// The validated URL text.
     #[must_use]
     pub fn as_str(&self) -> &str { &self.0 }
 }
@@ -180,30 +204,31 @@ fn has_valid_authority(rest: &str) -> bool {
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let Some((host, port)) = split_host_port(authority) else {
-        return false;
-    };
-    !host.is_empty() && port.is_none_or(is_port)
+    if let Some(literal) = authority.strip_prefix('[') {
+        return bracketed_host_port(literal);
+    }
+    let (host, port) = authority
+        .rsplit_once(':')
+        .map_or((authority, None), |(host, port)| (host, Some(port)));
+    // An unbracketed host is a DNS name or IPv4 literal, neither of which
+    // contains a colon; a second colon means the authority was malformed.
+    !host.is_empty() && !host.contains(':') && port.is_none_or(is_port)
 }
 
-/// Splits an authority into its host and optional port.
+/// Checks a bracketed host literal and its optional port.
 ///
 /// A bracketed IPv6 literal is not split at its internal colons: its port, when
-/// present, follows the closing bracket. Any other authority is split at its
-/// last colon. An unterminated bracket is not an admitted host.
-fn split_host_port(authority: &str) -> Option<(&str, Option<&str>)> {
-    if let Some(literal) = authority.strip_prefix('[') {
-        let (host, remainder) = literal.split_once(']')?;
-        return match remainder {
-            "" => Some((host, None)),
-            _ => remainder.strip_prefix(':').map(|port| (host, Some(port))),
-        };
-    }
-    Some(
-        authority
-            .rsplit_once(':')
-            .map_or((authority, None), |(host, port)| (host, Some(port))),
-    )
+/// present, follows the closing bracket. An unterminated bracket is not an
+/// admitted host.
+fn bracketed_host_port(literal: &str) -> bool {
+    let Some((host, remainder)) = literal.split_once(']') else {
+        return false;
+    };
+    !host.is_empty()
+        && match remainder {
+            "" => true,
+            _ => remainder.strip_prefix(':').is_some_and(is_port),
+        }
 }
 
 /// Reports whether `port` is decimal digits within the 16-bit port range.
@@ -259,18 +284,34 @@ impl Scenario {
     }
 
     /// Returns the URL.
+    ///
+    /// # Returns
+    ///
+    /// The admitted scenario URL.
     #[must_use]
     pub const fn url(&self) -> &Url { &self.url }
 
     /// Returns the readiness selector.
+    ///
+    /// # Returns
+    ///
+    /// The selector that identifies the page's readiness marker.
     #[must_use]
     pub const fn ready_selector(&self) -> &Selector { &self.ready_selector }
 
     /// Returns the fixture identifier.
+    ///
+    /// # Returns
+    ///
+    /// The non-empty bounded fixture identifier.
     #[must_use]
     pub fn fixture_id(&self) -> &str { &self.fixture_id }
 
     /// Returns the application revision.
+    ///
+    /// # Returns
+    ///
+    /// The non-empty bounded application revision.
     #[must_use]
     pub fn app_revision(&self) -> &str { &self.app_revision }
 }

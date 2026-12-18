@@ -46,8 +46,11 @@ compact and omits build output such as `target/`.
 │   ├── install-build-tools.sh
 │   ├── render_width_proof.py
 │   ├── serve_width_fixtures.py
+│   ├── width-make-config.mk
+│   ├── width-make-targets.mk
 │   ├── width_correspondence.py
 │   ├── width_correspondence_checks.py
+│   ├── width_correspondence_compare.py
 │   └── width_correspondence_config.py
 ├── src/
 │   ├── agent_browser/
@@ -64,7 +67,8 @@ compact and omits build output such as `target/`.
 │   │   ├── oracle_harness.feature
 │   │   └── width.feature
 │   ├── fixtures/width/
-│   └── python/
+│   ├── python/
+│   └── scripts/
 ├── tools/
 │   ├── chrome-for-testing/
 │   │   ├── README.md
@@ -147,8 +151,8 @@ compact and omits build output such as `target/`.
   `make verify-width`; the generated proof file lives under `target/`.
 
 - `scripts/`: Holds the build-tool installer, the read-only checker, the width
-  proof renderer, the fixture server, and the Python/Selenium correspondence
-  script.
+  proof renderer, the fixture server, the Makefile fragments, and the
+  Python/Selenium correspondence script with its bounded check modules.
 - `tests/`: Holds integration and behavioural tests that exercise public
   behaviour.
 - `tests/conformance/`: Holds the `galen-core-v1` oracle harness as one
@@ -161,11 +165,13 @@ compact and omits build output such as `target/`.
   ambiguous pages, plus their digest manifest.
 - `tests/python/`: Holds the end-to-end Python width checks, including the
   interruption and exception paths.
+- `tests/scripts/`: Holds unit tests for the development scripts, run by
+  `make test-scripts`.
 - `tests/features/`: Holds Gherkin feature files bound to step definitions by
   `rstest-bdd`.
-- `tools/galen-oracle/`: Holds the development-only Java adapter, its Maven
-  build and settings, and the checksums of every resolved jar. Nothing here is
-  a runtime dependency of the library.
+- `tools/galen-oracle/`: Holds the development-only Java adapter, its JUnit
+  tests, its Maven build and settings, and the checksums of every resolved jar.
+  Nothing here is a runtime dependency of the library.
 - `tools/chrome-for-testing/`: Pins the Chrome for Testing release and the
   checksums that `make width-tools` verifies.
 - `tools/mold/`: Pins the `mold` release version and the checksums the

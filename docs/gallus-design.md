@@ -1014,13 +1014,20 @@ sections remain proposals.
   epoch, presence, displayed state, unique selection, and integer geometry,
   then evaluates the production classifier. A result retains a confirmed
   violation when a later cleanup failure raises the aggregate status to error.
+  Adapter-owned execution failures (busy, quarantined, unavailable, transport,
+  timeout, protocol, readiness, and cleanup) remain typed `CaseReason` values
+  so callers receive one bounded result contract; `SessionEvidence` carries the
+  generation and observed batch exit for correlation.
 - **Adapter protocol.** The `agent_browser` adapter owns one unique session,
   namespace, short socket directory, home, daemon, and browser tree per case.
   It sends one `batch --json --bail` request whose commands carry URLs and
   selectors as arguments and whose scripts are fixed, verifies every echoed
   command and success flag, performs one read-only probe pass, waits for two
-  stable frames, and closes within a five-second cleanup budget. Cleanup
-  failure quarantines the adapter; there is no queue, retry, or warm reuse.
+  stable frames, and attempts to close within a five-second cleanup budget
+  reserved from the whole-case 30-second budget. Teardown already started is
+  best-effort and may finish after the deadline; the accepted residual and the
+  strict bound are tracked in issue #25. Cleanup failure quarantines the
+  adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1032,8 +1039,11 @@ sections remain proposals.
   names the session in its arguments is *unverified*: it is reported, never
   signalled, and quarantines the slot, because a label is not authority to
   kill. A permission-denied or reaped `/proc` entry is not evidence either way
-  and is skipped. Under normal teardown the verified scan is empty after
-  `close`; if it is not, the slot is withheld rather than reused.
+  and is skipped; on hosts with ptrace restrictions a same-user child whose
+  environment is unreadable can therefore escape ownership detection, which is
+  the accepted residual recorded in the ExecPlan. Under normal teardown the
+  verified scan is empty after `close`; if it is not, the slot is withheld
+  rather than reused.
 - **Python boundary.** A separate `python/` extension crate built by maturin
   exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
   `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a

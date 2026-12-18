@@ -24,7 +24,6 @@ use crate::width::WidthRange;
 
 pub(crate) fn lower(profile: Profile, page: &LocatedPage) -> Result<Contract, ContractError> {
     let object = single_object(page)?;
-    validate_object_name(object)?;
     validate_locator(object)?;
     let section = single_section(page)?;
     let block = single_block(section)?;
@@ -86,32 +85,7 @@ fn single_object(page: &LocatedPage) -> Result<&LocatedObject, ContractError> {
     )
 }
 
-/// Rejects object names that are Galen syntax rather than page objects.
-///
-/// The structural parser accepts any single token as a name, so a special form
-/// such as `check!` would otherwise be lowered and bound as if it named a real
-/// element. Only an ordinary identifier is admitted.
-fn validate_object_name(object: &LocatedObject) -> Result<(), ContractError> {
-    if is_object_name(&object.name) {
-        return Ok(());
-    }
-    Err(unsupported(
-        object.line,
-        object.name_span,
-        "object names other than one identifier",
-    ))
-}
-
-/// Reports whether a name is an ordinary object identifier.
-fn is_object_name(name: &str) -> bool {
-    let mut characters = name.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    (first.is_alphabetic() || first == '_')
-        && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
-}
-
+/// Rejects locators outside the single CSS id form.
 fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
     if object.locator_type != "css" {
         return Err(unsupported(

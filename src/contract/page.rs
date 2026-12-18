@@ -6,7 +6,7 @@
 //! Each accepted line keeps its byte span in the original source, and each
 //! predicate keeps its text as a lexical island for the token parser.
 
-use super::{ContractError, Span, lower::no_assertions};
+use super::{ContractError, Span, lower::no_assertions, name::validate_object_name};
 
 /// One non-blank source line with its indentation removed.
 #[derive(Debug, Clone)]
@@ -270,6 +270,7 @@ fn block_name(line: &Line) -> Result<(String, Span), ContractError> {
             "an object block needs one name",
         ));
     }
+    validate_object_name(&name, line.number, line.text_span)?;
     Ok((name, line.text_span))
 }
 
@@ -310,6 +311,7 @@ fn parse_object(line: &Line) -> Result<LocatedObject, ContractError> {
     }
     let base = line.text_span.start();
     let name_span = Span::ordered(base, base + name_end);
+    validate_object_name(&name, line.number, name_span)?;
     let selector_span = Span::ordered(base + rest_start + selector_start, line.text_span.end());
     Ok(LocatedObject {
         name,

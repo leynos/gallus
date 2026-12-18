@@ -11,7 +11,7 @@ use super::{
     AgentBrowserAdapter,
     lease::Lease,
     ownership::{CaseOwnership, OwnershipScan},
-    trace::{elapsed_millis, elapsed_millis_f64, failure_category},
+    trace::{duration_millis, duration_millis_f64, failure_category},
 };
 use crate::case::MeasurementFailure;
 
@@ -42,13 +42,13 @@ impl CleanupEvent {
         clippy::cognitive_complexity,
         reason = "tracing macros expand to many branches; the two fixed levels share one field set"
     )]
-    fn emit(self, adapter_id: u64, generation: u64, started: Instant) {
+    fn emit(self, adapter_id: u64, generation: u64, elapsed: Duration) {
         metrics::histogram!(
             "gallus.browser.cleanup.duration_ms",
             "phase" => "cleanup",
             "category" => self.category
         )
-        .record(elapsed_millis_f64(started));
+        .record(duration_millis_f64(elapsed));
         if self.failed {
             tracing::warn!(
                 adapter_id,
@@ -56,7 +56,7 @@ impl CleanupEvent {
                 phase = "cleanup",
                 outcome = "failed",
                 category = self.category,
-                elapsed_ms = elapsed_millis(started),
+                elapsed_ms = duration_millis(elapsed),
                 "browser cleanup finished"
             );
         } else {
@@ -66,7 +66,7 @@ impl CleanupEvent {
                 phase = "cleanup",
                 outcome = "completed",
                 category = self.category,
-                elapsed_ms = elapsed_millis(started),
+                elapsed_ms = duration_millis(elapsed),
                 "browser cleanup finished"
             );
         }
@@ -77,7 +77,7 @@ impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
         ownership: &CaseOwnership,
-        deadline: Instant,
+        deadline: Option<Instant>,
     ) -> Option<MeasurementFailure> {
         // The scan itself is bounded by `deadline`: a `/proc` walk can outlast
         // the budget under load, and a truncated walk is a failure, not a clean
@@ -92,32 +92,43 @@ impl AgentBrowserAdapter {
         // the budget, never the whole remainder: `terminate` sleeps the grace,
         // so passing the remainder would let a TERM-ignoring survivor consume
         // the case budget before KILL and the removals even run.
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.map_or(Duration::MAX, |limit| {
+            limit.saturating_duration_since(self.support.clock.now())
+        });
         let had_owned = !scan.owned.is_empty();
-        if had_owned {
+        let termination = if had_owned {
             self.support
                 .processes
-                .terminate(&scan.owned, self.config.survivor_grace.min(remaining));
-        }
+                .terminate(&scan.owned, self.config.survivor_grace.min(remaining))
+                .err()
+                .map(|error| {
+                    MeasurementFailure::Cleanup(format!(
+                        "cannot terminate owned processes: {error}"
+                    ))
+                })
+        } else {
+            None
+        };
         // Unverified processes are never signalled — a label in an argument is
         // not authority to kill — so their presence outranks any survivor the
         // rescan reports and quarantines the slot instead.
         if let Some(failure) = unverified_failure(&scan) {
-            return Some(failure);
+            return termination.or(Some(failure));
         }
-        had_owned
+        let survivors = had_owned
             .then(|| self.remaining_survivors(ownership, deadline))
-            .flatten()
+            .flatten();
+        termination.or(survivors)
     }
 
     fn scan_survivors_before(
         &self,
         ownership: &CaseOwnership,
-        deadline: Instant,
+        deadline: Option<Instant>,
     ) -> Result<OwnershipScan, MeasurementFailure> {
         self.support
             .processes
-            .scan_before(ownership, deadline)
+            .scan_before(ownership, deadline, self.support.clock.as_ref())
             .map_err(|error| {
                 metrics::counter!(
                     "gallus.browser.survivor_scan.failures",
@@ -136,7 +147,7 @@ impl AgentBrowserAdapter {
     fn remaining_survivors(
         &self,
         ownership: &CaseOwnership,
-        deadline: Instant,
+        deadline: Option<Instant>,
     ) -> Option<MeasurementFailure> {
         match self.scan_survivors_before(ownership, deadline) {
             Ok(scan) => survivor_state(&scan),
@@ -186,9 +197,12 @@ fn unverified_failure(scan: &OwnershipScan) -> Option<MeasurementFailure> {
 
 impl AgentBrowserAdapter {
     fn cleanup_remaining_at(&self, case_started: Instant) -> Duration {
-        self.config
-            .case_budget
-            .saturating_sub(case_started.elapsed())
+        let elapsed = self
+            .support
+            .clock
+            .now()
+            .saturating_duration_since(case_started);
+        self.config.case_budget.saturating_sub(elapsed)
     }
 
     pub(super) fn cleanup_at(
@@ -204,7 +218,8 @@ impl AgentBrowserAdapter {
         );
         let _cleanup_span = span.enter();
         let failure = self.compose_cleanup(lease, case_started);
-        emit_cleanup(self.id, lease.generation, failure.as_ref(), started);
+        let elapsed = self.support.clock.now().saturating_duration_since(started);
+        emit_cleanup(self.id, lease.generation, failure.as_ref(), elapsed);
         failure
     }
 
@@ -220,10 +235,10 @@ impl AgentBrowserAdapter {
         // The directory removals are local and effectively instant, so they run
         // regardless; skipping them would leak scratch state for a budget the
         // case has already, at worst, marginally exceeded.
-        let deadline = case_started + self.config.case_budget;
+        let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
         let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
-        let survivors = Self::within(deadline, || {
+        let survivors = self.within(deadline, || {
             self.inspect_survivors_within(&lease.ownership(), deadline)
         });
         let scratch = self.remove_case(lease);
@@ -240,10 +255,11 @@ impl AgentBrowserAdapter {
     /// failure rather than a clean result, so an unbounded scan is never
     /// silently assumed to have found nothing.
     fn within(
-        deadline: Instant,
+        &self,
+        deadline: Option<Instant>,
         step: impl FnOnce() -> Option<MeasurementFailure>,
     ) -> Option<MeasurementFailure> {
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|limit| self.support.clock.now() >= limit) {
             return Some(MeasurementFailure::Cleanup(
                 "the survivor scan was skipped at the whole-case deadline".to_owned(),
             ));
@@ -256,7 +272,7 @@ fn emit_cleanup(
     adapter_id: u64,
     generation: u64,
     failure: Option<&MeasurementFailure>,
-    started: Instant,
+    elapsed: Duration,
 ) {
-    CleanupEvent::new(failure).emit(adapter_id, generation, started);
+    CleanupEvent::new(failure).emit(adapter_id, generation, elapsed);
 }

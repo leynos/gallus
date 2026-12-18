@@ -25,7 +25,7 @@ impl AgentBrowserAdapter {
             stdin: Vec::new(),
             deadline: budget,
         };
-        match self.runner.run(&spec) {
+        match self.support.runner.run(&spec) {
             Ok(output) if output.status == Some(0) => None,
             Ok(output) => Some(MeasurementFailure::Cleanup(format!(
                 "close exited with status {:?}; diagnostics suppressed",

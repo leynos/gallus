@@ -1,4 +1,8 @@
 //! Pure evaluation of one measurement against one compiled contract.
+//!
+//! The adapter reports raw evidence; this module applies the profile's
+//! measurement policy (zero-count consistency, frame and viewport stability,
+//! transform admission, and integer geometry) before classifying the width.
 
 use super::{
     CaseReason,
@@ -6,14 +10,14 @@ use super::{
     CaseResult,
     CaseStatus,
     Measurement,
-    MeasurementFailure,
-    MeasurementOutcome,
     MeasurementPort,
+    ObjectMeasurement,
+    ObservedObject,
     ObservedViewport,
-    Scenario,
-    ScenarioIdentity,
-    SessionEvidence,
+    RawRect,
+    Rect,
     Viewport,
+    outcome::{base_result, outcome_case},
 };
 use crate::width::{CssPixels, WidthVerdict};
 
@@ -24,233 +28,7 @@ pub fn check(port: &impl MeasurementPort, request: &CaseRequest<'_>) -> CaseResu
     outcome_case(request, &outcome)
 }
 
-/// The execution failures that can accompany one measurement.
-struct FailureSet {
-    primary: Option<(CaseStatus, CaseReason)>,
-    measurement: Option<(CaseStatus, CaseReason)>,
-    cleanup: Option<(CaseStatus, CaseReason)>,
-}
-
-fn outcome_case(request: &CaseRequest<'_>, outcome: &MeasurementOutcome) -> CaseResult {
-    let failure = outcome.failure.as_ref().map(failure_status);
-    let cleanup = outcome.cleanup.as_ref().map(failure_status);
-    let failures = FailureSet {
-        primary: choose_primary(failure.clone(), cleanup.clone()),
-        measurement: failure,
-        cleanup,
-    };
-    if let Some(measurement) = &outcome.measurement {
-        return measured_case(request, measurement, failures);
-    }
-    let mut result = missing_case(request, failures, outcome.evidence.as_ref());
-    // A fractional reading is still typed evidence: surface the raw subpixel
-    // width even though no integer measurement could be constructed.
-    if let Some(MeasurementFailure::FractionalWidth { raw_bits, .. }) = &outcome.failure {
-        result.raw_width = Some(f64::from_bits(*raw_bits));
-    }
-    result
-}
-
-fn measured_case(
-    request: &CaseRequest<'_>,
-    measurement: &Measurement,
-    failures: FailureSet,
-) -> CaseResult {
-    let base = evaluate(request, measurement);
-    let Some((status, primary_reason)) = failures.primary else {
-        return base;
-    };
-    let mut subordinate = vec![base.reason.clone()];
-    push_other_reasons(
-        &mut subordinate,
-        [failures.measurement, failures.cleanup],
-        &primary_reason,
-    );
-    CaseResult {
-        status,
-        reason: primary_reason,
-        subordinate,
-        ..base
-    }
-}
-
-fn missing_case(
-    request: &CaseRequest<'_>,
-    failures: FailureSet,
-    evidence: Option<&SessionEvidence>,
-) -> CaseResult {
-    let (status, primary_reason) = failures.primary.unwrap_or_else(|| {
-        (
-            CaseStatus::Error,
-            CaseReason::Protocol("no measurement and no failure".to_owned()),
-        )
-    });
-    let mut result = failure_case(request, Some(&primary_reason), evidence);
-    result.status = status;
-    push_other_reasons(
-        &mut result.subordinate,
-        [failures.measurement, failures.cleanup],
-        &primary_reason,
-    );
-    result
-}
-
-fn push_other_reasons(
-    subordinate: &mut Vec<CaseReason>,
-    candidates: [Option<(CaseStatus, CaseReason)>; 2],
-    primary_reason: &CaseReason,
-) {
-    for other in candidates.into_iter().flatten() {
-        if other.1 != *primary_reason {
-            subordinate.push(other.1);
-        }
-    }
-}
-
-fn choose_primary(
-    left: Option<(CaseStatus, CaseReason)>,
-    right: Option<(CaseStatus, CaseReason)>,
-) -> Option<(CaseStatus, CaseReason)> {
-    match (left, right) {
-        (None, other) | (other, None) => other,
-        (Some((left_status, left_reason)), Some((right_status, right_reason))) => {
-            if severity(right_status) > severity(left_status) {
-                Some((right_status, right_reason))
-            } else {
-                Some((left_status, left_reason))
-            }
-        }
-    }
-}
-
-const fn severity(status: CaseStatus) -> u8 {
-    match status {
-        CaseStatus::Passed => 0,
-        CaseStatus::Failed => 1,
-        CaseStatus::Inconclusive => 2,
-        CaseStatus::Error => 3,
-    }
-}
-
-fn failure_case(
-    request: &CaseRequest<'_>,
-    reason: Option<&CaseReason>,
-    evidence: Option<&SessionEvidence>,
-) -> CaseResult {
-    let (status, primary_reason) = reason.map_or_else(
-        || {
-            (
-                CaseStatus::Error,
-                CaseReason::Protocol("no measurement and no failure".to_owned()),
-            )
-        },
-        |given_reason| {
-            let status = match given_reason {
-                CaseReason::Busy
-                | CaseReason::Quarantined(_)
-                | CaseReason::Unavailable(_)
-                | CaseReason::Transport(_)
-                | CaseReason::Timeout(_)
-                | CaseReason::Protocol(_)
-                | CaseReason::Readiness(_)
-                | CaseReason::Cleanup(_) => CaseStatus::Error,
-                CaseReason::ViewportMismatch(_)
-                | CaseReason::UnstableGeometry
-                | CaseReason::FractionalWidth(_)
-                | CaseReason::WidthOutOfDomain(_)
-                | CaseReason::EvidenceMismatch(_)
-                | CaseReason::Unstable(_)
-                | CaseReason::Capability(_)
-                | CaseReason::Selection { .. } => CaseStatus::Inconclusive,
-                CaseReason::BelowLower { .. }
-                | CaseReason::AboveUpper { .. }
-                | CaseReason::Absent
-                | CaseReason::NotVisible => CaseStatus::Failed,
-                CaseReason::Passed => CaseStatus::Passed,
-            };
-            (status, given_reason.clone())
-        },
-    );
-    base_result(request, status, primary_reason, evidence)
-}
-
-fn failure_status(failure: &MeasurementFailure) -> (CaseStatus, CaseReason) {
-    match failure {
-        MeasurementFailure::Busy => (CaseStatus::Error, CaseReason::Busy),
-        MeasurementFailure::Quarantined(detail) => {
-            (CaseStatus::Error, CaseReason::Quarantined(detail.clone()))
-        }
-        MeasurementFailure::Unavailable(detail) => {
-            (CaseStatus::Error, CaseReason::Unavailable(detail.clone()))
-        }
-        MeasurementFailure::Transport(detail) => {
-            (CaseStatus::Error, CaseReason::Transport(detail.clone()))
-        }
-        MeasurementFailure::Timeout { phase } => {
-            (CaseStatus::Error, CaseReason::Timeout(phase.clone()))
-        }
-        MeasurementFailure::Protocol(detail) => {
-            (CaseStatus::Error, CaseReason::Protocol(detail.clone()))
-        }
-        MeasurementFailure::Readiness(detail) => {
-            (CaseStatus::Error, CaseReason::Readiness(detail.clone()))
-        }
-        MeasurementFailure::Cleanup(detail) => {
-            (CaseStatus::Error, CaseReason::Cleanup(detail.clone()))
-        }
-        MeasurementFailure::Unstable(detail) => (
-            CaseStatus::Inconclusive,
-            CaseReason::Unstable(detail.clone()),
-        ),
-        MeasurementFailure::Capability(detail) => (
-            CaseStatus::Inconclusive,
-            CaseReason::Capability(detail.clone()),
-        ),
-        MeasurementFailure::FractionalWidth { raw_bits, detail } => (
-            CaseStatus::Inconclusive,
-            CaseReason::FractionalWidth(format!("{} ({detail})", f64::from_bits(*raw_bits))),
-        ),
-    }
-}
-
-fn base_result(
-    request: &CaseRequest<'_>,
-    status: CaseStatus,
-    reason: CaseReason,
-    evidence: Option<&SessionEvidence>,
-) -> CaseResult {
-    CaseResult {
-        status,
-        scenario: identity(request.scenario),
-        requested_viewport: request.viewport,
-        observed_viewport: None,
-        rule_span: request.contract.rule_span(),
-        rule_line: request.contract.rule_line(),
-        object: request.contract.object().as_str().to_owned(),
-        selector: request.contract.selector().as_str().to_owned(),
-        expected: request.contract.width(),
-        measured: None,
-        raw_width: None,
-        observed_rect: None,
-        selection_count: 0,
-        present: false,
-        displayed: false,
-        reason,
-        subordinate: Vec::new(),
-        evidence: evidence.cloned(),
-        storage_sentinel: None,
-    }
-}
-
-fn identity(scenario: &Scenario) -> ScenarioIdentity {
-    ScenarioIdentity {
-        url: scenario.url().as_str().to_owned(),
-        fixture_id: scenario.fixture_id().to_owned(),
-        app_revision: scenario.app_revision().to_owned(),
-    }
-}
-
-fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> CaseResult {
+pub(super) fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> CaseResult {
     let mut result = base_result(
         request,
         CaseStatus::Inconclusive,
@@ -258,41 +36,78 @@ fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> CaseResult 
         Some(&measurement.evidence),
     );
     result.observed_viewport = Some(measurement.observed_viewport);
-    result.raw_width = Some(measurement.object.raw_rect.width);
-    result.observed_rect = Some(measurement.object.rect);
-    result.selection_count = measurement.object.selection_count;
-    result.present = measurement.object.present;
-    result.displayed = measurement.object.displayed;
     result
         .storage_sentinel
         .clone_from(&measurement.storage_sentinel.0);
-    if let Err((reason, status)) = epoch_matches(request.viewport, measurement.observed_viewport) {
-        result.status = status;
-        result.reason = reason;
-        return result;
-    }
-    match measurement.object.selection_count {
-        0 => return failed_as(result, CaseReason::Absent),
-        1 => {}
-        count => {
-            result.status = CaseStatus::Inconclusive;
-            result.reason = CaseReason::Selection { count };
-            return result;
+    match &measurement.object {
+        ObjectMeasurement::Absent => {
+            evaluate_absent(request, measurement.observed_viewport, result)
+        }
+        ObjectMeasurement::Observed(object) => {
+            evaluate_observed(request, measurement.observed_viewport, object, result)
         }
     }
-    if !measurement.object.displayed {
-        return failed_as(result, CaseReason::NotVisible);
-    }
-    if let Err((reason, status)) = admitted_width(measurement) {
+}
+
+fn evaluate_absent(
+    request: &CaseRequest<'_>,
+    observed_viewport: ObservedViewport,
+    mut result: CaseResult,
+) -> CaseResult {
+    result.raw_width = Some(0.0);
+    result.observed_rect = Some(Rect {
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+    });
+    if let Err((reason, status)) = epoch_matches(request.viewport, observed_viewport) {
         result.status = status;
         result.reason = reason;
         return result;
     }
-    let width = measurement.object.rect.width;
-    let Some(pixels) = u32::try_from(width).ok().and_then(CssPixels::new) else {
-        result.status = CaseStatus::Inconclusive;
-        result.reason = CaseReason::WidthOutOfDomain(format!("measured width {width}"));
-        return result;
+    failed_as(result, CaseReason::Absent)
+}
+
+fn evaluate_observed(
+    request: &CaseRequest<'_>,
+    observed_viewport: ObservedViewport,
+    object: &ObservedObject,
+    mut result: CaseResult,
+) -> CaseResult {
+    let admitted = match admit_object(object, observed_viewport) {
+        Ok(admitted) => admitted,
+        Err(reason) => {
+            if matches!(&reason, CaseReason::FractionalWidth(_)) {
+                result.raw_width = Some(object.raw_rect.width);
+            }
+            return finish(result, CaseStatus::Inconclusive, reason);
+        }
+    };
+    result.raw_width = Some(admitted.raw.width);
+    result.observed_rect = Some(admitted.rect);
+    result.selection_count = object.selection_count;
+    result.present = true;
+    result.displayed = object.displayed;
+    if let Err((reason, status)) = epoch_matches(request.viewport, observed_viewport) {
+        return finish(result, status, reason);
+    }
+    if object.selection_count != 1 {
+        return finish(
+            result,
+            CaseStatus::Inconclusive,
+            CaseReason::Selection {
+                count: object.selection_count,
+            },
+        );
+    }
+    if !object.displayed {
+        return failed_as(result, CaseReason::NotVisible);
+    }
+    let width = admitted.rect.width;
+    let pixels = match admitted_width(admitted.raw.width, width) {
+        Ok(pixels) => pixels,
+        Err(reason) => return finish(result, CaseStatus::Inconclusive, reason),
     };
     result.measured = Some(pixels.get());
     match request.contract.width().classify(pixels) {
@@ -309,6 +124,59 @@ fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> CaseResult 
             result.reason = CaseReason::AboveUpper { excess };
         }
     }
+    result
+}
+
+struct AdmittedObject {
+    raw: RawRect,
+    rect: Rect,
+}
+
+fn admit_object(
+    object: &ObservedObject,
+    observed_viewport: ObservedViewport,
+) -> Result<AdmittedObject, CaseReason> {
+    if object.selection_count == 0 {
+        return Err(CaseReason::Unstable(
+            "the selection count is zero while the object probes succeeded".to_owned(),
+        ));
+    }
+    let raw = object.raw_rect;
+    let rect = admit_rect(raw)?;
+    admit_rect(object.after_frames)?;
+    if !same_raw(&raw, &object.after_frames) {
+        return Err(CaseReason::UnstableGeometry);
+    }
+    if !same_viewport(&observed_viewport, &object.final_viewport) {
+        return Err(CaseReason::Unstable(
+            "the viewport changed during the measurement pass".to_owned(),
+        ));
+    }
+    if object.transform != "none" {
+        return Err(CaseReason::Capability(format!(
+            "the object has a transform or zoom ({}) outside the profile",
+            object.transform
+        )));
+    }
+    Ok(AdmittedObject { raw, rect })
+}
+
+fn admitted_width(raw: f64, width: i64) -> Result<CssPixels, CaseReason> {
+    if raw < 0.0 {
+        return Err(CaseReason::FractionalWidth(format!("raw width {raw}")));
+    }
+    let Ok(unsigned) = u32::try_from(width) else {
+        return Err(CaseReason::WidthOutOfDomain(format!(
+            "integer width {width}"
+        )));
+    };
+    CssPixels::new(unsigned)
+        .ok_or_else(|| CaseReason::WidthOutOfDomain(format!("measured width {width}")))
+}
+
+fn finish(mut result: CaseResult, status: CaseStatus, reason: CaseReason) -> CaseResult {
+    result.status = status;
+    result.reason = reason;
     result
 }
 
@@ -348,37 +216,64 @@ fn epoch_matches(
     Ok(())
 }
 
-fn admitted_width(measurement: &Measurement) -> Result<(), (CaseReason, CaseStatus)> {
-    let raw = measurement.object.raw_rect.width;
-    if !raw.is_finite() || raw < 0.0 {
-        return Err((
-            CaseReason::FractionalWidth(format!("raw width {raw}")),
-            CaseStatus::Inconclusive,
-        ));
+fn admit_rect(raw: RawRect) -> Result<Rect, CaseReason> {
+    if is_fractional_only_at_width(&raw) {
+        let detail = format!(
+            "fractional geometry {} is outside the integer profile",
+            raw.width
+        );
+        return Err(CaseReason::FractionalWidth(format!(
+            "{} ({detail})",
+            raw.width
+        )));
     }
-    if raw.fract().total_cmp(&0.0).is_ne() {
-        return Err((
-            CaseReason::FractionalWidth(format!("raw width {raw}")),
-            CaseStatus::Inconclusive,
-        ));
+    Ok(Rect {
+        left: integer(raw.left)?,
+        top: integer(raw.top)?,
+        width: integer(raw.width)?,
+        height: integer(raw.height)?,
+    })
+}
+
+/// Reports whether the width is the only non-integral axis.
+fn is_fractional_only_at_width(raw: &RawRect) -> bool {
+    let is_integral = |value: f64| value.is_finite() && value.fract().total_cmp(&0.0).is_eq();
+    raw.width.is_finite()
+        && raw.width.fract().total_cmp(&0.0).is_ne()
+        && [raw.left, raw.top, raw.height].into_iter().all(is_integral)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the finite integral bounds below make the cast exact"
+)]
+fn integer(value: f64) -> Result<i64, CaseReason> {
+    if value.fract().total_cmp(&0.0).is_ne() || !value.is_finite() {
+        return Err(CaseReason::Capability(format!(
+            "fractional geometry {value} is outside the integer profile"
+        )));
     }
-    let Ok(integer) = u32::try_from(measurement.object.rect.width) else {
-        return Err((
-            CaseReason::WidthOutOfDomain(format!(
-                "integer width {}",
-                measurement.object.rect.width
-            )),
-            CaseStatus::Inconclusive,
-        ));
-    };
-    if raw.total_cmp(&f64::from(integer)).is_ne() {
-        return Err((
-            CaseReason::EvidenceMismatch(format!(
-                "integer width {} and raw width {raw}",
-                measurement.object.rect.width
-            )),
-            CaseStatus::Inconclusive,
-        ));
+    if value < -9_007_199_254_740_992.0 || value > 9_007_199_254_740_992.0 {
+        return Err(CaseReason::Capability(format!(
+            "geometry {value} is outside the exact rectangle domain"
+        )));
     }
-    Ok(())
+    Ok(value as i64)
+}
+
+fn same_raw(left: &RawRect, right: &RawRect) -> bool {
+    left.left.total_cmp(&right.left).is_eq()
+        && left.top.total_cmp(&right.top).is_eq()
+        && left.width.total_cmp(&right.width).is_eq()
+        && left.height.total_cmp(&right.height).is_eq()
+}
+
+fn same_viewport(left: &ObservedViewport, right: &ObservedViewport) -> bool {
+    left.width == right.width
+        && left.height == right.height
+        && left.client_width == right.client_width
+        && left.client_height == right.client_height
+        && left.dpr.total_cmp(&right.dpr).is_eq()
+        && left.scroll_x.total_cmp(&right.scroll_x).is_eq()
+        && left.scroll_y.total_cmp(&right.scroll_y).is_eq()
 }

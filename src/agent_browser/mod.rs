@@ -136,8 +136,13 @@ struct Slot {
 }
 
 /// Process, filesystem and clock dependencies grouped for injection.
+///
+/// The runner lives here with the process table, directory operations, clock
+/// and admission so every effectful seam is owned by one value and tests can
+/// replace any subset without a second constructor parameter.
 #[derive(Clone)]
 pub(crate) struct Support {
+    pub(crate) runner: Arc<dyn ProcessRunner>,
     pub(crate) processes: Arc<dyn ProcessTable>,
     pub(crate) directories: Arc<dyn DirectoryOps>,
     pub(crate) clock: Arc<dyn Clock>,
@@ -146,7 +151,6 @@ pub(crate) struct Support {
 
 /// An adapter that measures one fresh case at a time.
 pub struct AgentBrowserAdapter {
-    runner: Arc<dyn ProcessRunner>,
     support: Support,
     config: AgentBrowserConfig,
     slot: Mutex<Slot>,
@@ -167,16 +171,10 @@ impl AgentBrowserAdapter {
     /// browser; each measurement acquires its own lease and session.
     #[must_use]
     pub fn new(config: AgentBrowserConfig) -> Self {
-        Self::with_runner(config, Arc::new(SystemRunner))
-    }
-
-    /// Builds an adapter with an injected process runner and process table.
-    #[must_use]
-    pub(crate) fn with_runner(config: AgentBrowserConfig, runner: Arc<dyn ProcessRunner>) -> Self {
-        Self::with_runner_and_processes(
+        Self::with_support(
             config,
-            runner,
             Support {
+                runner: Arc::new(SystemRunner),
                 processes: Arc::new(SystemProcessTable),
                 directories: Arc::new(SystemDirectoryOps),
                 clock: Arc::new(SystemClock),
@@ -185,15 +183,10 @@ impl AgentBrowserAdapter {
         )
     }
 
-    /// Builds an adapter with all process- and filesystem-facing dependencies injected.
+    /// Builds an adapter with every effectful dependency injected.
     #[must_use]
-    pub(crate) fn with_runner_and_processes(
-        config: AgentBrowserConfig,
-        runner: Arc<dyn ProcessRunner>,
-        support: Support,
-    ) -> Self {
+    pub(crate) fn with_support(config: AgentBrowserConfig, support: Support) -> Self {
         Self {
-            runner,
             support,
             config,
             slot: Mutex::new(Slot::default()),
@@ -204,6 +197,18 @@ impl AgentBrowserAdapter {
 }
 
 impl MeasurementPort for AgentBrowserAdapter {
+    /// Measures one case by launching the configured browser process and
+    /// writing per-case directories under the configured roots, then removing
+    /// them during cleanup. The adapter holds the single active-case slot for
+    /// the whole duration.
+    ///
+    /// # Parameters
+    ///
+    /// - `request`: the compiled contract, scenario, and requested viewport.
+    ///
+    /// # Returns
+    ///
+    /// The measurement outcome, including any later cleanup failure.
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
         let case_started = self.support.clock.now();
         let Some(_admission) = self.support.admission.try_acquire() else {
@@ -232,7 +237,12 @@ impl MeasurementPort for AgentBrowserAdapter {
             "gallus.browser.case.duration_ms",
             "category" => outcome_category(&outcome)
         )
-        .record(trace::elapsed_millis_f64(case_started));
+        .record(trace::duration_millis_f64(
+            self.support
+                .clock
+                .now()
+                .saturating_duration_since(case_started),
+        ));
         outcome
     }
 }
@@ -291,9 +301,10 @@ impl AgentBrowserAdapter {
     }
 
     pub(super) fn measurement_remaining_at(&self, started: Instant) -> Duration {
+        let elapsed = self.support.clock.now().saturating_duration_since(started);
         self.config
             .case_budget
-            .saturating_sub(started.elapsed())
+            .saturating_sub(elapsed)
             .saturating_sub(self.config.cleanup_budget)
     }
 

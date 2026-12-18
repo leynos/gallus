@@ -143,15 +143,22 @@ impl ProcessRunner for SystemRunner {
             .and_then(|()| start_reader(&mut child, true, sender));
         if let Err(failure) = setup {
             // The child has started, so it must be terminated and reaped even
-            // though its pipes are incomplete; the setup failure is reported.
-            let _ = terminate(&mut child, deadline);
-            return Err(failure);
+            // though its pipes are incomplete; a teardown failure is retained
+            // alongside the setup failure rather than silently discarded.
+            return Err(match terminate(&mut child, deadline) {
+                Ok(()) => failure,
+                Err(cleanup) => {
+                    MeasurementFailure::Transport(format!("{failure}; teardown failed: {cleanup}"))
+                }
+            });
         }
         let wait = WaitOutcome::classify(child.wait_timeout(wait_budget));
-        if wait.is_unsettled() && !terminate(&mut child, deadline) {
-            return Err(MeasurementFailure::Transport(
-                "cannot terminate the measurement process".to_owned(),
-            ));
+        if wait.is_unsettled()
+            && let Err(cleanup) = terminate(&mut child, deadline)
+        {
+            return Err(MeasurementFailure::Transport(format!(
+                "cannot terminate the measurement process: {cleanup}"
+            )));
         }
         // The drain shares the absolute deadline. A timed-out child was killed,
         // so its output is irrelevant and a drain that could not finish is not
@@ -290,10 +297,14 @@ fn collect(
             Ok((false, bytes, truncated)) => stdout = Some((bytes, truncated)),
             Ok((true, _bytes, truncated)) => stderr_truncated = truncated,
             Err(_) => {
-                let _ = terminate(child, deadline);
-                return Err(MeasurementFailure::Transport(
-                    "the measurement process left its output streams open".to_owned(),
-                ));
+                let detail = match terminate(child, deadline) {
+                    Ok(()) => "the measurement process left its output streams open".to_owned(),
+                    Err(error) => format!(
+                        "the measurement process left its output streams open; teardown failed: \
+                         {error}"
+                    ),
+                };
+                return Err(MeasurementFailure::Transport(detail));
             }
         }
     }
@@ -315,21 +326,33 @@ fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
     (bytes, false)
 }
 
-/// Terminates the child and its group, returning whether the child was reaped.
+/// Terminates the child and its group, returning any teardown failure.
 ///
 /// The reap is capped by `absolute`, so teardown after a timed-out close stays
-/// inside the run's budget rather than adding a fresh grace on top.
-fn terminate(child: &mut Child, absolute: Instant) -> bool {
+/// inside the run's budget rather than adding a fresh grace on top. A child
+/// already reaped by the wait still has its process group signalled so
+/// lingering descendants release the output pipes.
+fn terminate(child: &mut Child, absolute: Instant) -> Result<(), String> {
+    let mut failures = Vec::new();
+    let is_reaped = child.try_wait().ok().flatten().is_some();
     #[cfg(unix)]
-    {
-        let pid = child.id();
-        super::termination::kill_group(pid);
+    if let Err(error) = super::termination::kill_group(child.id()) {
+        failures.push(error);
     }
-    drop(child.kill());
-    let reap = REAP_GRACE.min(absolute.saturating_duration_since(Instant::now()));
-    child
-        .wait_timeout(reap.max(Duration::from_millis(1)))
-        .ok()
-        .flatten()
-        .is_some()
+    if !is_reaped {
+        if let Err(error) = child.kill() {
+            failures.push(format!("cannot kill child: {error}"));
+        }
+        let reap = REAP_GRACE.min(absolute.saturating_duration_since(Instant::now()));
+        match child.wait_timeout(reap.max(Duration::from_millis(1))) {
+            Ok(Some(_)) => {}
+            Ok(None) => failures.push("the child was not reaped within its grace".to_owned()),
+            Err(error) => failures.push(format!("cannot wait for child: {error}")),
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
 }

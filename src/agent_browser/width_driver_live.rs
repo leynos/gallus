@@ -50,10 +50,10 @@ fn adapter_with(
     config.runtime_root = runtime_root;
     config.browser_root = root.path().join("browsers");
     configure(&mut config);
-    Ok(AgentBrowserAdapter::with_runner_and_processes(
+    Ok(AgentBrowserAdapter::with_support(
         config,
-        std::sync::Arc::new(SystemRunner),
         Support {
+            runner: std::sync::Arc::new(SystemRunner),
             processes: std::sync::Arc::new(SystemProcessTable),
             directories: std::sync::Arc::new(SystemDirectoryOps),
             clock: std::sync::Arc::new(SystemClock),
@@ -80,7 +80,7 @@ fn scratch_root() -> Result<TempDir, String> {
 struct KillGuard(u32);
 
 impl Drop for KillGuard {
-    fn drop(&mut self) { termination::signal("-KILL", self.0); }
+    fn drop(&mut self) { drop(termination::signal("-KILL", self.0)); }
 }
 
 fn is_alive(pid: u32) -> bool {

@@ -13,7 +13,7 @@ use super::{
     process::{ProcessOutput, ProcessSpec},
     protocol,
     rows,
-    trace::{elapsed_millis, elapsed_millis_f64, failure_category},
+    trace::{duration_millis, duration_millis_f64, failure_category},
 };
 use crate::case::{CaseRequest, Measurement, MeasurementFailure};
 
@@ -71,7 +71,8 @@ impl AgentBrowserAdapter {
         );
         let _batch_span = span.enter();
         let output = self.run_bounded(&spec, lease.generation, started)?;
-        emit_batch_completed(self.id, lease.generation, output.status, started);
+        let elapsed = self.support.clock.now().saturating_duration_since(started);
+        emit_batch_completed(self.id, lease.generation, output.status, elapsed);
         Ok(output)
     }
 
@@ -81,9 +82,14 @@ impl AgentBrowserAdapter {
         generation: u64,
         started: Instant,
     ) -> Result<ProcessOutput, MeasurementFailure> {
-        self.runner
-            .run(spec)
-            .inspect_err(|error| emit_batch_failure(self.id, generation, error, started))
+        match self.support.runner.run(spec) {
+            Ok(output) => Ok(output),
+            Err(error) => {
+                let elapsed = self.support.clock.now().saturating_duration_since(started);
+                emit_batch_failure(self.id, generation, &error, elapsed);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -99,17 +105,17 @@ fn batch_input(commands: &[protocol::CommandArgs]) -> Result<Vec<u8>, Measuremen
     Ok(input)
 }
 
-fn emit_batch_completed(adapter_id: u64, generation: u64, status: Option<i32>, started: Instant) {
+fn emit_batch_completed(adapter_id: u64, generation: u64, status: Option<i32>, elapsed: Duration) {
     metrics::histogram!(
         "gallus.browser.batch.duration_ms",
         "phase" => "batch"
     )
-    .record(elapsed_millis_f64(started));
+    .record(duration_millis_f64(elapsed));
     tracing::debug!(
         adapter_id,
         generation,
         phase = "batch",
-        elapsed_ms = elapsed_millis(started),
+        elapsed_ms = duration_millis(elapsed),
         exit_status = ?status,
         "browser batch completed"
     );
@@ -119,14 +125,14 @@ fn emit_batch_failure(
     adapter_id: u64,
     generation: u64,
     error: &MeasurementFailure,
-    started: Instant,
+    elapsed: Duration,
 ) {
     tracing::warn!(
         adapter_id,
         generation,
         phase = "batch",
         category = failure_category(error),
-        elapsed_ms = elapsed_millis(started),
+        elapsed_ms = duration_millis(elapsed),
         "browser batch failed"
     );
 }

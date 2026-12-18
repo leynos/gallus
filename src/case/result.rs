@@ -70,10 +70,16 @@ pub enum CaseReason {
     Unstable(String),
     /// The browser cannot supply geometry in the admitted domain.
     Capability(String),
+    /// The evaluator received neither a measurement nor a failure.
+    InvariantViolation(String),
 }
 
 impl CaseReason {
     /// Returns a stable name for diagnostics and the Python boundary.
+    ///
+    /// # Returns
+    ///
+    /// The stable snake-case reason name.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
@@ -98,10 +104,15 @@ impl CaseReason {
             Self::Cleanup(_) => "cleanup",
             Self::Unstable(_) => "unstable",
             Self::Capability(_) => "capability",
+            Self::InvariantViolation(_) => "invariant_violation",
         }
     }
 
     /// Returns the positive violation distance, when the reason carries one.
+    ///
+    /// # Returns
+    ///
+    /// The positive pixel distance, or `None` for reasons without a distance.
     #[must_use]
     pub const fn distance(&self) -> Option<u32> {
         match self {
@@ -112,6 +123,10 @@ impl CaseReason {
     }
 
     /// Returns the human-readable detail, when the reason carries one.
+    ///
+    /// # Returns
+    ///
+    /// The detail text, or `None` for reasons without detail.
     #[must_use]
     pub fn detail(&self) -> Option<&str> {
         match self {
@@ -127,7 +142,8 @@ impl CaseReason {
             | Self::EvidenceMismatch(detail)
             | Self::Cleanup(detail)
             | Self::Unstable(detail)
-            | Self::Capability(detail) => Some(detail),
+            | Self::Capability(detail)
+            | Self::InvariantViolation(detail) => Some(detail),
             _ => None,
         }
     }
@@ -135,6 +151,10 @@ impl CaseReason {
 
 impl CaseStatus {
     /// Returns a stable name for diagnostics and the Python boundary.
+    ///
+    /// # Returns
+    ///
+    /// The stable lower-case status name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -183,69 +203,162 @@ pub struct CaseResult {
 
 impl CaseResult {
     /// Returns the aggregate status.
+    ///
+    /// # Returns
+    ///
+    /// The aggregate [`CaseStatus`].
     #[must_use]
     pub const fn status(&self) -> CaseStatus { self.status }
+
     /// Returns the scenario identity.
+    ///
+    /// # Returns
+    ///
+    /// The identity of the scenario that was measured.
     #[must_use]
     pub const fn scenario(&self) -> &ScenarioIdentity { &self.scenario }
+
     /// Returns the requested viewport.
+    ///
+    /// # Returns
+    ///
+    /// The viewport requested for the case.
     #[must_use]
     pub const fn requested_viewport(&self) -> Viewport { self.requested_viewport }
+
     /// Returns the observed viewport.
+    ///
+    /// # Returns
+    ///
+    /// The viewport observed by the adapter, when it was recorded.
     #[must_use]
     pub const fn observed_viewport(&self) -> Option<ObservedViewport> { self.observed_viewport }
+
     /// Returns the rule span.
+    ///
+    /// # Returns
+    ///
+    /// The half-open byte span of the width rule.
     #[must_use]
     pub const fn rule_span(&self) -> Span { self.rule_span }
 
     /// Returns the one-based line of the width rule.
+    ///
+    /// # Returns
+    ///
+    /// The rule's line number in the original source.
     #[must_use]
     pub const fn rule_line(&self) -> u32 { self.rule_line }
+
     /// Returns the object name.
+    ///
+    /// # Returns
+    ///
+    /// The object name declared in the contract.
     #[must_use]
     pub fn object(&self) -> &str { &self.object }
+
     /// Returns the selector.
+    ///
+    /// # Returns
+    ///
+    /// The selector text from the contract.
     #[must_use]
     pub fn selector(&self) -> &str { &self.selector }
+
     /// Returns the expected range.
+    ///
+    /// # Returns
+    ///
+    /// The inclusive expected width range.
     #[must_use]
     pub const fn expected(&self) -> WidthRange { self.expected }
+
     /// Returns the measured integer width.
+    ///
+    /// # Returns
+    ///
+    /// The admitted width in CSS pixels, when a measurement was taken.
     #[must_use]
     pub const fn measured(&self) -> Option<u32> { self.measured }
+
     /// Returns the raw subpixel width.
+    ///
+    /// # Returns
+    ///
+    /// The raw width, when raw evidence was retained.
     #[must_use]
     pub const fn raw_width(&self) -> Option<f64> { self.raw_width }
 
     /// Returns the observed integer rectangle.
+    ///
+    /// # Returns
+    ///
+    /// The admitted rectangle, when geometry was admitted.
     #[must_use]
     pub const fn observed_rect(&self) -> Option<Rect> { self.observed_rect }
 
     /// Returns the number of matching elements.
+    ///
+    /// # Returns
+    ///
+    /// The observed selection count, or zero when none was recorded.
     #[must_use]
     pub const fn selection_count(&self) -> u64 { self.selection_count }
 
     /// Reports whether the object is present.
+    ///
+    /// # Returns
+    ///
+    /// `true` when at least one element matched.
     #[must_use]
     pub const fn present(&self) -> bool { self.present }
 
     /// Reports whether the object is displayed.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the matched element was displayed.
     #[must_use]
     pub const fn displayed(&self) -> bool { self.displayed }
+
     /// Returns the primary reason.
+    ///
+    /// # Returns
+    ///
+    /// The primary [`CaseReason`].
     #[must_use]
     pub const fn reason(&self) -> &CaseReason { &self.reason }
+
     /// Returns the subordinate reasons retained with the primary reason.
+    ///
+    /// # Returns
+    ///
+    /// The subordinate reasons in observation order.
     #[must_use]
     pub fn subordinate(&self) -> &[CaseReason] { &self.subordinate }
+
     /// Returns the session evidence.
+    ///
+    /// # Returns
+    ///
+    /// The owned session evidence, when a session was created.
     #[must_use]
     pub const fn evidence(&self) -> Option<&SessionEvidence> { self.evidence.as_ref() }
+
     /// Returns the storage sentinel observed after navigation.
+    ///
+    /// # Returns
+    ///
+    /// The sentinel value, when one was read.
     #[must_use]
     pub fn storage_sentinel(&self) -> Option<&str> { self.storage_sentinel.as_deref() }
 
     /// Reports whether every required predicate passed on valid evidence.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the aggregate status is [`CaseStatus::Passed`].
     #[must_use]
     pub const fn is_passed(&self) -> bool { matches!(self.status, CaseStatus::Passed) }
 }

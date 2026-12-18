@@ -327,10 +327,10 @@ pub(super) fn adapter_with_config(
     runner: Arc<FakeRunner>,
     config: AgentBrowserConfig,
 ) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_runner_and_processes(
+    AgentBrowserAdapter::with_support(
         config,
-        runner,
         Support {
+            runner,
             processes: Arc::new(SystemProcessTable),
             directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),

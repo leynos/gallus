@@ -48,6 +48,11 @@ def file_sha256(path: Path) -> str:
     -------
     str
         The lowercase hexadecimal digest of the file's bytes.
+
+    Raises
+    ------
+    OSError
+        When the file cannot be read.
     """
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -62,6 +67,16 @@ def fixture_hashes() -> dict[str, str]:
     -------
     dict[str, str]
         One hexadecimal SHA-256 digest per compared variant.
+
+    Raises
+    ------
+    OSError
+        When the manifest or a fixture file cannot be read.
+    json.JSONDecodeError
+        When the manifest is not valid JSON.
+    KeyError
+        When the manifest omits the ``fixtures`` mapping, a variant path, or a
+        fixture file on disk.
     """
     manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
     return {

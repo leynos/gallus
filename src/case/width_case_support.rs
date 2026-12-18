@@ -9,9 +9,9 @@ use crate::{
         MeasurementOutcome,
         MeasurementPort,
         ObjectMeasurement,
+        ObservedObject,
         ObservedViewport,
         RawRect,
-        Rect,
         Scenario,
         Selector,
         SessionEvidence,
@@ -70,26 +70,29 @@ pub(super) fn observed(dpr: f64) -> ObservedViewport {
     }
 }
 
+fn raw_rect(width: f64) -> RawRect {
+    RawRect {
+        left: 0.0,
+        top: 0.0,
+        width,
+        height: 100.0,
+    }
+}
+
 pub(super) fn measurement(width: i64, dpr: f64) -> Measurement {
+    let raw = raw_rect(f64::from(
+        u32::try_from(width).expect("the test width is non-negative"),
+    ));
     Measurement {
         observed_viewport: observed(dpr),
-        object: ObjectMeasurement {
+        object: ObjectMeasurement::Observed(ObservedObject {
             selection_count: 1,
-            present: true,
             displayed: true,
-            rect: Rect {
-                left: 0,
-                top: 0,
-                width,
-                height: 100,
-            },
-            raw_rect: RawRect {
-                left: 0.0,
-                top: 0.0,
-                width: f64::from(u32::try_from(width).expect("the test width is non-negative")),
-                height: 100.0,
-            },
-        },
+            raw_rect: raw,
+            after_frames: raw,
+            final_viewport: observed(dpr),
+            transform: "none".to_owned(),
+        }),
         storage_sentinel: StorageSentinel(None),
         evidence: SessionEvidence {
             session: "gallus-test".to_owned(),
@@ -97,6 +100,13 @@ pub(super) fn measurement(width: i64, dpr: f64) -> Measurement {
             generation: 1,
             batch_exit: Some(0),
         },
+    }
+}
+
+pub(super) fn observed_object(measurement: &mut Measurement) -> &mut ObservedObject {
+    match &mut measurement.object {
+        ObjectMeasurement::Observed(object) => object,
+        ObjectMeasurement::Absent => panic!("the test measurement should be observed"),
     }
 }
 

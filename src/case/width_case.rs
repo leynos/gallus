@@ -14,17 +14,14 @@ use super::{
     Dpr,
     MeasurementFailure,
     MeasurementOutcome,
+    ObjectMeasurement,
     Scenario,
     Selector,
     Url,
     Viewport,
+    width_case_support::{CENTRAL, measurement, observed_object, outcome, run, run_with},
 };
 use crate::{contract::Contract, width::WidthRange};
-
-#[path = "width_case_support.rs"]
-mod support;
-
-use support::{CENTRAL, measurement, outcome, run, run_with};
 
 #[rstest]
 #[case(239, CaseStatus::Failed, "below_lower", Some(1))]
@@ -76,9 +73,7 @@ fn the_central_witnesses_classify_exactly(
 #[test]
 fn an_absent_object_is_a_failed_measurement() {
     let mut value = measurement(720, 1.0);
-    value.object.selection_count = 0;
-    value.object.present = false;
-    value.object.displayed = false;
+    value.object = ObjectMeasurement::Absent;
     let result = run(value);
     assert_eq!(
         result.status(),
@@ -96,7 +91,7 @@ fn an_absent_object_is_a_failed_measurement() {
 #[test]
 fn a_hidden_object_is_a_failed_measurement() {
     let mut value = measurement(720, 1.0);
-    value.object.displayed = false;
+    observed_object(&mut value).displayed = false;
     let result = run(value);
     assert_eq!(
         result.status(),
@@ -113,7 +108,7 @@ fn a_hidden_object_is_a_failed_measurement() {
 #[test]
 fn an_ambiguous_selection_is_inconclusive() {
     let mut value = measurement(720, 1.0);
-    value.object.selection_count = 2;
+    observed_object(&mut value).selection_count = 2;
     let result = run(value);
     assert_eq!(
         result.status(),
@@ -170,32 +165,8 @@ fn a_transport_failure_is_an_error() {
     );
 }
 
-#[test]
-fn a_capability_failure_is_inconclusive() {
-    let outcome = MeasurementOutcome {
-        measurement: None,
-        failure: Some(MeasurementFailure::Capability(
-            "fractional geometry".to_owned(),
-        )),
-        cleanup: None,
-        evidence: None,
-    };
-    let result = run_with(outcome, 1.0);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "unavailable geometry is inconclusive"
-    );
-}
-
 #[rstest]
 #[case(721, None, "cleanup", "above_upper")]
-#[case(
-    720,
-    Some(MeasurementFailure::Capability("fractional geometry".to_owned())),
-    "cleanup",
-    "capability"
-)]
 #[case(
     720,
     Some(MeasurementFailure::Transport("cannot start".to_owned())),
@@ -314,6 +285,14 @@ fn the_input_constructors_enforce_their_boundaries() {
     assert!(
         Url::new("http://?contact=a@b").is_none(),
         "an empty host is not admitted"
+    );
+    assert!(
+        Url::new("http://example.com:80:81/").is_none(),
+        "an unbracketed host with an extra colon is not admitted"
+    );
+    assert!(
+        Url::new("http://[::1]:8000/").is_some(),
+        "a bracketed IPv6 host with a port is admitted"
     );
     assert!(
         Contract::from_galen(

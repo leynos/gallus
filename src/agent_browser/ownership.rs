@@ -17,6 +17,8 @@ use std::{
 
 use cap_std::{ambient_authority, fs::Dir};
 
+use super::trace::{Clock, SystemClock};
+
 /// The lease-scoped identities that establish a case's ownership.
 ///
 /// `session` and `namespace` are labels passed to agent-browser; `paths` are
@@ -74,18 +76,20 @@ pub(crate) trait ProcessTable: Send + Sync {
 
     /// Returns the owned and unverified processes, stopping at `deadline`.
     ///
-    /// The default ignores the deadline, so a fake need not model time.
+    /// The default ignores the deadline and clock, so a fake need not model
+    /// time.
     fn scan_before(
         &self,
         ownership: &CaseOwnership,
-        _deadline: Instant,
+        _deadline: Option<Instant>,
+        _clock: &dyn Clock,
     ) -> Result<OwnershipScan, String> {
         self.scan(ownership)
     }
 
     /// Sends TERM to the verified processes, then KILL those that survive
     /// `grace`.
-    fn terminate(&self, processes: &[u32], grace: Duration);
+    fn terminate(&self, processes: &[u32], grace: Duration) -> Result<(), String>;
 }
 
 /// The production process table backed by `/proc` and `kill`.
@@ -99,12 +103,15 @@ impl ProcessTable for SystemProcessTable {
     fn scan_before(
         &self,
         ownership: &CaseOwnership,
-        deadline: Instant,
+        deadline: Option<Instant>,
+        clock: &dyn Clock,
     ) -> Result<OwnershipScan, String> {
-        scan_owned_processes_before(ownership, Some(deadline))
+        scan_owned_processes_before(ownership, deadline, clock)
     }
 
-    fn terminate(&self, processes: &[u32], grace: Duration) { terminate(processes, grace); }
+    fn terminate(&self, processes: &[u32], grace: Duration) -> Result<(), String> {
+        terminate(processes, grace)
+    }
 }
 
 /// Scans `/proc` for processes owned by, or merely labelled as, one case.
@@ -120,7 +127,7 @@ impl ProcessTable for SystemProcessTable {
 /// read for a reason other than the process having exited or being owned by
 /// another user.
 pub fn scan_owned_processes(ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
-    scan_owned_processes_before(ownership, None)
+    scan_owned_processes_before(ownership, None, &SystemClock)
 }
 
 /// Scans `/proc`, stopping once `deadline` passes.
@@ -136,6 +143,7 @@ pub fn scan_owned_processes(ownership: &CaseOwnership) -> Result<OwnershipScan, 
 pub(crate) fn scan_owned_processes_before(
     ownership: &CaseOwnership,
     deadline: Option<Instant>,
+    clock: &dyn Clock,
 ) -> Result<OwnershipScan, String> {
     let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
         .map_err(|error| format!("cannot open /proc: {error}"))?;
@@ -145,7 +153,7 @@ pub(crate) fn scan_owned_processes_before(
     let own_pid = std::process::id();
     let mut scan = OwnershipScan::default();
     for raw_entry in entries {
-        if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        if deadline.is_some_and(|limit| clock.now() >= limit) {
             return Err("the process scan reached its deadline".to_owned());
         }
         let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
@@ -185,11 +193,11 @@ fn classify_entry(
         Err(error) if is_unavailable(&error) => return Ok(None),
         Err(error) => return Err(format!("cannot open /proc/{name}: {error}")),
     };
-    // A process whose environment cannot be read is not proven owned, but it is
-    // also not proven a stranger: its command line may still name the session.
-    // Such an entry is classified unverified (which quarantines the slot) rather
-    // than skipped, so an owned survivor with an unreadable environment is never
-    // quietly declared clean.
+    // A process whose environment cannot be read is not proven owned. Its
+    // command line is still inspected, so a labelled process with an unreadable
+    // environment is classified unverified and quarantines the slot; a child
+    // whose environment is hidden by ptrace restrictions remains an accepted
+    // residual recorded in the ExecPlan.
     let owned = read_entry(&directory, name, "environ")?
         .is_some_and(|environment| carries_lease_value(&environment, ownership));
     if owned {
@@ -207,9 +215,12 @@ const ESRCH: i32 = 3;
 
 /// Reports whether an entry vanished, is unreadable, or was reaped mid-scan.
 ///
-/// A vanished entry is gone. A permission refusal means the process belongs to
-/// another user; this case's children are always readable by its own user, so
-/// such an entry cannot be owned and is not evidence either way.
+/// A vanished entry is gone. A permission refusal normally means the process
+/// belongs to another user, but under ptrace restrictions it can also be a
+/// same-user process whose environment is unreadable; such an entry is skipped
+/// rather than assumed clean, and the accepted residual in the `ExecPlan`
+/// records
+/// that a child hidden this way cannot be terminated.
 fn is_unavailable(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
@@ -281,19 +292,28 @@ fn settle(pids: &mut Vec<u32>) {
 /// `/proc/<pid>/stat`) binds the KILL to the process the scan verified, so a
 /// recycled identifier is left alone. A vanished process simply absorbs the
 /// signal; a live one is still ours.
-pub(crate) fn terminate(processes: &[u32], grace: Duration) {
+pub(crate) fn terminate(processes: &[u32], grace: Duration) -> Result<(), String> {
     let identities: Vec<(u32, Option<u64>)> = processes
         .iter()
         .map(|pid| (*pid, process_start_time(*pid)))
         .collect();
+    let mut failure: Option<String> = None;
     for (pid, _) in &identities {
-        super::termination::signal("-TERM", *pid);
+        record_signal("-TERM", *pid, &mut failure);
     }
     thread::sleep(grace);
     for (pid, recorded) in identities {
         if recorded.is_some() && process_start_time(pid) == recorded {
-            super::termination::signal("-KILL", pid);
+            record_signal("-KILL", pid, &mut failure);
         }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+/// Signals one process, recording the first failure.
+fn record_signal(signal: &str, pid: u32, failure: &mut Option<String>) {
+    if let Err(error) = super::termination::signal(signal, pid) {
+        failure.get_or_insert(error);
     }
 }
 

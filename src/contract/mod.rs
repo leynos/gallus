@@ -54,6 +54,7 @@ mod error;
 mod ir;
 mod lexer;
 pub(crate) mod lower;
+mod name;
 mod page;
 #[cfg(test)]
 mod props;
@@ -299,16 +300,19 @@ impl Contract {
 /// recognized form outside the profile, or
 /// [`ContractError::ReversedBounds`] for an ordered violation.
 pub fn compile_width_predicate(line: &str) -> Result<WidthRange, ContractError> {
+    // Enforce the cap on the caller's original input before trimming, so
+    // trailing whitespace cannot let an over-cap line through to tokenization.
+    // A line at exactly the cap remains eligible after trimming.
+    if line.len() > MAX_SOURCE_BYTES {
+        return Err(ContractError::TooLarge {
+            limit: MAX_SOURCE_BYTES,
+            actual: line.len(),
+        });
+    }
     // Trailing whitespace is insignificant to the predicated grammar, and the
     // page parser trims every line, so it is trimmed here too rather than
     // reported as a divergent syntax error.
     let predicate = line.trim_end();
-    if predicate.len() > MAX_SOURCE_BYTES {
-        return Err(ContractError::TooLarge {
-            limit: MAX_SOURCE_BYTES,
-            actual: predicate.len(),
-        });
-    }
     let whole = Span::ordered(0, predicate.len());
     let parsed = dimension::parse(predicate).map_err(|failure| ContractError::Syntax {
         line: 1,

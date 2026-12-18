@@ -7,7 +7,7 @@
 
 use proptest::prelude::*;
 
-use super::Contract;
+use super::{Contract, WidthForm};
 
 /// The names the admitted object grammar allows.
 const ADMITTED_NAMES: &[&str] = &["checkout", "_checkout", "main", "a1", "box-2"];
@@ -21,32 +21,41 @@ fn arbitrary_source() -> impl Strategy<Value = String> {
 /// on accepted input rather than only on the rare arbitrary source that happens
 /// to compile. Arbitrary UTF-8 still drives the rejection properties.
 ///
-/// Each sample carries the inclusive `lower`/`upper` bounds it encoded, so the
-/// property can assert the compiled contract matches them: a contract bound to
-/// the wrong range then fails rather than passing an unordered-only check.
-fn admitted_source() -> impl Strategy<Value = (String, u32, u32)> {
+/// Each sample carries the generated source, its encoded inclusive bounds, the
+/// form flag, and the exact predicate text. The sample is either LF or CRLF
+/// terminated, so the span property covers both line endings. The property
+/// compares the compiled contract against the values the generator encoded:
+/// a contract bound to the wrong range, form, line, or span text fails.
+fn admitted_source() -> impl Strategy<Value = (String, u32, u32, bool, String)> {
     (
         prop::sample::select(ADMITTED_NAMES),
         prop::sample::select(ADMITTED_NAMES),
         0u32..=2_147_483_647,
         0u32..=2_147_483_647,
         any::<bool>(),
+        any::<bool>(),
     )
-        .prop_map(|(name, section, first, second, is_range)| {
+        .prop_map(|(name, section, first, second, is_range, crlf)| {
             let (lower, upper) = (first.min(second), first.max(second));
-            let predicate = if is_range {
-                format!("width {lower} to {upper} px")
+            let (predicate, expected_upper) = if is_range {
+                (format!("width {lower} to {upper} px"), upper)
             } else {
-                format!("width {lower} px")
+                // An exact predicate compiles as a singleton range, so its
+                // expected upper bound is the lower bound.
+                (format!("width {lower} px"), lower)
             };
-            (
-                format!(
-                    "@objects\n    {name} css #{name}\n\n= {section} =\n    {name}:\n        \
-                     {predicate}\n"
-                ),
-                lower,
-                upper,
-            )
+            let separator = if crlf { "\r\n" } else { "\n" };
+            let source = [
+                "@objects".to_owned(),
+                format!("    {name} css #{name}"),
+                String::new(),
+                format!("= {section} ="),
+                format!("    {name}:"),
+                format!("        {predicate}"),
+                String::new(),
+            ]
+            .join(separator);
+            (source, lower, expected_upper, is_range, predicate)
         })
 }
 
@@ -57,17 +66,37 @@ proptest! {
     }
 
     #[test]
-    fn admitted_sources_compile_with_consistent_spans((source, lower, upper) in admitted_source()) {
+    fn admitted_sources_compile_with_consistent_spans(
+        (source, lower, upper, is_range, predicate) in admitted_source()
+    ) {
         let contract = Contract::from_galen(&source, "galen-core-v1")
             .expect("a generated admitted source must compile");
         let span = contract.rule_span();
-        prop_assert!(span.text(&source).is_some(), "rule span is not on a character boundary");
+        // The generator always places the predicate on line 6; asserting that
+        // constant here is independent of the compiled span, so a
+        // self-consistent but incorrect span cannot satisfy this check.
+        prop_assert_eq!(
+            contract.rule_line(),
+            6,
+            "the generated predicate is on line 6"
+        );
+        prop_assert_eq!(
+            span.text(&source),
+            Some(predicate.as_str()),
+            "the rule span must cover exactly the generated predicate text"
+        );
         prop_assert!(span.end() <= source.len(), "rule span exceeds source length");
         let prefix = source.get(..span.start()).unwrap_or("");
         let line = u32::try_from(prefix.matches('\n').count() + 1).unwrap_or(u32::MAX);
-        prop_assert_eq!(contract.rule_line(), line);
-        // The compiled contract must match the range the generator encoded, so
-        // a contract bound to the wrong bounds fails this property.
+        prop_assert_eq!(contract.rule_line(), line, "the prefix-derived line must agree");
+        // The compiled contract must match the range and form the generator
+        // encoded, so a contract bound to the wrong shape fails this property.
+        let expected_form = if is_range { WidthForm::Between } else { WidthForm::Exact };
+        prop_assert_eq!(
+            contract.form(),
+            expected_form,
+            "the compiled form must match the generated syntax"
+        );
         prop_assert_eq!(
             contract.width().lower().get(),
             lower,
@@ -102,7 +131,7 @@ proptest! {
             prop_assert!(span.end() <= source.len(), "rule span exceeds source length");
             let prefix = source.get(..span.start()).unwrap_or("");
             let line = u32::try_from(prefix.matches('\n').count() + 1).unwrap_or(u32::MAX);
-            prop_assert_eq!(contract.rule_line(), line);
+            prop_assert_eq!(contract.rule_line(), line, "the prefix-derived line must agree");
         }
     }
 }

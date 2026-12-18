@@ -11,6 +11,8 @@ mod directory_tests;
 mod errors;
 #[path = "width_driver_fake.rs"]
 mod fake;
+#[path = "width_driver_guard.rs"]
+mod guard;
 #[path = "width_driver_lease.rs"]
 mod lease_tests;
 #[path = "width_driver_live.rs"]
@@ -209,8 +211,28 @@ fn unstable_geometry_is_inconclusive() {
     );
     assert_eq!(
         result.reason().name(),
-        "unstable",
+        "unstable_geometry",
         "the instability must be named"
+    );
+}
+
+#[rstest]
+#[case(true)]
+#[case(false)]
+fn a_zero_count_with_successful_probes_is_not_absence(#[case] visible: bool) {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.visible = visible;
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a zero count with completed probes is inconsistent evidence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the zero-count inconsistency must not be reported as absence"
     );
 }
 

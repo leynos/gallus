@@ -139,15 +139,28 @@ def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
     ):
         outcome = {}
 
+        # The holder waits for a readiness marker that never appears, so the
+        # slot stays held until the readiness budget expires rather than racing
+        # a short page load. The contender therefore probes inside a
+        # deterministic window instead of relying on scheduler timing.
+        holder_scenario = Scenario(
+            url=urls["control"],
+            ready_selector="#gallus-never-ready",
+            fixture_id="holder",
+            app_revision="width-v1",
+        )
+
         def hold():
-            # The ambiguous page still loads and waits for readiness, so the
-            # process-wide slot stays held long enough to observe a busy probe.
-            outcome["holder"] = check(holder, contract, urls["ambiguous"], "holder")
+            outcome["holder"] = holder.check(
+                scenario=holder_scenario,
+                contract=contract,
+                viewport=Viewport(width=1280, height=800, dpr=1.0),
+            )
 
         thread = threading.Thread(target=hold)
         thread.start()
         try:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 45
             # The holder's lease directory exists only after its case acquired
             # the process-wide slot, so waiting for it before probing proves the
             # holder is admitted rather than merely that its thread started.
@@ -166,7 +179,11 @@ def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
                 time.sleep(0.02)
         finally:
             thread.join(timeout=60)
-        assert outcome.get("holder") is not None, "the holder case must complete"
+        assert not thread.is_alive(), "the holder thread must finish"
+        holder_result = outcome.get("holder")
+        assert holder_result is not None, "the holder case must complete"
+        assert holder_result.status == "error"
+        assert holder_result.reason == "readiness"
         assert saw_busy, (
             "a concurrent call must be rejected as busy while one is in flight"
         )

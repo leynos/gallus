@@ -1,0 +1,152 @@
+//! Domain policy tests that exercise raw measurement evidence without an
+//! adapter. The fake port supplies raw objects and viewports directly, so the
+//! evaluator's rejection and admission rules are verified at the domain
+//! boundary.
+
+use rstest::rstest;
+
+use super::{
+    CaseStatus,
+    RawRect,
+    width_case_support::{measurement, observed_object, outcome, run, run_with},
+};
+
+fn raw_rect(width: f64) -> RawRect {
+    RawRect {
+        left: 0.0,
+        top: 0.0,
+        width,
+        height: 100.0,
+    }
+}
+
+#[test]
+fn a_transformed_object_is_inconclusive() {
+    let mut value = measurement(720, 1.0);
+    observed_object(&mut value).transform = "matrix(1, 0, 0, 1, 0, 0)".to_owned();
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a transformed object cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "capability",
+        "the transform must be reported as unavailable geometry"
+    );
+}
+
+#[rstest]
+#[case(true)]
+#[case(false)]
+fn a_zero_count_with_completed_probes_is_inconclusive(#[case] displayed: bool) {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.selection_count = 0;
+    object.displayed = displayed;
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a zero count with successful probes is inconsistent evidence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the zero-count inconsistency must not be admitted as absence"
+    );
+}
+
+#[test]
+fn an_unstable_frame_sequence_is_inconclusive() {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.after_frames = raw_rect(721.0);
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "geometry changing between frames cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable_geometry",
+        "the frame instability must be named"
+    );
+}
+
+#[test]
+fn a_fractional_offset_is_a_capability_failure() {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.raw_rect.left = 0.5;
+    object.after_frames.left = 0.5;
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "fractional geometry is outside the integer profile"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "capability",
+        "a fractional offset is not attributed to the width"
+    );
+}
+
+#[test]
+fn a_fractional_width_keeps_its_raw_evidence() {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.raw_rect = raw_rect(720.5);
+    object.after_frames = raw_rect(720.5);
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a fractional width cannot be admitted as an integer measurement"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "fractional_width",
+        "a fractional width must retain the fractional reason"
+    );
+    assert_eq!(
+        result.raw_width(),
+        Some(720.5),
+        "the raw subpixel width must be retained"
+    );
+}
+
+#[test]
+fn an_empty_outcome_is_an_invariant_violation() {
+    let result = run_with(outcome(None), 1.0);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "an outcome with neither evidence nor failure is an evaluator defect"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "invariant_violation",
+        "the missing outcome must be named as an invariant violation"
+    );
+}
+
+#[test]
+fn a_viewport_change_during_frames_is_unstable() {
+    let mut value = measurement(720, 1.0);
+    observed_object(&mut value).final_viewport.client_width = 1200;
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a viewport change during the pass cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the viewport change must be reported as unstable"
+    );
+}

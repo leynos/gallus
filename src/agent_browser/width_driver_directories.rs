@@ -3,30 +3,36 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, atomic::Ordering},
+    time::Duration,
 };
 
 use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
-    super::{Support, admission::OpenAdmission, fs::DirectoryOps, trace::SystemClock},
-    table_tests::FakeProcessTable,
+    super::{
+        Support,
+        admission::OpenAdmission,
+        fs::{DirectoryOps, SystemDirectoryOps},
+        trace::SystemClock,
+    },
+    table_tests::{FakeProcessTable, adapter_with_table},
     *,
 };
 
-struct FakeDirectoryOps {
+pub(super) struct FakeDirectoryOps {
     failures: Mutex<Vec<Result<(), String>>>,
     removals: Mutex<Vec<(PathBuf, String)>>,
 }
 
 impl FakeDirectoryOps {
-    fn new(failures: Vec<Result<(), String>>) -> Self {
+    pub(super) fn new(failures: Vec<Result<(), String>>) -> Self {
         Self {
             failures: Mutex::new(failures),
             removals: Mutex::new(Vec::new()),
         }
     }
 
-    fn removals(&self) -> Vec<(PathBuf, String)> {
+    pub(super) fn removals(&self) -> Vec<(PathBuf, String)> {
         self.removals
             .lock()
             .map_or_else(|_| Vec::new(), |removals| removals.clone())
@@ -57,13 +63,13 @@ fn a_failed_lease_rollback_is_reported() {
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
     let table = Arc::new(FakeProcessTable::new(Vec::new()));
     let directories = Arc::new(FakeDirectoryOps::new(vec![Err("denied".to_owned())]));
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         AgentBrowserConfig::new(
             PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
-        runner,
         Support {
+            runner,
             processes: table,
             directories,
             clock: Arc::new(SystemClock),
@@ -104,13 +110,13 @@ fn a_failed_case_removal_is_a_cleanup_failure() {
     let table = Arc::new(FakeProcessTable::new(Vec::new()));
     let directories = Arc::new(FakeDirectoryOps::new(vec![Err("denied".to_owned())]));
     let injected: Arc<dyn DirectoryOps> = directories.clone();
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         AgentBrowserConfig::new(
             PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
-        runner,
         Support {
+            runner,
             processes: table,
             directories: injected,
             clock: Arc::new(SystemClock),
@@ -149,10 +155,10 @@ fn a_runtime_root_failure_rolls_back_the_browser_directory() {
     );
     config.runtime_root = runtime.path().join("missing");
     config.browser_root = browser.path().to_path_buf();
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         config,
-        runner,
         Support {
+            runner,
             processes: table,
             directories: injected,
             clock: Arc::new(SystemClock),
@@ -191,10 +197,10 @@ fn a_socket_creation_failure_rolls_back_browser_and_scratch() {
     );
     config.runtime_root = runtime.path().to_path_buf();
     config.browser_root = browser.path().to_path_buf();
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         config,
-        runner,
         Support {
+            runner,
             processes: table,
             directories: injected,
             clock: Arc::new(SystemClock),
@@ -241,4 +247,127 @@ fn a_socket_creation_failure_rolls_back_browser_and_scratch() {
     );
     temp.remove_dir_all(&runtime_name)
         .expect("the test socket directory should be removable");
+}
+
+#[test]
+fn a_custom_runtime_root_is_used_and_cleaned() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runtime = TempDir::new().expect("the runtime root should exist");
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.runtime_root = runtime.path().to_path_buf();
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner,
+            processes: table,
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "a custom runtime root must not change the measurement"
+    );
+    assert!(
+        is_empty(runtime.path()),
+        "the runtime directory must be removed from the injected root"
+    );
+}
+
+#[test]
+fn the_adapter_records_bounded_metrics() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || {
+        let root = TempDir::new().expect("the scratch root should exist");
+        let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+        let table = Arc::new(FakeProcessTable::new(Vec::new()));
+        let (adapter, _config) = adapter_with_table(&root, runner, table);
+        let result = measure(&adapter);
+        assert_eq!(
+            result.status(),
+            CaseStatus::Passed,
+            "the metrics sample must complete a passing case"
+        );
+    });
+    let names: Vec<String> = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .map(|(key, ..)| key.key().name().to_owned())
+        .collect();
+    for expected in [
+        "gallus.browser.case.outcomes",
+        "gallus.browser.case.duration_ms",
+        "gallus.browser.batch.duration_ms",
+        "gallus.browser.cleanup.duration_ms",
+    ] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "the adapter must record {expected}; saw {names:?}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let table = Arc::new(FakeProcessTable::new(vec![
+        Err("proc unavailable".to_owned()),
+        Err("proc unavailable".to_owned()),
+    ]));
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
+    let first = measure(&adapter);
+    assert_eq!(
+        first.status(),
+        CaseStatus::Error,
+        "a failed survivor scan must be a cleanup error"
+    );
+    assert_eq!(
+        first.reason().name(),
+        "cleanup",
+        "the cleanup failure must be primary"
+    );
+    let second = measure(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "the cleanup failure must quarantine the adapter"
+    );
+}
+
+#[test]
+fn an_unrepresentable_case_budget_does_not_overflow_cleanup() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    config.case_budget = Duration::MAX;
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner,
+            processes: Arc::new(FakeProcessTable::new(Vec::new())),
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "an unrepresentable deadline must not panic cleanup: {result:?}"
+    );
 }

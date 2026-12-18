@@ -8,7 +8,6 @@
 # locally. Each target names the missing tool and how to install it.
 USER_WHITAKER := $(HOME)/.local/bin/whitaker
 USER_BIN_PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(HOME)/.bun/bin
-CARGO ?= cargo
 BUILD_JOBS ?=
 BUILD_TOOLS_PREFIX ?= $(HOME)/.local
 BUILD_TOOLS_PATH = $(BUILD_TOOLS_PREFIX)/bin:$$PATH

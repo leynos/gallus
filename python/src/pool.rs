@@ -116,12 +116,9 @@ impl BrowserViewPool {
         Ok(false)
     }
 
-    /// Removes an owned scratch root explicitly.
-    ///
-    /// The pool is closed even when the removal fails: a half-removed scratch
-    /// root must not be re-adopted by a later check. If removal fails,
-    /// `owns_scratch` stays set, so a caller can retry `close` to finish the
-    /// removal; every `check` before a successful retry is rejected.
+    /// Removes an owned scratch root explicitly. The pool is closed even when
+    /// removal fails, so a half-removed root is never re-adopted; `owns_scratch`
+    /// stays set so a caller can retry `close`.
     fn close(&mut self) -> PyResult<()> {
         self.is_closed = true;
         self.remove_scratch()
@@ -129,6 +126,20 @@ impl BrowserViewPool {
     }
 
     /// Checks one scenario against one contract at one viewport.
+    ///
+    /// This call launches browser processes and writes per-case directories
+    /// under the pool's scratch root, then blocks until the bounded case run
+    /// (including cleanup and directory removal) completes. A Python interrupt
+    /// waits for the same shutdown path before propagating.
+    ///
+    /// # Returns
+    ///
+    /// The case result, including any later cleanup failure.
+    ///
+    /// # Errors
+    ///
+    /// Raises `RunError` for a closed pool, and `RunCancelled` with any partial
+    /// report when the wait is interrupted.
     // @codescene(disable:"Excess Number of Function Arguments") PyO3 supplies the
     // implicit Python token; scenario, contract and viewport are the public API.
     #[pyo3(signature = (scenario, contract, viewport))]
@@ -200,10 +211,9 @@ fn run_cancellable(py: Python<'_>, request: CheckRequest) -> CheckOutcome {
 
 fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
     loop {
-        // The signal check needs the GIL and runs on the interpreter thread that
-        // installed Python's handler; the sleep releases the GIL so other Python
-        // threads (including one attempting a concurrent `check` that must be
-        // rejected as busy) keep running while the native worker proceeds.
+        // The signal check needs the GIL on the interpreter thread; the sleep
+        // releases it so other Python threads (including a concurrent `check`
+        // that must be rejected as busy) run while the native worker proceeds.
         if let Err(signal) = py.check_signals() {
             return interrupted_outcome(py, signal, worker);
         }
@@ -221,11 +231,12 @@ fn interrupted_outcome(
 ) -> CheckOutcome {
     // An interrupt cannot stop native work already in flight. Returning early
     // would hand the slot back while its browser tree might still be live, so
-    // the wait here is deliberate: the case owns a hard 30-second budget with a
-    // 5-second cleanup reserve, and its cleanup only releases the slot after a
-    // verified scan. The pending signal is preserved across the wait. The join
-    // releases the GIL: the worker needs no interpreter, and holding it would
-    // block every other Python thread for up to the case budget.
+    // the wait here is deliberate: the case owns a best-effort 30-second budget
+    // with a 5-second cleanup reserve, its cleanup only releases the slot after
+    // a verified scan, and teardown already started may finish slightly past
+    // the deadline (the accepted residual in issue #25). The pending signal is
+    // preserved across the wait; the join releases the GIL so other Python
+    // threads are not blocked for the case budget.
     let report = py.detach(|| join_for_result(worker));
     CheckOutcome::Interrupted {
         signal,
@@ -323,10 +334,8 @@ fn resolve_executable(py: Python<'_>, given: Option<String>) -> PyResult<PathBuf
     absolutize(PathBuf::from(found.extract::<String>()?))
 }
 
-/// Returns `path` as an absolute path, resolved against the current directory.
-///
-/// An already-absolute path is returned unchanged. Resolution failure is a
-/// configuration error rather than a silently-kept relative path.
+/// Returns `path` as an absolute path resolved against the current directory;
+/// an already-absolute path is unchanged, and failure is a configuration error.
 fn absolutize(path: PathBuf) -> PyResult<PathBuf> {
     if path.is_absolute() {
         return Ok(path);

@@ -16,6 +16,7 @@ use super::{
         ownership::{CaseOwnership, OwnershipScan, ProcessTable},
         trace::SystemClock,
     },
+    directory_tests::FakeDirectoryOps,
     fake::adapter_with_config,
     *,
 };
@@ -61,14 +62,15 @@ impl ProcessTable for FakeProcessTable {
         )
     }
 
-    fn terminate(&self, processes: &[u32], grace: Duration) {
+    fn terminate(&self, processes: &[u32], grace: Duration) -> Result<(), String> {
         if let Ok(mut terminated) = self.terminated.lock() {
             terminated.push((processes.to_vec(), grace));
         }
+        Ok(())
     }
 }
 
-fn adapter_with_table(
+pub(super) fn adapter_with_table(
     root: &TempDir,
     runner: Arc<FakeRunner>,
     table: Arc<FakeProcessTable>,
@@ -77,10 +79,10 @@ fn adapter_with_table(
         PathBuf::from("/usr/bin/agent-browser"),
         root.path().to_path_buf(),
     );
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         config.clone(),
-        runner,
         Support {
+            runner,
             processes: table,
             directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),
@@ -141,67 +143,6 @@ fn survivor_scans_drive_cleanup(
     );
 }
 
-#[test]
-fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let table = Arc::new(FakeProcessTable::new(vec![
-        Err("proc unavailable".to_owned()),
-        Err("proc unavailable".to_owned()),
-    ]));
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let (adapter, _config) = adapter_with_table(&root, runner, table);
-    let first = measure(&adapter);
-    assert_eq!(
-        first.status(),
-        CaseStatus::Error,
-        "a failed survivor scan must be a cleanup error"
-    );
-    assert_eq!(
-        first.reason().name(),
-        "cleanup",
-        "the cleanup failure must be primary"
-    );
-    let second = measure(&adapter);
-    assert_eq!(
-        second.reason().name(),
-        "quarantined",
-        "the cleanup failure must quarantine the adapter"
-    );
-}
-
-#[test]
-fn a_custom_runtime_root_is_used_and_cleaned() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let runtime = TempDir::new().expect("the runtime root should exist");
-    let mut config = AgentBrowserConfig::new(
-        PathBuf::from("/usr/bin/agent-browser"),
-        root.path().to_path_buf(),
-    );
-    config.runtime_root = runtime.path().to_path_buf();
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let table = Arc::new(FakeProcessTable::new(Vec::new()));
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
-        config,
-        runner,
-        Support {
-            processes: table,
-            directories: Arc::new(SystemDirectoryOps),
-            clock: Arc::new(SystemClock),
-            admission: Arc::new(OpenAdmission),
-        },
-    );
-    let result = measure(&adapter);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Passed,
-        "a custom runtime root must not change the measurement"
-    );
-    assert!(
-        is_empty(runtime.path()),
-        "the runtime directory must be removed from the injected root"
-    );
-}
-
 #[tracing_test::traced_test]
 #[test]
 fn a_cleanup_failure_emits_a_quarantine_event() {
@@ -219,41 +160,6 @@ fn a_cleanup_failure_emits_a_quarantine_event() {
         logs_contain("browser adapter entered quarantine"),
         "a cleanup failure must emit a quarantine event"
     );
-}
-
-#[test]
-fn the_adapter_records_bounded_metrics() {
-    let recorder = metrics_util::debugging::DebuggingRecorder::new();
-    let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || {
-        let root = TempDir::new().expect("the scratch root should exist");
-        let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-        let table = Arc::new(FakeProcessTable::new(Vec::new()));
-        let (adapter, _config) = adapter_with_table(&root, runner, table);
-        let result = measure(&adapter);
-        assert_eq!(
-            result.status(),
-            CaseStatus::Passed,
-            "the metrics sample must complete a passing case"
-        );
-    });
-    let names: Vec<String> = snapshotter
-        .snapshot()
-        .into_vec()
-        .into_iter()
-        .map(|(key, ..)| key.key().name().to_owned())
-        .collect();
-    for expected in [
-        "gallus.browser.case.outcomes",
-        "gallus.browser.case.duration_ms",
-        "gallus.browser.batch.duration_ms",
-        "gallus.browser.cleanup.duration_ms",
-    ] {
-        assert!(
-            names.iter().any(|name| name == expected),
-            "the adapter must record {expected}; saw {names:?}"
-        );
-    }
 }
 
 proptest! {
@@ -306,6 +212,72 @@ fn an_unverified_process_blocks_reuse_without_being_killed() {
     );
 }
 
+struct SteppingClock {
+    base: std::time::Instant,
+    step: Duration,
+    ticks: std::sync::atomic::AtomicU64,
+}
+
+impl SteppingClock {
+    fn new(step: Duration) -> Self {
+        Self {
+            base: std::time::Instant::now(),
+            step,
+            ticks: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
+impl super::super::trace::Clock for SteppingClock {
+    fn now(&self) -> std::time::Instant {
+        let tick = self
+            .ticks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let saturated = u32::try_from(tick).unwrap_or(u32::MAX);
+        self.base + self.step.saturating_mul(saturated)
+    }
+}
+
+#[test]
+fn the_survivor_scan_is_skipped_when_the_clock_passes_the_case_budget() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(vec![
+        Ok(FakeProcessTable::owned(vec![42])),
+        Ok(FakeProcessTable::owned(vec![42])),
+    ]));
+    let config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        root.path().to_path_buf(),
+    );
+    let processes: Arc<dyn ProcessTable> = table.clone();
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner,
+            processes,
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::new(SteppingClock::new(Duration::from_secs(10))),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a passed whole-case deadline must skip the survivor scan"
+    );
+    let detail = result.reason().detail().unwrap_or_default();
+    assert!(
+        detail.contains("skipped at the whole-case deadline"),
+        "the skipped scan must be a bounded cleanup failure: {result:?}"
+    );
+    assert!(
+        table.terminated().is_empty(),
+        "no survivor may be terminated after the whole-case deadline"
+    );
+}
+
 #[test]
 fn the_whole_case_is_bounded_when_close_times_out() {
     // A close that blocks for longer than the cleanup reserve must not push the
@@ -341,5 +313,78 @@ fn the_whole_case_is_bounded_when_close_times_out() {
     assert!(
         elapsed < Duration::from_secs(6),
         "the whole case, including a timed-out close, must stay near its budget, took {elapsed:?}"
+    );
+}
+
+#[rstest]
+#[case(true, false, [true, true, true], "close")]
+#[case(false, true, [true, true, true], "survivors")]
+#[case(false, false, [true, true, true], "scratch")]
+#[case(false, false, [false, true, true], "browser")]
+#[case(false, false, [false, false, true], "runtime")]
+fn cleanup_failures_report_the_first_step_in_order(
+    #[case] close_fails: bool,
+    #[case] scan_fails: bool,
+    #[case] directory_failures: [bool; 3],
+    #[case] expected: &str,
+) {
+    let scratch = TempDir::new().expect("the scratch root should exist");
+    let browser = TempDir::new().expect("the browser root should exist");
+    let runtime = TempDir::new().expect("the runtime root should exist");
+    let mut config = AgentBrowserConfig::new(
+        PathBuf::from("/usr/bin/agent-browser"),
+        scratch.path().to_path_buf(),
+    );
+    config.browser_root = browser.path().to_path_buf();
+    config.runtime_root = runtime.path().to_path_buf();
+    let mode = Mode::WellFormed(well_formed());
+    let runner = if close_fails {
+        FakeRunner::with_close_failure(mode)
+    } else {
+        FakeRunner::new(mode)
+    };
+    let scans = if scan_fails {
+        vec![Err("proc unavailable".to_owned())]
+    } else {
+        vec![Ok(FakeProcessTable::owned(Vec::new()))]
+    };
+    let failures = directory_failures
+        .into_iter()
+        .map(|fail| {
+            if fail {
+                Err("denied".to_owned())
+            } else {
+                Ok(())
+            }
+        })
+        .collect();
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner,
+            processes: Arc::new(FakeProcessTable::new(scans)),
+            directories: Arc::new(FakeDirectoryOps::new(failures)),
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let result = measure(&adapter);
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the first cleanup failure must remain primary"
+    );
+    let detail = result.reason().detail().unwrap_or_default();
+    let fragment = match expected {
+        "close" => "close exited".to_owned(),
+        "survivors" => "cannot inspect owned processes".to_owned(),
+        "scratch" => scratch.path().display().to_string(),
+        "browser" => browser.path().display().to_string(),
+        "runtime" => runtime.path().display().to_string(),
+        other => other.to_owned(),
+    };
+    assert!(
+        detail.contains(&fragment),
+        "cleanup detail {detail:?} must identify {expected:?}"
     );
 }

@@ -160,13 +160,13 @@ fn a_busy_adapter_rejects_immediately() {
     // The admission gate is opened so the contender reaches the adapter's own
     // slot lock; the process-wide gate would otherwise reject it first and the
     // slot rejection would never be exercised.
-    let adapter = AgentBrowserAdapter::with_runner_and_processes(
+    let adapter = AgentBrowserAdapter::with_support(
         AgentBrowserConfig::new(
             std::path::PathBuf::from("/usr/bin/agent-browser"),
             root.path().to_path_buf(),
         ),
-        runner,
         super::super::Support {
+            runner,
             processes: Arc::new(super::super::ownership::SystemProcessTable),
             directories: Arc::new(super::super::fs::SystemDirectoryOps),
             clock: Arc::new(super::super::trace::SystemClock),
@@ -384,10 +384,10 @@ fn gated_adapter(
     runner: Arc<dyn ProcessRunner>,
     gate: &Arc<super::super::admission::SharedAdmission>,
 ) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_runner_and_processes(
+    AgentBrowserAdapter::with_support(
         AgentBrowserConfig::new(std::path::PathBuf::from("/usr/bin/agent-browser"), scratch),
-        runner,
         super::super::Support {
+            runner,
             processes: Arc::new(super::super::ownership::SystemProcessTable),
             directories: Arc::new(super::super::fs::SystemDirectoryOps),
             clock: Arc::new(super::super::trace::SystemClock),

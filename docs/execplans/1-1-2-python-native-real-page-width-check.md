@@ -806,6 +806,27 @@ and evidence before declaring completion.
   cleanup error, and the live survivor lane still returns under 30 s. Clippy's
   `unused_self` forced the gate helper to be an associated function.
 
+- [x] 2026-12-18 UTC. Addressed the second CodeRabbit review round and its
+  pre-merge checks. The adapter now reports raw object evidence and the domain
+  evaluator enforces zero-count consistency, frame and viewport stability,
+  transform admission, and integer geometry; invariant violations are a named
+  `CaseReason`. All adapter time reads flow through the injected `Clock`, the
+  cleanup deadline uses checked arithmetic, teardown and signal failures reach
+  the caller, owned binaries are grouped in `Support`, admission is an owned
+  guard, and test children are reaped by a shared `ChildGuard`. Contract names
+  are classified at parse time, standalone predicates enforce the byte cap on
+  the original line, and the URL authority rejects an extra colon. Added
+  bounded script modules and pytest coverage, JUnit tests for the oracle
+  request, a cleanup first-failure test, and a fake-clock deadline test; split
+  the Makefile's development lanes into a fragment. The corpus adapter digest
+  was re-pinned for the added oracle test dependency. The final-tree gates pass:
+  `make oracle-build` (7 tests), `make test-scripts` (43 tests), `make test`
+  (264 tests passed, 16 live tests skipped, one doctest), `make typecheck`,
+  `make lint` (documentation, Clippy for Rust and Python, and Whitaker),
+  `make check-fmt`, `make test-ui` (no compile-time targets),
+  `make test-workflow-contracts`, `make markdownlint` (including spelling),
+  `make nixie`, and `make width-adapter` (6 live adapter tests).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -953,10 +974,12 @@ work.
   2026-12-17) accepted the page-load-beacon evidence for this slice; a provable
   wait-start signal, needing the batch restructured, is deferred to issue #25
   alongside prompt in-flight cancellation.
-- The whole-case deadline now bounds the runner's own teardown: the reap and
+- The whole-case deadline bounds the runner's own teardown: the reap and
   drain graces are reserved from the budget, so a close that times out returns
-  inside the 30-second limit. The live lane asserts the complete case stays
-  under 30 seconds. The owner confirmed the post-landing CodeScene exclusion
+  inside the limit in the tested lane, which asserts the complete case stays
+  under 30 seconds. As recorded in the accepted residual below, synchronous
+  `kill` and directory removal already started may still overrun, so 30 seconds
+  remains best-effort. The owner confirmed the post-landing CodeScene exclusion
   analysis is a post-merge follow-up, not a pre-merge gate.
 - Owner-accepted residual (2026-12-17): the 30-second budget is best-effort for
   a synchronous `kill` (`src/agent_browser/termination.rs`) and the three
@@ -965,8 +988,10 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: commit the corrected disposition, rerun the eight gates on the
-final head, then take the PR through readiness, review reconciliation and merge.
+Next action: make the final 2026-12-18 repair commit without `[skip ci]`, push
+over SSH, post the thread and pre-merge reconciliation replies, request a fresh
+CodeRabbit review through `comenq`, and merge PR #18 once CI and review reach
+equilibrium.
 
 ## Outcomes & retrospective
 

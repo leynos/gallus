@@ -17,9 +17,9 @@ use gallus::{
         MeasurementOutcome,
         MeasurementPort,
         ObjectMeasurement,
+        ObservedObject,
         ObservedViewport,
         RawRect,
-        Rect,
         Scenario,
         Selector,
         SessionEvidence,
@@ -92,34 +92,32 @@ fn viewport() -> Viewport {
 }
 
 fn measurement(width: i64) -> Measurement {
+    let viewport = ObservedViewport {
+        width: 1280,
+        height: 800,
+        dpr: 1.0,
+        scroll_x: 0.0,
+        scroll_y: 0.0,
+        client_width: 1280,
+        client_height: 800,
+        mobile: false,
+    };
+    let raw_rect = RawRect {
+        left: 0.0,
+        top: 0.0,
+        width: f64::from(u32::try_from(width).expect("the width is non-negative")),
+        height: 100.0,
+    };
     Measurement {
-        observed_viewport: ObservedViewport {
-            width: 1280,
-            height: 800,
-            dpr: 1.0,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-            client_width: 1280,
-            client_height: 800,
-            mobile: false,
-        },
-        object: ObjectMeasurement {
+        observed_viewport: viewport,
+        object: ObjectMeasurement::Observed(ObservedObject {
             selection_count: 1,
-            present: true,
             displayed: true,
-            rect: Rect {
-                left: 0,
-                top: 0,
-                width,
-                height: 100,
-            },
-            raw_rect: RawRect {
-                left: 0.0,
-                top: 0.0,
-                width: f64::from(u32::try_from(width).expect("the width is non-negative")),
-                height: 100.0,
-            },
-        },
+            raw_rect,
+            after_frames: raw_rect,
+            final_viewport: viewport,
+            transform: "none".to_owned(),
+        }),
         storage_sentinel: StorageSentinel(None),
         evidence: SessionEvidence {
             session: "gallus-bdd".to_owned(),

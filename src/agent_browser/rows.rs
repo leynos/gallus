@@ -13,9 +13,9 @@ use crate::case::{
     MeasurementFailure,
     MeasurementOutcome,
     ObjectMeasurement,
+    ObservedObject,
     ObservedViewport,
     RawRect,
-    Rect,
     SessionEvidence,
     StorageSentinel,
 };
@@ -82,16 +82,7 @@ pub(super) fn measurement_from_rows(
     let mobile = set_row
         .boolean("mobile")
         .map_err(|error| protocol_failure(&error))?;
-    let observed_viewport = ObservedViewport {
-        width: viewport.width,
-        height: viewport.height,
-        dpr: viewport.dpr,
-        scroll_x: viewport.scroll_x,
-        scroll_y: viewport.scroll_y,
-        client_width: viewport.client_width,
-        client_height: viewport.client_height,
-        mobile,
-    };
+    let observed_viewport = viewport.into_observed(mobile);
     let Some(failed) = failure else {
         return complete_measurement_with_evidence(rows, observed_viewport, evidence);
     };
@@ -124,48 +115,25 @@ fn complete_measurement_with_evidence(
     let displayed = row(rows, 6)?
         .boolean("visible")
         .map_err(|error| protocol_failure(&error))?;
-    // A zero selection count can race the display probe: a later probe may still
-    // report the element visible. Treating that as a pass is unsafe because
-    // `present` is derived from the count, so the pairing is rejected as
-    // unstable rather than admitted as evidence.
-    if count == 0 && displayed {
-        return Err(MeasurementFailure::Unstable(
-            "the selection count is zero while the object probe reports it visible".to_owned(),
-        ));
-    }
-    let first = rect_evidence(row(rows, 7)?)?;
-    let after_frames = rect_evidence(row(rows, 9)?)?;
-    if !same_raw(&first.0, &after_frames.0) {
-        return Err(MeasurementFailure::Unstable(
-            "geometry changed across two animation frames".to_owned(),
-        ));
-    }
+    let first_frame = raw_rect(row(rows, 7)?)?;
+    let after_frames = raw_rect(row(rows, 9)?)?;
     let final_viewport = viewport_from(row(rows, 10)?)?;
-    if !same_viewport(&observed_viewport, &final_viewport) {
-        return Err(MeasurementFailure::Unstable(
-            "the viewport changed during the measurement pass".to_owned(),
-        ));
-    }
     let transform = row(rows, 11)?
         .eval_string()
         .map_err(|error| protocol_failure(&error))?;
-    if transform != "none" {
-        return Err(MeasurementFailure::Capability(format!(
-            "the object has a transform or zoom ({transform}) outside the profile"
-        )));
-    }
     let sentinel = row(rows, 12)?
         .optional_string()
         .map_err(|error| protocol_failure(&error))?;
     Ok(Measurement {
         observed_viewport,
-        object: ObjectMeasurement {
+        object: ObjectMeasurement::Observed(ObservedObject {
             selection_count: count,
-            present: count > 0,
             displayed,
-            rect: first.1,
-            raw_rect: first.0,
-        },
+            raw_rect: first_frame,
+            after_frames,
+            final_viewport: final_viewport.into_observed(observed_viewport.mobile),
+            transform,
+        }),
         storage_sentinel: StorageSentinel(sentinel),
         evidence,
     })
@@ -203,23 +171,7 @@ const fn absent_measurement(
 ) -> Measurement {
     Measurement {
         observed_viewport,
-        object: ObjectMeasurement {
-            selection_count: 0,
-            present: false,
-            displayed: false,
-            rect: Rect {
-                left: 0,
-                top: 0,
-                width: 0,
-                height: 0,
-            },
-            raw_rect: RawRect {
-                left: 0.0,
-                top: 0.0,
-                width: 0.0,
-                height: 0.0,
-            },
-        },
+        object: ObjectMeasurement::Absent,
         storage_sentinel: StorageSentinel(None),
         evidence,
     }
@@ -239,6 +191,21 @@ struct ViewportValues {
     scroll_y: f64,
     client_width: u32,
     client_height: u32,
+}
+
+impl ViewportValues {
+    const fn into_observed(self, mobile: bool) -> ObservedViewport {
+        ObservedViewport {
+            width: self.width,
+            height: self.height,
+            dpr: self.dpr,
+            scroll_x: self.scroll_x,
+            scroll_y: self.scroll_y,
+            client_width: self.client_width,
+            client_height: self.client_height,
+            mobile,
+        }
+    }
 }
 
 fn viewport_from(row: &Row) -> Result<ViewportValues, MeasurementFailure> {
@@ -295,18 +262,6 @@ fn value_number(values: &[serde_json::Value], index: usize) -> Result<f64, Measu
         })
 }
 
-fn rect_from(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
-    let raw = raw_rect(row)?;
-    let rect = Rect {
-        left: integer(raw.left)?,
-        top: integer(raw.top)?,
-        width: integer(raw.width)?,
-        height: integer(raw.height)?,
-    };
-    Ok((raw, rect))
-}
-
-/// Reads the four subpixel rectangle fields, rejecting a malformed row.
 fn raw_rect(row: &Row) -> Result<RawRect, MeasurementFailure> {
     Ok(RawRect {
         left: row.number("x").map_err(|error| protocol_failure(&error))?,
@@ -318,79 +273,6 @@ fn raw_rect(row: &Row) -> Result<RawRect, MeasurementFailure> {
             .number("height")
             .map_err(|error| protocol_failure(&error))?,
     })
-}
-
-/// Parses a rectangle, keeping the raw subpixel width for a fractional failure.
-///
-/// Only a fractional *width* supplies `FractionalWidth` evidence; a fractional
-/// offset is still a capability failure, but it is preserved as-is rather than
-/// misattributed to the width. A missing or non-numeric field is a protocol
-/// error, so a malformed response never masquerades as a fractional width.
-fn rect_evidence(row: &Row) -> Result<(RawRect, Rect), MeasurementFailure> {
-    match rect_from(row) {
-        Ok(values) => Ok(values),
-        Err(failure @ MeasurementFailure::Capability(_)) if is_fractional_only_at_width(row) => {
-            let raw_bits = row.number("width").unwrap_or(f64::NAN).to_bits();
-            Err(MeasurementFailure::FractionalWidth {
-                raw_bits,
-                detail: capability_detail(&failure),
-            })
-        }
-        Err(failure) => Err(failure),
-    }
-}
-
-/// Reports whether the width is the only non-integral axis.
-fn is_fractional_only_at_width(row: &Row) -> bool {
-    let is_integral = |field: &str| {
-        row.number(field)
-            .is_ok_and(|value| value.is_finite() && value.fract().total_cmp(&0.0).is_eq())
-    };
-    row.number("width")
-        .is_ok_and(|width| width.is_finite() && width.fract().total_cmp(&0.0).is_ne())
-        && ["x", "y", "height"].into_iter().all(is_integral)
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the finite integral bounds below make the cast exact"
-)]
-fn integer(value: f64) -> Result<i64, MeasurementFailure> {
-    if value.fract().total_cmp(&0.0).is_ne() || !value.is_finite() {
-        return Err(MeasurementFailure::Capability(format!(
-            "fractional geometry {value} is outside the integer profile"
-        )));
-    }
-    if value < -9_007_199_254_740_992.0 || value > 9_007_199_254_740_992.0 {
-        return Err(MeasurementFailure::Capability(format!(
-            "geometry {value} is outside the exact rectangle domain"
-        )));
-    }
-    Ok(value as i64)
-}
-
-fn same_raw(left: &RawRect, right: &RawRect) -> bool {
-    left.left.total_cmp(&right.left).is_eq()
-        && left.top.total_cmp(&right.top).is_eq()
-        && left.width.total_cmp(&right.width).is_eq()
-        && left.height.total_cmp(&right.height).is_eq()
-}
-
-fn same_viewport(left: &ObservedViewport, right: &ViewportValues) -> bool {
-    left.width == right.width
-        && left.height == right.height
-        && left.client_width == right.client_width
-        && left.client_height == right.client_height
-        && left.dpr.total_cmp(&right.dpr).is_eq()
-        && left.scroll_x.total_cmp(&right.scroll_x).is_eq()
-        && left.scroll_y.total_cmp(&right.scroll_y).is_eq()
-}
-
-fn capability_detail(failure: &MeasurementFailure) -> String {
-    match failure {
-        MeasurementFailure::Capability(detail) => detail.clone(),
-        other => other.to_string(),
-    }
 }
 
 fn protocol_failure(error: &ProtocolError) -> MeasurementFailure {

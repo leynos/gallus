@@ -9,9 +9,14 @@
 mod evaluate;
 mod input;
 mod measurement;
+mod outcome;
 mod result;
 #[cfg(test)]
 mod width_case;
+#[cfg(test)]
+mod width_case_support;
+#[cfg(test)]
+mod width_policy;
 
 pub use evaluate::check;
 pub use input::{
@@ -32,6 +37,7 @@ pub use measurement::{
     MeasurementOutcome,
     MeasurementPort,
     ObjectMeasurement,
+    ObservedObject,
     ObservedViewport,
     RawRect,
     Rect,

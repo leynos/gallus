@@ -55,19 +55,33 @@ pub struct RawRect {
     pub height: f64,
 }
 
-/// The measured object.
+/// The raw object evidence from one read-only probe pass.
+///
+/// The adapter reports what it observed without applying measurement policy:
+/// the domain evaluator decides whether the raw evidence is admissible.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ObjectMeasurement {
+pub enum ObjectMeasurement {
+    /// No matching element: the object probes failed with a zero count.
+    Absent,
+    /// Every probe succeeded; the fields are raw evidence for the domain policy.
+    Observed(ObservedObject),
+}
+
+/// Raw evidence from a completed probe pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObservedObject {
     /// Number of elements matching the selector.
     pub selection_count: u64,
-    /// Whether at least one element exists.
-    pub present: bool,
     /// Whether the element is displayed.
     pub displayed: bool,
-    /// The integer rectangle reported by the browser.
-    pub rect: Rect,
-    /// The raw subpixel rectangle.
+    /// The first frame's raw subpixel rectangle.
     pub raw_rect: RawRect,
+    /// The raw rectangle after two animation frames.
+    pub after_frames: RawRect,
+    /// The viewport observed after the frames.
+    pub final_viewport: ObservedViewport,
+    /// The computed transform and zoom descriptor, or `"none"`.
+    pub transform: String,
 }
 
 /// A storage sentinel read after navigation.
@@ -130,21 +144,6 @@ pub enum MeasurementFailure {
     /// Cleanup did not complete.
     #[error("cleanup failed: {0}")]
     Cleanup(String),
-    /// Geometry or the viewport changed during the pass.
-    #[error("the measurement was unstable: {0}")]
-    Unstable(String),
-    /// The browser cannot supply geometry in the admitted domain.
-    #[error("the measurement capability is unavailable: {0}")]
-    Capability(String),
-    /// Geometry is fractional; the raw width is retained as typed evidence.
-    #[error("fractional geometry {} is outside the integer profile: {detail}", f64::from_bits(*raw_bits))]
-    FractionalWidth {
-        /// The raw subpixel width, stored as its IEEE-754 bit pattern so the
-        /// failure enum keeps a total `Eq`.
-        raw_bits: u64,
-        /// A bounded explanation.
-        detail: String,
-    },
 }
 
 /// The outcome of one measurement attempt.
