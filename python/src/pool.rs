@@ -127,10 +127,10 @@ impl BrowserViewPool {
 
     /// Checks one scenario against one contract at one viewport.
     ///
-    /// This call launches browser processes and writes per-case directories
-    /// under the pool's scratch root, then blocks until the bounded case run
-    /// (including cleanup and directory removal) completes. A Python interrupt
-    /// waits for the same shutdown path before propagating.
+    /// Runs one case: launches browser processes, writes per-case directories,
+    /// and blocks until the best-effort case run (including cleanup and
+    /// recursive directory removal) completes; cleanup can start late or
+    /// overrun. A Python interrupt waits for the same shutdown path.
     ///
     /// # Returns
     ///
@@ -233,10 +233,10 @@ fn interrupted_outcome(
     // would hand the slot back while its browser tree might still be live, so
     // the wait here is deliberate: the case owns a best-effort 30-second budget
     // with a 5-second cleanup reserve, its cleanup only releases the slot after
-    // a verified scan, and teardown already started may finish slightly past
-    // the deadline (the accepted residual in issue #25). The pending signal is
-    // preserved across the wait; the join releases the GIL so other Python
-    // threads are not blocked for the case budget.
+    // a verified scan, and synchronous termination or recursive directory
+    // removal can start after or overrun the deadline (the accepted residual in
+    // issue #25). The pending signal is preserved across the wait; the join
+    // releases the GIL so other Python threads are not blocked for the budget.
     let report = py.detach(|| join_for_result(worker));
     CheckOutcome::Interrupted {
         signal,

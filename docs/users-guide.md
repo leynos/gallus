@@ -10,7 +10,10 @@ result.
 The `galen-core-v1` profile admits:
 
 - one `@objects` declaration for one CSS id selector, such as
-  `checkout css #checkout`;
+  `checkout css #checkout` or `checkout css #-checkout`; the admitted subset is
+  one unescaped identifier starting with a letter or `_`, or a `-` followed by
+  a letter, `_`, or another `-`, with later characters limited to letters,
+  digits, `_`, and `-`;
 - one named section and one object block;
 - one `width` assertion written as `width L to U px` or `width L px`;
 - inclusive whole-pixel bounds in `0..=2,147,483,647`;
@@ -25,6 +28,8 @@ The profile rejects, before any browser starts:
 - reversed bounds, bounds above 2,147,483,647, and malformed integers;
 - nested sections, several object declarations, several object blocks, several
   assertions, and unknown objects;
+- escaped CSS identifiers (such as `#\31`), compound selectors, and any other
+  selector form outside the admitted unescaped id subset;
 - malformed indentation, tabs, trailing input, and unknown predicates.
 
 A rejected form carries a source line and byte span. The conformance corpus

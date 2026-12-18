@@ -106,7 +106,9 @@ pub(super) fn measurement(width: i64, dpr: f64) -> Measurement {
 pub(super) fn observed_object(measurement: &mut Measurement) -> &mut ObservedObject {
     match &mut measurement.object {
         ObjectMeasurement::Observed(object) => object,
-        ObjectMeasurement::Absent => panic!("the test measurement should be observed"),
+        ObjectMeasurement::Absent | ObjectMeasurement::InconsistentZeroCount => {
+            panic!("the test measurement should be observed")
+        }
     }
 }
 

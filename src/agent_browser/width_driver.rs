@@ -152,6 +152,61 @@ fn a_missing_marker_is_a_readiness_error() {
         "readiness",
         "the readiness reason must be retained"
     );
+    assert_eq!(
+        result.evidence().and_then(|evidence| evidence.batch_exit),
+        Some(1),
+        "the observed batch exit must survive the readiness failure"
+    );
+}
+
+#[test]
+fn a_protocol_failure_retains_the_observed_batch_exit() {
+    let result = run_mode(Mode::Raw {
+        stdout: b"not a protocol frame".to_vec(),
+        status: Some(7),
+        truncated: false,
+    });
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a malformed batch response is a protocol error"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "protocol",
+        "the malformed response must be reported as protocol"
+    );
+    assert_eq!(
+        result.evidence().and_then(|evidence| evidence.batch_exit),
+        Some(7),
+        "the observed batch exit must survive the protocol failure"
+    );
+}
+
+#[test]
+fn a_missing_batch_exit_stays_recorded_as_none() {
+    let result = run_mode(Mode::Raw {
+        stdout: b"not a protocol frame".to_vec(),
+        status: None,
+        truncated: false,
+    });
+    assert_eq!(
+        result.status(),
+        CaseStatus::Error,
+        "a malformed batch response is a protocol error"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "protocol",
+        "the malformed response must be reported as protocol"
+    );
+    let evidence = result
+        .evidence()
+        .expect("a started batch must carry session evidence");
+    assert_eq!(
+        evidence.batch_exit, None,
+        "no observed exit code must remain None in the evidence"
+    );
 }
 
 #[test]
@@ -166,6 +221,63 @@ fn an_absent_object_is_a_failure() {
         "an absent object is a measured failure"
     );
     assert_eq!(result.reason().name(), "absent", "the absent reason");
+}
+
+#[test]
+fn a_zero_count_with_visible_evidence_and_a_failed_box_is_unstable() {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.visible = true;
+    settings.fail_at = Some(7);
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "positive visibility cannot be reported as absence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the zero-count conflict with visibility must be unstable"
+    );
+}
+
+#[test]
+fn a_zero_count_with_a_successful_box_and_a_failed_second_box_is_unstable() {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.visible = false;
+    settings.fail_at = Some(9);
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a successful box probe cannot be reported as absence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the zero-count conflict with a successful box probe must be unstable"
+    );
+}
+
+#[test]
+fn a_zero_count_with_hidden_evidence_and_a_failed_box_stays_absent() {
+    let mut settings = well_formed();
+    settings.count = 0;
+    settings.visible = false;
+    settings.fail_at = Some(7);
+    let result = run(settings);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Failed,
+        "a zero count with no positive object evidence supports absence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "absent",
+        "the absence reason must be preserved"
+    );
 }
 
 #[test]

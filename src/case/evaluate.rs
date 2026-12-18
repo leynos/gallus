@@ -43,6 +43,13 @@ pub(super) fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> 
         ObjectMeasurement::Absent => {
             evaluate_absent(request, measurement.observed_viewport, result)
         }
+        ObjectMeasurement::InconsistentZeroCount => finish(
+            result,
+            CaseStatus::Inconclusive,
+            CaseReason::Unstable(
+                "the selection count is zero while an object probe reported evidence".to_owned(),
+            ),
+        ),
         ObjectMeasurement::Observed(object) => {
             evaluate_observed(request, measurement.observed_viewport, object, result)
         }
@@ -78,7 +85,10 @@ fn evaluate_observed(
     let admitted = match admit_object(object, observed_viewport) {
         Ok(admitted) => admitted,
         Err(reason) => {
-            if matches!(&reason, CaseReason::FractionalWidth(_)) {
+            if matches!(
+                &reason,
+                CaseReason::FractionalWidth(_) | CaseReason::WidthOutOfDomain(_)
+            ) {
                 result.raw_width = Some(object.raw_rect.width);
             }
             return finish(result, CaseStatus::Inconclusive, reason);
@@ -142,11 +152,13 @@ fn admit_object(
         ));
     }
     let raw = object.raw_rect;
-    let rect = admit_rect(raw)?;
-    admit_rect(object.after_frames)?;
+    // Frame stability is established before geometry admission so a changing
+    // fractional width is reported as unstable evidence rather than attributed
+    // to the width of whichever frame happened to be checked first.
     if !same_raw(&raw, &object.after_frames) {
         return Err(CaseReason::UnstableGeometry);
     }
+    let rect = admit_rect(raw)?;
     if !same_viewport(&observed_viewport, &object.final_viewport) {
         return Err(CaseReason::Unstable(
             "the viewport changed during the measurement pass".to_owned(),
@@ -163,7 +175,7 @@ fn admit_object(
 
 fn admitted_width(raw: f64, width: i64) -> Result<CssPixels, CaseReason> {
     if raw < 0.0 {
-        return Err(CaseReason::FractionalWidth(format!("raw width {raw}")));
+        return Err(CaseReason::WidthOutOfDomain(format!("raw width {raw}")));
     }
     let Ok(unsigned) = u32::try_from(width) else {
         return Err(CaseReason::WidthOutOfDomain(format!(

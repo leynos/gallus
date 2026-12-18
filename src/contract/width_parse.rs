@@ -323,6 +323,7 @@ fn malformed_object_names_are_syntax_errors(
 
 #[rstest]
 #[case("@objects\n    item-* css #item\n", 2)]
+#[case("@objects\n    * css #item\n", 2)]
 #[case(
     "@objects\n    item-* css #item\n\n= Items =\n    item-*:\n        width 0 px\n",
     2
@@ -355,7 +356,7 @@ fn hyphenated_object_names_and_selectors_keep_css_rules() {
             "the identifier selector {selector} must be admitted"
         );
     }
-    for selector in ["#-1", "#-", "#123", "#-0a"] {
+    for selector in ["#-1", "#-", "#123", "#-0a", "#\\31"] {
         let source = format!("@objects\n    checkout css {selector}\n");
         let error = rejected(&source);
         assert!(

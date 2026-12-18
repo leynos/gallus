@@ -63,6 +63,9 @@ pub struct RawRect {
 pub enum ObjectMeasurement {
     /// No matching element: the object probes failed with a zero count.
     Absent,
+    /// A zero selection count conflicted with a successful object probe before
+    /// a later probe failed.
+    InconsistentZeroCount,
     /// Every probe succeeded; the fields are raw evidence for the domain policy.
     Observed(ObservedObject),
 }

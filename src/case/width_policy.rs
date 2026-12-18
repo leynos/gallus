@@ -7,6 +7,7 @@ use rstest::rstest;
 
 use super::{
     CaseStatus,
+    ObjectMeasurement,
     RawRect,
     width_case_support::{measurement, observed_object, outcome, run, run_with},
 };
@@ -96,6 +97,48 @@ fn a_fractional_offset_is_a_capability_failure() {
 }
 
 #[test]
+fn a_changed_fractional_frame_width_is_unstable_geometry() {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.after_frames = raw_rect(720.5);
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "geometry changing between frames cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable_geometry",
+        "a changing fractional width must be reported as unstable geometry"
+    );
+}
+
+#[test]
+fn a_negative_integral_width_is_out_of_domain() {
+    let mut value = measurement(720, 1.0);
+    let object = observed_object(&mut value);
+    object.raw_rect = raw_rect(-1.0);
+    object.after_frames = raw_rect(-1.0);
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a negative width is outside the admitted width domain"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "width_out_of_domain",
+        "a negative integral width must not be reported as fractional"
+    );
+    assert_eq!(
+        result.raw_width(),
+        Some(-1.0),
+        "the rejected raw width must remain available as evidence"
+    );
+}
+
+#[test]
 fn a_fractional_width_keeps_its_raw_evidence() {
     let mut value = measurement(720, 1.0);
     let object = observed_object(&mut value);
@@ -116,6 +159,23 @@ fn a_fractional_width_keeps_its_raw_evidence() {
         result.raw_width(),
         Some(720.5),
         "the raw subpixel width must be retained"
+    );
+}
+
+#[test]
+fn an_inconsistent_zero_count_measurement_is_unstable() {
+    let mut value = measurement(720, 1.0);
+    value.object = ObjectMeasurement::InconsistentZeroCount;
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "conflicting zero-count evidence cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "the conflicting zero-count evidence must be named unstable"
     );
 }
 

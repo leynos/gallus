@@ -827,6 +827,33 @@ and evidence before declaring completion.
   `make test-workflow-contracts`, `make markdownlint` (including spelling),
   `make nixie`, and `make width-adapter` (6 live adapter tests).
 
+- [x] 2026-12-18 UTC. Closed the third CodeRabbit review round on top of
+  `4c55667`. `kill_group` now passes `--` before the negative process-group
+  operand, which procps-ng (the Ubuntu CI runner) requires and util-linux
+  accepts; the timeout test also prints the observed outcome. Only `NotFound`
+  and `ESRCH` confirm process absence, and an unreadable or incomplete `/proc`
+  group scan keeps the failed `kill` result. A zero selection count now reports
+  `ObjectMeasurement::InconsistentZeroCount` when positive visibility or a
+  successful box probe conflicts with it, and `Absent` only when the failing
+  row is an object probe and no positive evidence contradicts absence; a
+  partial-probe failure after a non-object probe stays a protocol error. Frame
+  stability is checked before geometry admission, a negative integral width is
+  `width_out_of_domain` with its raw width retained, and the batch exit is
+  asserted to stay observable on readiness, protocol and missing-exit paths.
+  Corrected the `Url::new`, synthetic absent-geometry, distance and
+  `fixture_hashes` documentation, documented the unescaped CSS id subset with
+  an escaped-id rejection test, moved the correspondence negative-control
+  helpers into the checks module with pytest coverage, and recorded the
+  best-effort cleanup-deadline amendment in ADR 0002 with issue #25. Final-tree
+  gates pass: `make check-fmt`, `make typecheck`, `make lint`, `make test` (275
+  passed, 16 skipped, one doctest), `make test-ui` (no compile-time targets),
+  `make test-workflow-contracts`, `make markdownlint` (including spelling),
+  `make nixie`, `make test-scripts` (48 tests), `make oracle-build` (7 JUnit
+  tests), `make width-adapter` (6 live tests), `make verify-width` (14
+  verified, 0 errors), `make width-python` (16 tests), `make width-browser`, and
+  `make width-correspondence` (Python and Selenium agree; the 722-pixel
+  perturbation is rejected with two mismatches).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -911,13 +938,15 @@ of the ordinary gate graph.
 2026-12-16. One review item was an architecture boundary, not a defect, and the
 owner has now decided it.
 
-All implementable findings from five review rounds are fixed, gate-green and
-CI-green: verified environment-based ownership, the whole-case deadline
-bounding the subprocess run and the `/proc` walk, deadline-gated survivor
-cleanup with the configured grace, the pipe-holder/stranger lane, the
+All implementable findings from the earlier review rounds were fixed and
+CI-green at their commits: verified environment-based ownership, the whole-case
+deadline bounding the subprocess wait and the `/proc` walk, deadline-gated
+survivor cleanup with the configured grace, the pipe-holder/stranger lane, the
 reader-pid correspondence check, and confirmed-readiness interruption raising
-`RunCancelled` with a partial report. CodeRabbit accepted each; its last reply
-accepts the `/proc` scan fix explicitly.
+`RunCancelled` with a partial report. CodeRabbit accepted each at those
+commits; its reply on the `/proc` scan fix was explicit. The third round's
+repairs are locally gate-green on the current working tree; the commit, push
+and hosted CI results follow in the next step.
 
 The readiness-wait-start hook is the one item CodeRabbit could not clear from
 evidence. The case runs as one `batch --json --bail` subprocess whose commands
@@ -936,16 +965,16 @@ analysis, which the plan defines as a post-landing step, is a post-merge
 follow-up and not a pre-merge gate.
 
 **Owner decision (accepted risk), 2026-12-17.** The 30-second whole-case budget
-is a best-effort bound under the synchronous execution model. Every phase is
-capped by one absolute deadline and the runner's reap and drain graces are
-reserved from the budget; the survivor scan is skipped once the deadline has
-passed (a skip is a bounded cleanup failure, never a pass). Three operations
-have no interruptible form and no deadline of their own: the synchronous `kill`
-in `src/agent_browser/termination.rs`, and the three recursive directory
-removals in `src/agent_browser/fs.rs`, which cleanup runs unconditionally so
-the scratch, browser and runtime directories are not leaked. A pathological slow
-`kill` or a very large directory tree can therefore start late or overrun 30 s
-by a margin not observed in testing; this is accepted rather than solved,
+is a best-effort bound under the synchronous execution model. The runner's wait
+and its reserved reap and drain graces use one absolute deadline, and the
+survivor scan is skipped once the deadline has passed (a skip is a bounded
+cleanup failure, never a pass). Three operations have no interruptible form and
+no deadline of their own: the synchronous `kill` commands in
+`src/agent_browser/termination.rs`, and the three recursive directory removals
+in `src/agent_browser/fs.rs`, which cleanup runs unconditionally so the
+scratch, browser and runtime directories are not leaked. A slow `kill` or a
+very large directory tree can therefore start after the deadline or overrun 30
+s by a margin not observed in testing; this is accepted rather than solved,
 because bounding in-progress syscalls needs the async execution model deferred
 to issue #25. The accepted residual is recorded there with the strict-bound
 work.
@@ -974,13 +1003,14 @@ work.
   2026-12-17) accepted the page-load-beacon evidence for this slice; a provable
   wait-start signal, needing the batch restructured, is deferred to issue #25
   alongside prompt in-flight cancellation.
-- The whole-case deadline bounds the runner's own teardown: the reap and
-  drain graces are reserved from the budget, so a close that times out returns
-  inside the limit in the tested lane, which asserts the complete case stays
-  under 30 seconds. As recorded in the accepted residual below, synchronous
-  `kill` and directory removal already started may still overrun, so 30 seconds
-  remains best-effort. The owner confirmed the post-landing CodeScene exclusion
-  analysis is a post-merge follow-up, not a pre-merge gate.
+- The runner's own subprocess wait and teardown use the absolute deadline: the
+  wait and reserved reap and drain graces stay within the budget, so a close
+  that times out returns inside the limit in the tested lane, which asserts the
+  complete case stays under 30 seconds. Synchronous `kill` commands and
+  recursive directory removal started unconditionally by cleanup can still
+  start after or overrun the deadline; 30 seconds remains best-effort. The
+  owner confirmed the post-landing CodeScene exclusion analysis is a post-merge
+  follow-up, not a pre-merge gate.
 - Owner-accepted residual (2026-12-17): the 30-second budget is best-effort for
   a synchronous `kill` (`src/agent_browser/termination.rs`) and the three
   directory removals (`src/agent_browser/fs.rs`), which run unconditionally and

@@ -108,7 +108,9 @@ fn validate_locator(object: &LocatedObject) -> Result<(), ContractError> {
 ///
 /// CSS admits a leading hyphen only when a name-start character or a second
 /// hyphen follows, so `#-checkout` and `#--x` are valid ids while `#-1`, `#-`,
-/// `#123` and anything after the id itself stay rejected.
+/// `#123` and anything after the id itself stay rejected. Escaped identifiers
+/// and compound selectors are outside the profile's unescaped id subset, as
+/// documented in the user guide.
 fn is_single_id(selector: &str) -> bool {
     let Some(rest) = selector.strip_prefix('#').filter(|rest| !rest.is_empty()) else {
         return false;

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from width_correspondence_checks import (
+    apply_perturbation,
     check_geometry,
     check_identities,
     check_object,
@@ -19,11 +20,14 @@ from width_correspondence_checks import (
     compare,
     load_reference,
     reference_rows,
+    require_baseline_agreement,
     require_browser,
     require_contract,
     require_fixture_hashes,
     require_fresh,
     require_generated_at,
+    require_geometry_mismatch,
+    require_negative_control,
     require_runs,
 )
 from width_correspondence_config import (
@@ -276,3 +280,54 @@ def test_compare_reports_a_perturbed_geometry_difference() -> None:
     mismatches, summary = compare(valid_evidence(), rows)
     assert any("seeded" in item and "raw width" in item for item in mismatches)
     assert summary["mismatches"] == mismatches
+
+
+def test_require_negative_control_requires_a_perturbation_width() -> None:
+    require_negative_control(True, 721)
+    require_negative_control(False, None)
+    with pytest.raises(SystemExit):
+        require_negative_control(True, None)
+
+
+def test_require_baseline_agreement_rejects_unperturbed_differences() -> None:
+    require_baseline_agreement(valid_evidence(), valid_rows())
+    rows = valid_rows()
+    rows[0]["displayed"] = False
+    with pytest.raises(SystemExit):
+        require_baseline_agreement(valid_evidence(), rows)
+
+
+def test_apply_perturbation_changes_only_the_seeded_width() -> None:
+    rows = valid_rows()
+    assert apply_perturbation(rows, None) is None
+    assert apply_perturbation(rows, 721) == 720
+    rect = rows[1]["rect"]
+    assert isinstance(rect, dict)
+    assert rect["width"] == 721
+    assert rows[1]["raw_width"] == 721.0
+    assert rows[0] == python_row("control")
+    with pytest.raises(SystemExit):
+        apply_perturbation(valid_rows(), 720)
+
+
+def test_require_geometry_mismatch_accepts_only_the_expected_mismatches() -> None:
+    rows = valid_rows()
+    reference_width = apply_perturbation(rows, 721)
+    assert isinstance(reference_width, (int, float))
+    mismatches, _ = compare(valid_evidence(), rows)
+    require_geometry_mismatch(mismatches, 721, reference_width)
+
+
+def test_require_geometry_mismatch_rejects_extra_or_missing_mismatches() -> None:
+    rows = valid_rows()
+    reference_width = apply_perturbation(rows, 721)
+    assert isinstance(reference_width, (int, float))
+    mismatches, _ = compare(valid_evidence(), rows)
+    with pytest.raises(SystemExit):
+        require_geometry_mismatch(
+            [*mismatches, "control verdict differs"], 721, reference_width
+        )
+    with pytest.raises(SystemExit):
+        require_geometry_mismatch(mismatches[:1], 721, reference_width)
+    with pytest.raises(SystemExit):
+        require_geometry_mismatch([], 720, 720)

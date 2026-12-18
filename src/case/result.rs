@@ -23,12 +23,12 @@ pub enum CaseReason {
     Passed,
     /// The measurement fell below the lower bound.
     BelowLower {
-        /// The positive distance.
+        /// The recorded distance below the bound.
         deficit: u32,
     },
     /// The measurement rose above the upper bound.
     AboveUpper {
-        /// The positive distance.
+        /// The recorded distance above the bound.
         excess: u32,
     },
     /// The object does not exist.
@@ -108,11 +108,14 @@ impl CaseReason {
         }
     }
 
-    /// Returns the positive violation distance, when the reason carries one.
+    /// Returns the bound-violation distance, when the reason carries one.
     ///
     /// # Returns
     ///
-    /// The positive pixel distance, or `None` for reasons without a distance.
+    /// The recorded pixel distance for [`Self::BelowLower`] or
+    /// [`Self::AboveUpper`], or `None` for other reasons. The classifier emits
+    /// positive distances, but these public variants can be constructed with
+    /// zero.
     #[must_use]
     pub const fn distance(&self) -> Option<u32> {
         match self {
@@ -286,7 +289,8 @@ impl CaseResult {
     ///
     /// # Returns
     ///
-    /// The raw width, when raw evidence was retained.
+    /// The raw width, including the synthetic `0.0` recorded for an absent
+    /// object, or `None` when raw evidence was not retained.
     #[must_use]
     pub const fn raw_width(&self) -> Option<f64> { self.raw_width }
 
@@ -294,7 +298,8 @@ impl CaseResult {
     ///
     /// # Returns
     ///
-    /// The admitted rectangle, when geometry was admitted.
+    /// The admitted rectangle, including the synthetic all-zero rectangle
+    /// recorded for an absent object, or `None` when geometry was not admitted.
     #[must_use]
     pub const fn observed_rect(&self) -> Option<Rect> { self.observed_rect }
 

@@ -77,6 +77,18 @@ regression the review requested pins both halves: a labelled stranger must be
 left alone, and an unverified process must block reuse rather than be counted
 as clean.
 
+## Amendment (2026-12-18): cleanup deadline is best-effort
+
+The best-effort qualification of item 3's five-second cleanup budget is
+recorded here so the accepted limit is not mistaken for a strict deadline. The
+budget bounds when cleanup steps are requested, not their duration: a
+synchronous termination command or recursive directory removal that has already
+started can finish after it, and directory removal can start after the deadline
+when earlier steps overrun. A case may therefore return after the five-second
+cleanup budget and the 30-second whole-case budget. Issue #25 tracks the strict
+bound with asynchronous teardown. The original decision and runtime ownership
+design remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

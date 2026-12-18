@@ -51,6 +51,7 @@ fn the_process_runner_reaps_a_timeout() {
     let spec = process_spec("/bin/sh", &["-c", "sleep 5"], Duration::from_millis(100));
     let started = std::time::Instant::now();
     let outcome = SystemRunner.run(&spec);
+    let message = format!("a sleeping child must time out: {outcome:?}");
     assert!(
         matches!(
             outcome,
@@ -58,7 +59,7 @@ fn the_process_runner_reaps_a_timeout() {
                 phase
             }) if phase == "batch"
         ),
-        "a sleeping child must time out"
+        "{message}"
     );
     assert!(
         started.elapsed() < Duration::from_secs(3),

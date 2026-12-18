@@ -32,7 +32,14 @@ from pathlib import Path
 from cyclopts import App
 from gallus import BrowserViewPool, Contract, Scenario, Viewport
 from serve_width_fixtures import create_server, fixture_urls
-from width_correspondence_checks import compare, load_reference
+from width_correspondence_checks import (
+    apply_perturbation,
+    compare,
+    load_reference,
+    require_baseline_agreement,
+    require_geometry_mismatch,
+    require_negative_control,
+)
 from width_correspondence_config import (
     FIXTURES,
     SOURCE,
@@ -194,28 +201,24 @@ def main(
     output : Path
         Destination JSON report.
     perturb_width : int | None
-        When set, corrupt the seeded Gallus rectangle width.
+        When set, corrupt the seeded Gallus rectangle width; it must differ
+        from the seeded width.
     expect_failure : bool
-        Require the perturbation to produce a seeded-row geometry mismatch.
+        Require the perturbation to produce exactly the seeded geometry
+        mismatches.
     """
-    if expect_failure and perturb_width is None:
-        raise SystemExit(
-            "--expect-failure requires --perturb-width; the negative control "
-            "needs an injected mismatch to detect"
-        )
+    require_negative_control(expect_failure, perturb_width)
     evidence = load_reference(reference)
     rows = measured_rows()
     # The negative control is self-contained: the unperturbed readings must
     # agree first, so a genuine disagreement cannot masquerade as the
     # perturbation's effect.
     if expect_failure:
-        baseline, _ = compare(evidence, rows)
-        if baseline:
-            fail_with(baseline)
-    apply_perturbation(rows, perturb_width)
+        require_baseline_agreement(evidence, rows)
+    reference_width = apply_perturbation(rows, perturb_width)
     mismatches, summary = compare(evidence, rows)
     write_report(output, build_report(reference, perturb_width, rows, summary))
-    report_outcome(mismatches, expect_failure)
+    report_outcome(mismatches, expect_failure, perturb_width, reference_width)
 
 
 def measured_rows() -> list[dict[str, object]]:
@@ -229,29 +232,6 @@ def measured_rows() -> list[dict[str, object]]:
     """
     with running_server() as urls:
         return python_rows(urls)
-
-
-def apply_perturbation(rows: list[dict[str, object]], width: int | None) -> None:
-    """Corrupts the seeded Gallus reading when a perturbation is requested.
-
-    Parameters
-    ----------
-    rows : list[dict[str, object]]
-        The measured records, mutated in place.
-    width : int | None
-        Replacement integer width for the seeded rectangle, or ``None`` to leave
-        the reading unchanged.
-    """
-    if width is None:
-        return
-    for row in rows:
-        if row["variant"] != "seeded":
-            continue
-        rect = row["rect"]
-        if rect is None:
-            continue
-        rect["width"] = width
-        row["raw_width"] = float(width)
 
 
 def build_report(
@@ -302,7 +282,12 @@ def write_report(output: Path, report: dict[str, object]) -> None:
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def report_outcome(mismatches: list[str], expect_failure: bool) -> None:
+def report_outcome(
+    mismatches: list[str],
+    expect_failure: bool,
+    perturb_width: int | None,
+    reference_width: int | float | None,
+) -> None:
     """Prints the outcome and applies the lane's exit contract.
 
     Parameters
@@ -310,45 +295,27 @@ def report_outcome(mismatches: list[str], expect_failure: bool) -> None:
     mismatches : list[str]
         The mismatches the comparison found.
     expect_failure : bool
-        When set, require the perturbation to have produced a geometry mismatch
-        rather than requiring agreement.
+        When set, require only the seeded width geometry mismatches rather
+        than requiring agreement.
+    perturb_width : int | None
+        The injected seeded width, when a perturbation was requested.
+    reference_width : int | float | None
+        The seeded width before perturbation, when one was captured.
 
     Raises
     ------
     SystemExit
-        When the run should fail the lane.
+        When the run should fail the lane, or the negative control lacks its
+        required perturbation arguments.
     """
     if expect_failure:
-        require_geometry_mismatch(mismatches)
+        if perturb_width is None or reference_width is None:
+            raise SystemExit("--expect-failure requires --perturb-width")
+        require_geometry_mismatch(mismatches, perturb_width, reference_width)
         return
     if mismatches:
         fail_with(mismatches)
     print("Python and Selenium readings agree")
-
-
-def require_geometry_mismatch(mismatches: list[str]) -> None:
-    """Requires the perturbation to produce a geometry mismatch.
-
-    Parameters
-    ----------
-    mismatches : list[str]
-        The mismatches the comparison found.
-
-    Raises
-    ------
-    SystemExit
-        When no mismatch, or no geometry mismatch, was found.
-    """
-    # The perturbation corrupts the seeded row, so the mismatch must name that
-    # row. An unrelated geometry disagreement in another row does not prove the
-    # perturbation was detected.
-    geometry = [item for item in mismatches if "geometry" in item and "seeded" in item]
-    if not geometry:
-        raise SystemExit(
-            "the perturbation did not produce a seeded-row geometry mismatch: "
-            f"{mismatches}"
-        )
-    print(f"perturbation rejected with {len(mismatches)} mismatches")
 
 
 def fail_with(mismatches: list[str]) -> None:

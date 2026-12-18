@@ -155,12 +155,12 @@ impl Selector {
     pub fn as_str(&self) -> &str { &self.0 }
 }
 
-/// A validated absolute HTTP(S) URL without user information.
+/// A structurally validated absolute HTTP(S) URL without user information.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(String);
 
 impl Url {
-    /// Admits an absolute HTTP(S) URL with no user information and a valid port.
+    /// Admits a bounded absolute HTTP(S) URL in the profile's structural form.
     ///
     /// # Parameters
     ///
@@ -168,8 +168,12 @@ impl Url {
     ///
     /// # Returns
     ///
-    /// The validated URL, or `None` when it is not an absolute HTTP(S) URL, has
-    /// user information, or carries a malformed host or port.
+    /// The validated URL, or `None` when it exceeds [`MAX_URL_BYTES`], contains
+    /// whitespace or control characters, does not start with `http://` or
+    /// `https://`, has an empty authority or user information, or has a
+    /// malformed port or bracketed authority. Host syntax beyond these
+    /// structural checks, including whether a bracketed host is a valid IP
+    /// literal, is not validated here.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();

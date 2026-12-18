@@ -88,7 +88,18 @@ pub(super) fn measurement_from_rows(
     };
     let count = selection_count(rows)?;
     if count == 0 && is_object_probe(rows, failed) {
-        return Ok(absent_measurement(observed_viewport, evidence));
+        if zero_count_conflicts_with_evidence(rows)? {
+            return Ok(zero_count_measurement(
+                ObjectMeasurement::InconsistentZeroCount,
+                observed_viewport,
+                evidence,
+            ));
+        }
+        return Ok(zero_count_measurement(
+            ObjectMeasurement::Absent,
+            observed_viewport,
+            evidence,
+        ));
     }
     // The backend's error text is not echoed: it can contain a navigation URL
     // or query credentials. Only the row index and its command are reported.
@@ -99,6 +110,23 @@ pub(super) fn measurement_from_rows(
     Err(MeasurementFailure::Protocol(format!(
         "the batch failed at row {failed} ({category})"
     )))
+}
+
+/// Reports whether a zero selection count conflicts with earlier object evidence.
+///
+/// A successful box probe or a successful `is visible` returning `true` proves
+/// an object was observed, so the zero count cannot be reported as absence. A
+/// malformed visibility value is a protocol failure rather than absence.
+fn zero_count_conflicts_with_evidence(rows: &[Row]) -> Result<bool, MeasurementFailure> {
+    if rows.get(7).is_some_and(Row::is_success) {
+        return Ok(true);
+    }
+    let Some(visible) = rows.get(6).filter(|row| row.is_success()) else {
+        return Ok(false);
+    };
+    visible
+        .boolean("visible")
+        .map_err(|error| protocol_failure(&error))
 }
 
 fn complete_measurement_with_evidence(
@@ -165,13 +193,14 @@ fn is_object_probe(rows: &[Row], index: usize) -> bool {
     })
 }
 
-const fn absent_measurement(
+const fn zero_count_measurement(
+    object: ObjectMeasurement,
     observed_viewport: ObservedViewport,
     evidence: SessionEvidence,
 ) -> Measurement {
     Measurement {
         observed_viewport,
-        object: ObjectMeasurement::Absent,
+        object,
         storage_sentinel: StorageSentinel(None),
         evidence,
     }
