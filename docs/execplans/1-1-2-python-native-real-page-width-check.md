@@ -854,6 +854,27 @@ and evidence before declaring completion.
   `make width-correspondence` (Python and Selenium agree; the 722-pixel
   perturbation is rejected with two mismatches).
 
+- [x] 2026-12-18 UTC. Closed the fourth review round on top of `1f29fd9`.
+  Split the Python binding into `pool.rs` (the exported resource scope),
+  `scratch.rs` (scratch-root ownership, with the injectable
+  `ScratchEnvironment` seam and fake-environment unit tests), `paths.rs` (pure
+  executable resolution) and `cancellation.rs` (worker polling, joining and
+  exception mapping), clearing the Unit Architecture pre-merge error; the
+  developers' guide records the split and the Python-crate unit-test command.
+  Also corrected the `Url::new` Rustdoc rejection conditions (empty host and a
+  colon in an unbracketed host) and qualified the remaining `process.rs` and
+  `cleanup.rs` timing comments as best-effort with the accepted deadline
+  residual. Final-tree gates pass: `make check-fmt`, `make typecheck`,
+  `make lint`, `make test` (275 passed, 16 skipped, one doctest),
+  `make test-ui` (no compile-time targets), `make test-workflow-contracts`,
+  `make test-scripts` (48 tests), `make markdownlint` (including spelling),
+  `make nixie`, `cargo test --manifest-path python/Cargo.toml --lib` (9 tests),
+  `make oracle-build` (7 JUnit tests), `make width-adapter` (6 live tests),
+  `make width-correspondence` (Python and Selenium agree; the 722-pixel
+  perturbation is rejected with two mismatches), `make width-browser`,
+  `make verify-width` (14 verified, 0 errors), and `make width-python` (16
+  tests).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -945,8 +966,10 @@ survivor cleanup with the configured grace, the pipe-holder/stranger lane, the
 reader-pid correspondence check, and confirmed-readiness interruption raising
 `RunCancelled` with a partial report. CodeRabbit accepted each at those
 commits; its reply on the `/proc` scan fix was explicit. The third round's
-repairs are locally gate-green on the current working tree; the commit, push
-and hosted CI results follow in the next step.
+repairs were committed as `1f29fd9` and its deterministic and live gates
+passed; the fourth round's repairs are locally gate-green on the current
+working tree, and the commit, push and hosted CI results follow in the next
+step.
 
 The readiness-wait-start hook is the one item CodeRabbit could not clear from
 evidence. The case runs as one `batch --json --bail` subprocess whose commands
@@ -1018,10 +1041,10 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: make the final 2026-12-18 repair commit without `[skip ci]`, push
-over SSH, post the thread and pre-merge reconciliation replies, request a fresh
-CodeRabbit review through `comenq`, and merge PR #18 once CI and review reach
-equilibrium.
+Next action: make the final 2026-12-18 fourth-round repair commit without
+`[skip ci]`, push over SSH, post the thread and pre-merge reconciliation
+replies, request a fresh CodeRabbit review through `comenq`, and merge PR #18
+once CI and review reach equilibrium.
 
 ## Outcomes & retrospective
 

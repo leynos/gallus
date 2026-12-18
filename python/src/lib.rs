@@ -7,10 +7,13 @@
 
 use pyo3::{exceptions::PyException, prelude::*};
 
+mod cancellation;
 mod contract;
 mod inputs;
+mod paths;
 mod pool;
 mod result;
+mod scratch;
 
 pub use contract::Contract;
 pub use inputs::{Scenario, Viewport};

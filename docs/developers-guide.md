@@ -350,7 +350,13 @@ format, check, and lint it, but they do not link or import Python. The binding
 releases the interpreter during native work, checks pending signals afterwards,
 and maps status to `LayoutViolation`, `InconclusiveCheck`, `RunError`, or
 `RunCancelled`; contract and configuration failures are raised before any
-browser starts.
+browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
+`scratch.rs` owns scratch-root ownership through the injectable
+`ScratchEnvironment` seam, `paths.rs` resolves executable paths against the
+supplied working directory, and `cancellation.rs` owns worker polling and
+exception mapping. `cargo test --manifest-path python/Cargo.toml --lib` runs
+the scratch-root and path-resolution unit tests using the fake environment and
+working directory.
 
 The Python development dependencies are pinned in
 `python/requirements-dev.txt`: maturin 1.16.0, pytest 9.2.0 and

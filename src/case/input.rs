@@ -170,10 +170,11 @@ impl Url {
     ///
     /// The validated URL, or `None` when it exceeds [`MAX_URL_BYTES`], contains
     /// whitespace or control characters, does not start with `http://` or
-    /// `https://`, has an empty authority or user information, or has a
-    /// malformed port or bracketed authority. Host syntax beyond these
-    /// structural checks, including whether a bracketed host is a valid IP
-    /// literal, is not validated here.
+    /// `https://`, has an empty authority or user information, has an empty
+    /// host or a colon in an unbracketed host, or has a malformed port or
+    /// bracketed authority. Host syntax beyond these structural checks,
+    /// including whether a bracketed host is a valid IP literal, is not
+    /// validated here.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let text = value.into();

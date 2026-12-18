@@ -225,16 +225,17 @@ impl AgentBrowserAdapter {
 
     fn compose_cleanup(&self, lease: &Lease, case_started: Instant) -> Option<MeasurementFailure> {
         // Every step runs even when an earlier one fails, so a failed close
-        // still removes the scratch and runtime directories. The close leaves a
-        // small trailing slice for the survivor scan and the directory removals,
-        // so a close that times out cannot consume the whole remaining budget.
+        // still removes the scratch and runtime directories. The close is given
+        // a budget with a small trailing slice reserved for the survivor scan
+        // and the directory removals, so its wait leaves that slice available;
+        // synchronous termination commands can still overrun it.
         //
         // The survivor scan and its `kill` are additionally gated by one
         // absolute deadline: once the whole-case budget is spent, the scan is
         // not started, because its `/proc` walk and signals have no other bound.
-        // The directory removals are local and effectively instant, so they run
-        // regardless; skipping them would leak scratch state for a budget the
-        // case has already, at worst, marginally exceeded.
+        // The recursive directory removals run unconditionally so scratch state
+        // is not leaked; they have no interruptible form and can start after or
+        // overrun the deadline (the accepted residual in issue #25).
         let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
         let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));

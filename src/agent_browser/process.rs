@@ -4,10 +4,12 @@
 //! deadlock the parent. Standard output and error are drained concurrently,
 //! each capped at 64 KiB, and collected under the same deadline as the child.
 //! A timed-out or unreadable child is terminated as a process group and reaped
-//! within a bounded grace period. Every phase is capped by one absolute
-//! deadline, so a timed-out close cannot spend its budget and then add a reap
-//! and a drain on top. A termination that cannot be confirmed is a transport
-//! failure, never a timeout.
+//! within a bounded grace period. Waiting, reaping and draining share one
+//! absolute deadline, so their waits cannot spend the budget and then add a
+//! fresh grace on top. Synchronous termination commands have no interruptible
+//! form and can start after or overrun the deadline (the accepted residual in
+//! issue #25). A termination that cannot be confirmed is a transport failure,
+//! never a timeout.
 
 use std::{
     ffi::OsString,
@@ -126,11 +128,13 @@ impl ProcessRunner for SystemRunner {
         let mut child = build_command(spec)
             .spawn()
             .map_err(|error| spawn_failure(spec, &error))?;
-        // One absolute deadline bounds the whole run. The teardown graces are
-        // reserved from the budget in advance, so a close that times out cannot
-        // spend its budget and then add a reap and a drain on top; a short
-        // budget instead keeps half of itself for the wait, because killing a
-        // child that had almost finished is worse than a brief overrun.
+        // One absolute deadline bounds the waits, reap and drain. The teardown
+        // graces are reserved from the budget in advance, so their waits cannot
+        // spend the budget and then add a fresh grace on top; synchronous
+        // termination commands can still start after or overrun the deadline
+        // (the accepted residual in issue #25). A short budget instead keeps
+        // half of itself for the wait, because killing a child that had almost
+        // finished is worse than a brief overrun.
         let started = Instant::now();
         let (deadline, budget) = representable_deadline(started, spec.deadline);
         let teardown = REAP_GRACE + COLLECT_GRACE;
@@ -328,13 +332,18 @@ fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
 
 /// Terminates the child and its group, returning any teardown failure.
 ///
-/// The reap is capped by `absolute`, so teardown after a timed-out close stays
-/// inside the run's budget rather than adding a fresh grace on top. A child
-/// already reaped by the wait still has its process group signalled so
-/// lingering descendants release the output pipes.
+/// The reap wait is capped by `absolute` so it does not add a fresh grace past
+/// the run's budget. The synchronous termination commands and `child.kill`
+/// have no interruptible form and can start after or overrun the deadline
+/// (the accepted residual in issue #25). A child already reaped by the wait
+/// still has its process group signalled so lingering descendants release the
+/// output pipes.
 fn terminate(child: &mut Child, absolute: Instant) -> Result<(), String> {
     let mut failures = Vec::new();
     let is_reaped = child.try_wait().ok().flatten().is_some();
+    // The subprocess runner owns this direct group signal because it signals
+    // the process group it just spawned, rather than a table-scanned survivor;
+    // the adapter's ProcessTable seam remains for ownership scans.
     #[cfg(unix)]
     if let Err(error) = super::termination::kill_group(child.id()) {
         failures.push(error);
