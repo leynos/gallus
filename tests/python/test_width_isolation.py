@@ -51,6 +51,58 @@ print("KEPT=" + (collision / "keep.txt").read_text(), flush=True)
 """
 
 
+MISSING_CWD_CHILD = """\
+import os
+import shutil
+import tempfile
+import gallus
+
+scratch = tempfile.mkdtemp(prefix="gallus-cwd-scratch-")
+gone = tempfile.mkdtemp(prefix="gallus-cwd-gone-")
+os.chdir(gone)
+os.rmdir(gone)
+try:
+    pool = gallus.BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
+        chrome_path=os.environ["GALLUS_CHROME"],
+        scratch_root=scratch,
+    )
+    print("CONSTRUCTED=" + pool.scratch_root, flush=True)
+    pool.__exit__(None, None, None)
+except gallus.ConfigurationError as error:
+    print("REJECTED=" + str(error), flush=True)
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+"""
+
+
+def test_absolute_paths_construct_a_pool_without_a_working_directory() -> None:
+    """Absolute configuration must not need the process working directory."""
+    child = SCRATCH / "missing_cwd_child.py"
+    child.parent.mkdir(parents=True, exist_ok=True)
+    child.write_text(MISSING_CWD_CHILD, encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(child)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=os.environ.copy(),
+        check=False,
+    )
+    assert completed.returncode == 0, (
+        f"the child must exit normally: {completed.stdout!r} {completed.stderr!r}"
+    )
+    assert "CONSTRUCTED=" in completed.stdout, (
+        "absolute paths must construct a pool after the working directory is gone:"
+        f" {completed.stdout!r} {completed.stderr!r}"
+    )
+    assert "REJECTED=" not in completed.stdout, (
+        f"a missing working directory must not reject absolute configuration: {completed.stdout!r}"
+    )
+
+
 def test_an_owned_scratch_collision_is_rejected() -> None:
     """A fresh process cannot adopt a pre-existing generated scratch name."""
     child = SCRATCH / "collision_child.py"

@@ -19,6 +19,10 @@ gallus-core = { package = "gallus", path = ".." }
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 tracing = "0.1.44"
 
+[dev-dependencies]
+rstest = "0.29.1"
+tempfile = "3.27.0"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

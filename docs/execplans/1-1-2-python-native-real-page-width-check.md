@@ -905,6 +905,34 @@ and evidence before declaring completion.
   `make verify-width` (14 verified, 0 errors), and `make width-python` (18
   tests).
 
+- [x] 2026-12-19 UTC. Closed the sixth CodeRabbit review round on top of
+  `fe32e4b`. Pool path resolution is now a pure `resolve_pool_paths` step that
+  consults the injected working directory only when a supplied executable,
+  Chrome path or scratch root is relative, so absolute configuration constructs
+  a pool even when the working directory has been removed; the pool is built
+  through a testable constructor with a missing-working-directory fake. The
+  domain evaluator records the observed selection count and presence before
+  rejecting a nonzero count in a zero-count probe, and the policy test asserts
+  both fields; `record_selection` is a `const fn` for Clippy.
+  Reference-evidence loading now protects UTF-8 decoding and JSON parsing in
+  the same `SystemExit` path with `make width-reference` guidance, with
+  truncated-JSON and invalid-UTF-8 regressions. The system-environment scratch
+  tests now use an owning `tempfile::TempDir` fixture with `rstest`, removing
+  only the intermediate parent directory in the missing-parent case so the
+  owner cleans up on success or failure. The users' guide and developers' guide
+  record the lazy working-directory rule and the `make test-scripts` lane.
+  Final-tree gates pass: `make check-fmt`, `make typecheck`, `make lint`
+  (including doc, Clippy and Whitaker), `make test` (291 passed, 16 skipped,
+  one doctest), `make test-ui` (no compile-time targets),
+  `make test-workflow-contracts`, `make test-scripts` (51 tests),
+  `make markdownlint` (including spelling), `make nixie`,
+  `cargo test --manifest-path python/Cargo.toml --lib` (16 tests),
+  `make oracle-build`, `make width-adapter` (6 live tests),
+  `make width-correspondence` (Python and Selenium agree; the 722-pixel
+  perturbation is rejected with two mismatches), `make width-browser`,
+  `make verify-width` (14 verified, 0 errors), and `make width-python` (19
+  tests).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -1071,10 +1099,11 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: make the final 2026-12-18 fifth-round repair commit without
-`[skip ci]`, push over SSH, post the thread and pre-merge reconciliation
-replies, request a fresh CodeRabbit review through `comenq`, and merge PR #18
-once CI and review reach equilibrium.
+Next action: complete the sixth-round repair validation on the final candidate,
+make the repair commit without `[skip ci]`, push over SSH, reply to the open
+sixth-round findings including the malformed-evidence inline comment, reconcile
+the refreshed pre-merge checks, request a fresh CodeRabbit review through
+`comenq`, and merge PR #18 once CI and review reach equilibrium.
 
 ## Outcomes & retrospective
 

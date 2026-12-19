@@ -4,13 +4,12 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Mutex,
 };
 
 use cap_std::{ambient_authority, fs::Dir};
+use rstest::{fixture, rstest};
+use tempfile::TempDir;
 
 use super::{ScratchEnvironment, ScratchRoot, SystemEnvironment};
 
@@ -247,42 +246,44 @@ fn the_system_environment_rejects_a_root_without_a_parent() {
     );
 }
 
-fn unique_parent(label: &str) -> PathBuf {
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
-    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "gallus-scratch-{label}-{}-{serial}",
-        std::process::id()
-    ))
+struct ScratchCase {
+    _owner: TempDir,
+    parent: PathBuf,
+    root: PathBuf,
 }
 
-#[test]
-fn the_system_environment_removes_an_owned_root_whose_parent_exists() {
-    let parent = unique_parent("present");
+#[fixture]
+fn scratch_case() -> ScratchCase {
+    let owner = TempDir::new().expect("the temporary directory should be creatable");
+    let parent = owner.path().join("parent");
     let root = parent.join("owned");
     Dir::create_ambient_dir_all(&root, ambient_authority())
         .expect("the test root should be creatable");
+    ScratchCase {
+        _owner: owner,
+        parent,
+        root,
+    }
+}
+
+#[rstest]
+fn the_system_environment_removes_an_owned_root_whose_parent_exists(scratch_case: ScratchCase) {
     let mut scratch = ScratchRoot {
-        path: root.clone(),
+        path: scratch_case.root.clone(),
         owns_scratch: true,
     };
     scratch
         .close(&SystemEnvironment)
         .expect("an existing owned root should be removable");
     assert!(!scratch.is_owned(), "removal clears ownership");
-    assert!(!root.exists(), "the owned root must be gone");
-    fs::remove_dir_all(&parent).expect("the empty test parent should be removable");
+    assert!(!scratch_case.root.exists(), "the owned root must be gone");
 }
 
-#[test]
-fn the_system_environment_treats_a_missing_parent_as_removed() {
-    let parent = unique_parent("missing");
-    let root = parent.join("owned");
-    Dir::create_ambient_dir_all(&root, ambient_authority())
-        .expect("the test root should be creatable");
-    fs::remove_dir_all(&parent).expect("the test parent should be removable");
+#[rstest]
+fn the_system_environment_treats_a_missing_parent_as_removed(scratch_case: ScratchCase) {
+    fs::remove_dir_all(&scratch_case.parent).expect("the intermediate parent should be removable");
     let mut scratch = ScratchRoot {
-        path: root.clone(),
+        path: scratch_case.root.clone(),
         owns_scratch: true,
     };
     scratch
@@ -292,5 +293,8 @@ fn the_system_environment_treats_a_missing_parent_as_removed() {
         !scratch.is_owned(),
         "a missing parent still clears ownership"
     );
-    assert!(!root.exists(), "the owned root must not be recreated");
+    assert!(
+        !scratch_case.root.exists(),
+        "the owned root must not be recreated"
+    );
 }

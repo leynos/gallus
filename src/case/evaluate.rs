@@ -54,8 +54,11 @@ fn evaluate_zero_count(
     request: &CaseRequest<'_>,
     observed_viewport: ObservedViewport,
     probe: &ZeroCountProbe,
-    result: CaseResult,
+    mut result: CaseResult,
 ) -> CaseResult {
+    // Record the probe's count and presence before any policy rejection so a
+    // nonzero count supplied by another port still reports what it matched.
+    record_selection(&mut result, probe.selection_count, false);
     if probe.selection_count != 0 {
         return finish(
             result,
@@ -114,9 +117,7 @@ fn evaluate_observed(
 ) -> CaseResult {
     // Record the observed selection metadata before admission so a rejected
     // geometry, transform or unstable evidence still reports what was matched.
-    result.selection_count = object.selection_count;
-    result.present = object.selection_count > 0;
-    result.displayed = object.displayed;
+    record_selection(&mut result, object.selection_count, object.displayed);
     let admitted = match admit_object(object, observed_viewport) {
         Ok(admitted) => admitted,
         Err(reason) => {
@@ -216,6 +217,12 @@ fn admitted_width(raw: f64, width: i64) -> Result<CssPixels, CaseReason> {
     };
     CssPixels::new(unsigned)
         .ok_or_else(|| CaseReason::WidthOutOfDomain(format!("measured width {width}")))
+}
+
+const fn record_selection(result: &mut CaseResult, selection_count: u64, displayed: bool) {
+    result.selection_count = selection_count;
+    result.present = selection_count > 0;
+    result.displayed = displayed;
 }
 
 fn finish(mut result: CaseResult, status: CaseStatus, reason: CaseReason) -> CaseResult {

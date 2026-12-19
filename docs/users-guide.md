@@ -111,9 +111,10 @@ with BrowserViewPool(engine="chromium", workers=1) as pool:
 The default `agent-browser` executable is resolved from `PATH`. Pass
 `executable_path=` to `BrowserViewPool` to select a different installation, and
 `chrome_path=` to select a browser binary explicitly. `scratch_root=` selects
-where owned per-case directories are created; a relative value is resolved
-against the working directory when the pool is constructed, and omitting it
-defaults to a directory under the system temporary directory.
+where owned per-case directories are created; relative values are resolved
+against the working directory when the pool is constructed, and the working
+directory is consulted only when a supplied path is relative. Omitting
+`scratch_root=` defaults to a directory under the system temporary directory.
 
 ## Results
 

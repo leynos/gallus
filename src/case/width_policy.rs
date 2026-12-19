@@ -267,6 +267,15 @@ fn a_nonzero_selection_count_in_a_zero_count_probe_is_inconclusive() {
         "ambiguous_selection",
         "the probe count must be reported as an ambiguous selection"
     );
+    assert_eq!(
+        result.selection_count(),
+        2,
+        "the nonzero probe count must be retained on the result"
+    );
+    assert!(
+        result.present(),
+        "a nonzero selection count means the object is present"
+    );
 }
 
 #[test]

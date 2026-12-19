@@ -36,16 +36,22 @@ def load_reference(path: Path) -> dict[str, object]:
     Raises
     ------
     SystemExit
-        When the evidence is missing, stale, or recorded for different inputs.
+        When the evidence is unreadable, malformed, missing, stale, or
+        recorded for different inputs.
     """
     try:
         encoded = path.read_text(encoding="utf-8")
-    except OSError as error:
+        evidence = json.loads(encoded)
+    except (OSError, UnicodeError) as error:
         raise SystemExit(
             f"cannot read the reference evidence at {path}: {error};"
             " regenerate it with make width-reference"
         ) from error
-    evidence = json.loads(encoded)
+    except json.JSONDecodeError as error:
+        raise SystemExit(
+            f"the reference evidence at {path} is not valid JSON: {error};"
+            " regenerate it with make width-reference"
+        ) from error
     generated = require_generated_at(evidence)
     require_fresh(generated)
     require_contract(evidence)

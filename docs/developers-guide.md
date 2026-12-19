@@ -352,14 +352,14 @@ and maps status to `LayoutViolation`, `InconclusiveCheck`, `RunError`, or
 `RunCancelled`; contract and configuration failures are raised before any
 browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 `scratch.rs` owns scratch-root ownership through the injectable
-`ScratchEnvironment` seam, `paths.rs` resolves executable paths against the
-supplied working directory, and `cancellation.rs` owns worker polling and
-exception mapping. The `pyo3` dependency omits the deprecated
-`extension-module` Cargo feature: maturin 1.16 sets
-`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+`ScratchEnvironment` seam, `paths.rs` resolves executable, Chrome and
+scratch-root paths, consulting the working directory only for relative values,
+and `cancellation.rs` owns worker polling and exception mapping. The `pyo3`
+dependency omits the deprecated `extension-module` Cargo feature: maturin 1.16
+sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
-test binary can run the scratch-root and path-resolution unit tests using the
-fake environment and working directory.
+test binary can run the scratch-root, path-resolution and pool-construction
+unit tests using fake environments and working directories.
 
 The Python development dependencies are pinned in
 `python/requirements-dev.txt`: maturin 1.16.0, pytest 9.2.0 and
@@ -367,6 +367,14 @@ The Python development dependencies are pinned in
 Python 3.14 and installs those packages before building the extension; nothing
 is installed globally. `make width-python` runs the pytest suite in that
 environment.
+
+`make test-scripts` runs `python -m pytest tests/scripts -q` against the
+development Python environment. It requires the pinned packages in
+`python/requirements-dev.txt`, including pytest 9.2.0, to be available already;
+the target does not install them. The suite covers
+`scripts/render_width_proof.py`, `scripts/serve_width_fixtures.py`, and the
+`scripts/width_correspondence*` modules, including reference-evidence loading
+and recovery diagnostics.
 
 The width development scripts under `scripts/` carry PEP 723 metadata and use
 Cyclopts. `render_width_proof.py` renders the Verus entry point and is run by

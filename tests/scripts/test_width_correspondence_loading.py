@@ -47,6 +47,44 @@ def test_load_reference_reports_missing_evidence_with_recovery_guidance(
     )
 
 
+def test_load_reference_reports_truncated_json_with_recovery_guidance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "truncated.json"
+    path.write_text('{"generated_at": ', encoding="utf-8")
+    with pytest.raises(SystemExit) as raised:
+        load_reference(path)
+    message = str(raised.value)
+    assert "make width-reference" in message, (
+        f"the malformed-evidence error must name the recovery target: {message!r}"
+    )
+    assert str(path) in message, (
+        f"the malformed-evidence error must name the malformed path: {message!r}"
+    )
+    assert "not valid JSON" in message, (
+        f"the truncated-evidence error must name the JSON failure: {message!r}"
+    )
+
+
+def test_load_reference_reports_invalid_utf8_with_recovery_guidance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "invalid-utf8.json"
+    path.write_bytes(b'{"generated_at": "\xff"}')
+    with pytest.raises(SystemExit) as raised:
+        load_reference(path)
+    message = str(raised.value)
+    assert "make width-reference" in message, (
+        f"the decoding-error message must name the recovery target: {message!r}"
+    )
+    assert str(path) in message, (
+        f"the decoding-error message must name the unreadable path: {message!r}"
+    )
+    assert "cannot read the reference evidence" in message, (
+        f"the invalid-UTF-8 error must name the read failure: {message!r}"
+    )
+
+
 @pytest.mark.parametrize("value", [None, "123", 1.5])
 def test_require_generated_at_rejects_non_integers(value: object) -> None:
     evidence = valid_evidence()
