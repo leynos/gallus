@@ -52,6 +52,11 @@ def load_reference(path: Path) -> dict[str, object]:
             f"the reference evidence at {path} is not valid JSON: {error};"
             " regenerate it with make width-reference"
         ) from error
+    if not isinstance(evidence, dict):
+        raise SystemExit(
+            f"the reference evidence at {path} is not a JSON object;"
+            " regenerate it with make width-reference"
+        )
     generated = require_generated_at(evidence)
     require_fresh(generated)
     require_contract(evidence)

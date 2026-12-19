@@ -66,6 +66,26 @@ def test_load_reference_reports_truncated_json_with_recovery_guidance(
     )
 
 
+@pytest.mark.parametrize("payload", ["[]", "null", "42"])
+def test_load_reference_rejects_non_object_json_with_recovery_guidance(
+    tmp_path: Path, payload: str
+) -> None:
+    path = tmp_path / "non-object.json"
+    path.write_text(payload, encoding="utf-8")
+    with pytest.raises(SystemExit) as raised:
+        load_reference(path)
+    message = str(raised.value)
+    assert "make width-reference" in message, (
+        f"the non-object error must name the recovery target: {message!r}"
+    )
+    assert str(path) in message, (
+        f"the non-object error must name the evidence path: {message!r}"
+    )
+    assert "not a JSON object" in message, (
+        f"the non-object error must explain the expected shape: {message!r}"
+    )
+
+
 def test_load_reference_reports_invalid_utf8_with_recovery_guidance(
     tmp_path: Path,
 ) -> None:

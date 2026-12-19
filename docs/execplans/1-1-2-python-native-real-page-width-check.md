@@ -933,6 +933,27 @@ and evidence before declaring completion.
   `make verify-width` (14 verified, 0 errors), and `make width-python` (19
   tests).
 
+- [x] 2026-12-19 UTC. Closed the seventh CodeRabbit review round on top of
+  `bd6e10c`. Reference-evidence loading now rejects a decoded JSON document
+  that is not an object (an array, `null` or a number) with `SystemExit` naming
+  the evidence path and `make width-reference` recovery guidance, with
+  parametrized regressions for those values and the valid-evidence path
+  retained. The three Python isolation tests that write child scripts
+  (`missing_cwd_child.py`, `collision_child.py`, `interrupt_child.py`) now take
+  pytest's `tmp_path` fixture, so pytest owns and removes the scripts instead
+  of leaving them in the shared persistent scratch directory. The sixth-round
+  malformed-evidence and TempDir repairs remain in place. Final-tree gates pass:
+  `make check-fmt`, `make typecheck`, `make lint` (including doc, Clippy and
+  Whitaker), `make test` (291 passed, 16 skipped, one doctest), `make test-ui`
+  (no compile-time targets), `make test-workflow-contracts`,
+  `make test-scripts` (54 tests), `make markdownlint` (including spelling),
+  `make nixie`, `cargo test --manifest-path python/Cargo.toml --lib` (16 tests),
+  `make oracle-build`, `make width-adapter` (6 live tests),
+  `make width-correspondence` (Python and Selenium agree; the 722-pixel
+  perturbation is rejected with two mismatches), `make width-browser`,
+  `make verify-width` (14 verified, 0 errors), and `make width-python` (19
+  tests).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -1099,11 +1120,10 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: complete the sixth-round repair validation on the final candidate,
-make the repair commit without `[skip ci]`, push over SSH, reply to the open
-sixth-round findings including the malformed-evidence inline comment, reconcile
-the refreshed pre-merge checks, request a fresh CodeRabbit review through
-`comenq`, and merge PR #18 once CI and review reach equilibrium.
+Next action: commit the seventh-round repairs without `[skip ci]`, push over
+SSH, reply to inline findings `4989708575` and `4989708578`, reconcile the
+refreshed pre-merge checks, await the CodeRabbit review and approval, and merge
+PR #18 once CI and review reach equilibrium.
 
 ## Outcomes & retrospective
 

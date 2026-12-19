@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import AGENT_BROWSER, CHROME, SCRATCH, SOURCE
+from conftest import AGENT_BROWSER, CHROME, SOURCE
 from gallus import BrowserViewPool, ConfigurationError, RunError
 from interrupt_support import CHILD, hanging_server, surviving_processes
 
@@ -78,10 +78,11 @@ finally:
 """
 
 
-def test_absolute_paths_construct_a_pool_without_a_working_directory() -> None:
+def test_absolute_paths_construct_a_pool_without_a_working_directory(
+    tmp_path: Path,
+) -> None:
     """Absolute configuration must not need the process working directory."""
-    child = SCRATCH / "missing_cwd_child.py"
-    child.parent.mkdir(parents=True, exist_ok=True)
+    child = tmp_path / "missing_cwd_child.py"
     child.write_text(MISSING_CWD_CHILD, encoding="utf-8")
     completed = subprocess.run(
         [sys.executable, str(child)],
@@ -103,10 +104,9 @@ def test_absolute_paths_construct_a_pool_without_a_working_directory() -> None:
     )
 
 
-def test_an_owned_scratch_collision_is_rejected() -> None:
+def test_an_owned_scratch_collision_is_rejected(tmp_path: Path) -> None:
     """A fresh process cannot adopt a pre-existing generated scratch name."""
-    child = SCRATCH / "collision_child.py"
-    child.parent.mkdir(parents=True, exist_ok=True)
+    child = tmp_path / "collision_child.py"
     child.write_text(COLLISION_CHILD, encoding="utf-8")
     completed = subprocess.run(
         [sys.executable, str(child)],
@@ -216,10 +216,11 @@ def test_an_empty_scratch_root_is_rejected_before_startup() -> None:
     )
 
 
-def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:
+def test_an_interrupted_readiness_wait_raises_run_cancelled(
+    tmp_path: Path,
+) -> None:
     """SIGINT during native readiness work produces RunCancelled and cleanup."""
-    child = SCRATCH / "interrupt_child.py"
-    child.parent.mkdir(parents=True, exist_ok=True)
+    child = tmp_path / "interrupt_child.py"
     child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
     requested = threading.Event()
     server, url = hanging_server(requested)
