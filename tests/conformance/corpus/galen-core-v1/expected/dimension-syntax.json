@@ -450,5 +450,137 @@
         "kind": "visible"
       }
     }
+  },
+  {
+    "id": "dim-width-exact-zero",
+    "query_sha256": "2758f4f96c3f00b037650be4fb0ea65e67b84c3848ffd8b630ac0af54f3ff7e5",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "0"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "0"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-exact-max",
+    "query_sha256": "f2d778c85282977fb2f4b17eb872d62f12b0be1531fcbec5dfcbd1f436be3b53",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "2147483647"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "2147483647"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-range-zero-max",
+    "query_sha256": "643fce7fb2f5ce2161f4a109e409aa015b87698be2533914ec765d8441a6fdd2",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "0"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "2147483647"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-overflow",
+    "query_sha256": "392922cc3f5d03aae2ae3602fa4243ae3181d69347337b094f90eef510772d9c",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Cannot parse range value: \"2147483648\""
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "dim-width-reversed",
+    "query_sha256": "23293d7c55a2ba811ffc5496e0f0fccfcba61bb894dd1323f4ddd10a2500f04c",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "between",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "720"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 0,
+          "value": "240"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-width-decimal-two-places",
+    "query_sha256": "b2ebfa7c28ee316dc39fd7f81743bbb1a28a802639ea75282abcf48e366c7e6f",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "form": "exact",
+        "kind": "width",
+        "lower": {
+          "inclusive": true,
+          "precision": 2,
+          "value": "240.50"
+        },
+        "unit": "css_px",
+        "upper": {
+          "inclusive": true,
+          "precision": 2,
+          "value": "240.50"
+        }
+      }
+    }
+  },
+  {
+    "id": "dim-reject-double-to",
+    "query_sha256": "475109711bbd1664144a54c71af6f20174a7a774f82c250284a48e9a0e433613",
+    "answer": {
+      "diagnostic": {
+        "line": null,
+        "message": "Expecting \"px\", got \"to\""
+      },
+      "kind": "rejected"
+    }
   }
 ]

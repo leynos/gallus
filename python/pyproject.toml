@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "gallus"
+version = "0.1.0"
+description = "A Python toolkit for testing responsive web layouts"
+requires-python = ">=3.12"
+license = "ISC"
+
+[tool.maturin]
+module-name = "gallus"
+manifest-path = "Cargo.toml"

@@ -1,0 +1,276 @@
+//! The Python `BrowserViewPool` resource scope.
+//!
+//! The pool owns the native `AgentBrowserAdapter`, resolves the executable and
+//! scratch root at its constructor boundary, and releases the interpreter
+//! during native work. Scratch-root lifecycle, path resolution and cancellation
+//! live in their own modules; this file owns the exported Python class and its
+//! resource-scope contract.
+
+use std::sync::Arc;
+
+use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
+use pyo3::{prelude::*, types::PyAny};
+
+use crate::{
+    CaseResult,
+    ConfigurationError,
+    Contract,
+    RunError,
+    Scenario,
+    UnsupportedFeature,
+    Viewport,
+    cancellation::{CheckOutcome, CheckRequest, interrupted, run_cancellable},
+    paths::{resolve_pool_paths, which_agent_browser},
+    scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
+};
+
+/// A resource scope for one synchronous browser worker.
+#[pyclass(name = "BrowserViewPool", module = "gallus")]
+pub struct BrowserViewPool {
+    adapter: Arc<AgentBrowserAdapter>,
+    scratch: ScratchRoot,
+    environment: Arc<dyn ScratchEnvironment>,
+    /// Set by `close`, so a later check fails instead of recreating scratch state.
+    is_closed: bool,
+}
+
+#[pymethods]
+impl BrowserViewPool {
+    /// Builds a pool for the Chromium backend and one worker.
+    // @codescene(disable:"Excess Number of Function Arguments") PyO3 supplies the
+    // implicit Python token; the keyword options are the documented public API.
+    #[new]
+    #[pyo3(signature = (engine = "chromium", workers = 1, executable_path = None, chrome_path = None, scratch_root = None))]
+    fn new(
+        py: Python<'_>,
+        engine: &str,
+        workers: u32,
+        executable_path: Option<String>,
+        chrome_path: Option<String>,
+        scratch_root: Option<String>,
+    ) -> PyResult<Self> {
+        if engine != "chromium" {
+            return Err(UnsupportedFeature::new_err(format!(
+                "engine {engine:?} is not implemented; only chromium is admitted"
+            )));
+        }
+        if workers != 1 {
+            return Err(UnsupportedFeature::new_err(format!(
+                "workers={workers} is not implemented; this slice admits one worker"
+            )));
+        }
+        let environment: Arc<dyn ScratchEnvironment> = Arc::new(SystemEnvironment);
+        let discovered = if executable_path.is_none() {
+            which_agent_browser(py)?
+        } else {
+            None
+        };
+        Self::construct(
+            environment,
+            SuppliedPaths {
+                executable: executable_path.or(discovered),
+                chrome: chrome_path,
+                scratch_root,
+            },
+        )
+        .map_err(ConfigurationError::new_err)
+    }
+
+    /// Enters the resource scope.
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> { slf }
+
+    /// Returns the scratch root this pool uses.
+    #[getter]
+    fn scratch_root(&self) -> String { self.scratch.path().display().to_string() }
+
+    /// Leaves the resource scope and removes an owned scratch root.
+    #[pyo3(signature = (_exception_type, _exception_value, _traceback))]
+    fn __exit__(
+        &mut self,
+        _exception_type: Option<&Bound<'_, PyAny>>,
+        _exception_value: Option<&Bound<'_, PyAny>>,
+        _traceback: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<bool> {
+        self.close()?;
+        Ok(false)
+    }
+
+    /// Removes an owned scratch root explicitly. The pool is closed even when
+    /// removal fails, so a half-removed root is never re-adopted; ownership
+    /// stays set so a caller can retry `close`.
+    fn close(&mut self) -> PyResult<()> {
+        self.is_closed = true;
+        self.scratch
+            .close(self.environment.as_ref())
+            .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
+    }
+
+    /// Checks one scenario against one contract at one viewport.
+    ///
+    /// Runs one case: launches browser processes, writes per-case directories,
+    /// and blocks until the best-effort case run (including cleanup and
+    /// recursive directory removal) completes; cleanup can start late or
+    /// overrun. A Python interrupt waits for the same shutdown path.
+    ///
+    /// # Returns
+    ///
+    /// The case result, including any later cleanup failure.
+    ///
+    /// # Errors
+    ///
+    /// Raises `RunError` for a closed pool, and `RunCancelled` with any partial
+    /// report when the wait is interrupted.
+    // @codescene(disable:"Excess Number of Function Arguments") PyO3 supplies the
+    // implicit Python token; scenario, contract and viewport are the public API.
+    #[pyo3(signature = (scenario, contract, viewport))]
+    fn check(
+        &self,
+        py: Python<'_>,
+        scenario: PyRef<'_, Scenario>,
+        contract: PyRef<'_, Contract>,
+        viewport: PyRef<'_, Viewport>,
+    ) -> PyResult<CaseResult> {
+        // A closed pool must not run a case: its scratch root is gone, and a
+        // fresh lease would recreate it as if the scope were still open.
+        if self.is_closed {
+            return Err(RunError::new_err("the pool is closed"));
+        }
+        let request = CheckRequest {
+            adapter: Arc::clone(&self.adapter),
+            scenario: scenario.inner.clone(),
+            contract: contract.inner.clone(),
+            viewport: viewport.inner,
+        };
+        match run_cancellable(py, request) {
+            CheckOutcome::Finished(result) => Ok(CaseResult { inner: result }),
+            CheckOutcome::Interrupted { signal, report } => Err(interrupted(py, signal, report)),
+        }
+    }
+}
+
+impl BrowserViewPool {
+    /// Builds one pool from resolved paths and an injected environment.
+    fn construct(
+        environment: Arc<dyn ScratchEnvironment>,
+        supplied: SuppliedPaths,
+    ) -> Result<Self, String> {
+        let paths = resolve_pool_paths(
+            supplied.executable,
+            supplied.chrome,
+            supplied.scratch_root,
+            || environment.current_dir(),
+        )?;
+        let scratch = ScratchRoot::create(paths.scratch_root, environment.as_ref())?;
+        let mut config = AgentBrowserConfig::new(paths.executable, scratch.path().to_path_buf());
+        if let Some(chrome) = paths.chrome {
+            config = config.with_chrome(chrome);
+        }
+        Ok(Self {
+            adapter: Arc::new(AgentBrowserAdapter::new(config)),
+            scratch,
+            environment,
+            is_closed: false,
+        })
+    }
+}
+
+/// The path options supplied to the pool constructor.
+struct SuppliedPaths {
+    executable: Option<String>,
+    chrome: Option<String>,
+    scratch_root: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for lazy working-directory resolution during pool construction.
+
+    use std::{
+        path::{Path, PathBuf},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    use super::{BrowserViewPool, SuppliedPaths};
+    use crate::scratch::ScratchEnvironment;
+
+    /// An environment whose working directory no longer exists.
+    struct MissingWorkingDirectory {
+        current_dir_called: AtomicBool,
+    }
+
+    impl MissingWorkingDirectory {
+        fn new() -> Self {
+            Self {
+                current_dir_called: AtomicBool::new(false),
+            }
+        }
+
+        fn current_dir_called(&self) -> bool { self.current_dir_called.load(Ordering::Relaxed) }
+    }
+
+    impl ScratchEnvironment for MissingWorkingDirectory {
+        fn current_dir(&self) -> Result<PathBuf, String> {
+            self.current_dir_called.store(true, Ordering::Relaxed);
+            Err("the working directory is gone".to_owned())
+        }
+
+        fn temp_dir(&self) -> PathBuf { PathBuf::from("/tmp") }
+
+        fn process_id(&self) -> u32 { 4242 }
+
+        fn claim_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
+
+        fn create_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
+
+        fn remove_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
+    }
+
+    #[test]
+    fn absolute_paths_construct_a_pool_without_the_working_directory() {
+        let environment = Arc::new(MissingWorkingDirectory::new());
+        let pool = BrowserViewPool::construct(
+            environment.clone(),
+            SuppliedPaths {
+                executable: Some("/tools/agent-browser".to_owned()),
+                chrome: Some("/browsers/chrome".to_owned()),
+                scratch_root: Some("/scratch/pool".to_owned()),
+            },
+        )
+        .expect("absolute paths must not require the working directory");
+        assert_eq!(
+            pool.scratch_root(),
+            "/scratch/pool",
+            "the absolute scratch root must be retained"
+        );
+        assert!(
+            !environment.current_dir_called(),
+            "absolute paths must not consult the working directory"
+        );
+    }
+
+    #[test]
+    fn a_relative_path_reports_a_missing_working_directory() {
+        let environment = Arc::new(MissingWorkingDirectory::new());
+        let Err(error) = BrowserViewPool::construct(
+            environment.clone(),
+            SuppliedPaths {
+                executable: Some("bin/agent-browser".to_owned()),
+                chrome: None,
+                scratch_root: None,
+            },
+        ) else {
+            panic!("a relative executable must need the working directory");
+        };
+        assert!(
+            error.contains("cannot resolve the working directory"),
+            "the missing working directory must be reported: {error}"
+        );
+        assert!(
+            environment.current_dir_called(),
+            "a relative path must consult the working directory"
+        );
+    }
+}

@@ -1,0 +1,5 @@
+---
+source: src/case/width_case.rs
+expression: render(&result)
+---
+status=failed reason=above_upper measured=Some(721) observed=Some((1280, 800, 1.0)) subordinate=[]
