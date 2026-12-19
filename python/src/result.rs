@@ -201,6 +201,6 @@ fn evidence_dict(
     dict.set_item("session", &evidence.session)?;
     dict.set_item("namespace", &evidence.namespace)?;
     dict.set_item("generation", evidence.generation)?;
-    dict.set_item("batch_exit", evidence.batch_exit)?;
+    dict.set_item("batch_outcome", evidence.batch.name())?;
     Ok(dict.unbind())
 }

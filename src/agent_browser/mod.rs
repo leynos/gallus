@@ -18,6 +18,7 @@ mod fs;
 mod lease;
 mod ownership;
 mod process;
+mod process_outcome;
 mod protocol;
 mod rows;
 mod termination;

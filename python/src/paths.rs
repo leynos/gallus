@@ -36,6 +36,34 @@ pub(crate) fn resolve_executable(
     Ok(absolutize_against(PathBuf::from(path), current_dir))
 }
 
+/// Resolves an optional caller-supplied root against `current_dir`.
+///
+/// # Parameters
+///
+/// - `given`: the optional root text supplied by the caller.
+/// - `current_dir`: the working directory captured at construction time.
+///
+/// # Returns
+///
+/// `Ok(None)` when no root was supplied, or the absolute root otherwise.
+///
+/// # Errors
+///
+/// Returns a configuration message when a supplied root is empty; an empty
+/// root must not silently resolve to the working directory.
+pub(crate) fn resolve_scratch_root(
+    given: Option<String>,
+    current_dir: &Path,
+) -> Result<Option<PathBuf>, &'static str> {
+    let Some(text) = given else {
+        return Ok(None);
+    };
+    if text.is_empty() {
+        return Err("the scratch root is empty");
+    }
+    Ok(Some(absolutize_against(PathBuf::from(text), current_dir)))
+}
+
 /// Returns `path` as an absolute path resolved against `current_dir`.
 pub(crate) fn absolutize_against(path: PathBuf, current_dir: &Path) -> PathBuf {
     if path.is_absolute() {
@@ -51,7 +79,7 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
-    use super::{absolutize_against, resolve_executable};
+    use super::{absolutize_against, resolve_executable, resolve_scratch_root};
 
     #[test]
     fn an_absolute_path_is_returned_unchanged() {
@@ -67,6 +95,48 @@ mod tests {
             resolved,
             PathBuf::from("/work/bin/agent-browser"),
             "a relative path resolves against the supplied working directory"
+        );
+    }
+
+    #[test]
+    fn a_supplied_scratch_root_is_resolved_against_the_construction_directory() {
+        let resolved = resolve_scratch_root(Some("scratch".to_owned()), Path::new("/work"))
+            .expect("a non-empty root should resolve");
+        assert_eq!(
+            resolved,
+            Some(PathBuf::from("/work/scratch")),
+            "a relative scratch root must be fixed at construction time"
+        );
+    }
+
+    #[test]
+    fn an_absolute_scratch_root_is_returned_unchanged() {
+        let resolved = resolve_scratch_root(Some("/scratch".to_owned()), Path::new("/work"))
+            .expect("an absolute root should resolve");
+        assert_eq!(
+            resolved,
+            Some(PathBuf::from("/scratch")),
+            "an absolute scratch root must not be rebased"
+        );
+    }
+
+    #[test]
+    fn an_absent_scratch_root_requests_a_generated_root() {
+        let resolved =
+            resolve_scratch_root(None, Path::new("/work")).expect("no supplied root is valid");
+        assert_eq!(
+            resolved, None,
+            "no scratch root must leave ownership to the pool"
+        );
+    }
+
+    #[test]
+    fn an_empty_scratch_root_is_rejected_rather_than_using_the_working_directory() {
+        let error = resolve_scratch_root(Some(String::new()), Path::new("/work"))
+            .expect_err("an empty scratch root must not resolve to the working directory");
+        assert!(
+            error.contains("empty"),
+            "the empty-root error must be named: {error}"
         );
     }
 

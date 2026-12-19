@@ -38,13 +38,18 @@ pub(crate) fn validate_object_name(name: &str, line: u32, span: Span) -> Result<
 }
 
 /// Reports whether `name` is an ordinary identifier.
+///
+/// Galen's grammar accepts only ASCII letters, digits, `.`, `-` and `_`, so
+/// Unicode letters such as `café` must be rejected with a located error rather
+/// than compiled into a contract Galen would refuse.
 fn is_object_name(name: &str) -> bool {
     let mut characters = name.chars();
     let Some(first) = characters.next() else {
         return false;
     };
-    (first.is_alphabetic() || first == '_')
-        && characters.all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
+    (first.is_ascii_alphabetic() || first == '_')
+        && characters
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 /// Reports whether `name` is Galen's indexed-object wildcard form.

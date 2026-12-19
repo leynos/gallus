@@ -99,9 +99,7 @@ width-extension: width-tools width-agent-browser ## Build the local Python exten
 	  }; \
 	  $(UV) venv --python $(PYTHON_VERSION) "$(PYTHON_VENV)"; \
 	fi
-	@if [ ! -x "$(MATURIN)" ]; then \
-	  $(UV) pip install --python "$(PYTHON_VENV)/bin/python" -r $(PYTHON_DEV_DEPS); \
-	fi
+	@$(UV) pip install --python "$(PYTHON_VENV)/bin/python" -r $(PYTHON_DEV_DEPS)
 	CARGO_TARGET_DIR="$(abspath $(PYTHON_TARGET))" VIRTUAL_ENV="$(abspath $(PYTHON_VENV))" "$(MATURIN)" develop --manifest-path python/Cargo.toml
 
 width-python: width-extension ## Run the Python width checks

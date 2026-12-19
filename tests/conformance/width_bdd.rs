@@ -7,6 +7,7 @@
 
 use gallus::{
     case::{
+        BatchOutcome,
         CaseReason,
         CaseRequest,
         CaseResult,
@@ -123,7 +124,7 @@ fn measurement(width: i64) -> Measurement {
             session: "gallus-bdd".to_owned(),
             namespace: "gallus-bdd".to_owned(),
             generation: 1,
-            batch_exit: Some(0),
+            batch: BatchOutcome::Completed,
         },
     }
 }

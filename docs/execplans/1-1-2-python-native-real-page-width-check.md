@@ -875,6 +875,36 @@ and evidence before declaring completion.
   `make verify-width` (14 verified, 0 errors), and `make width-python` (16
   tests).
 
+- [x] 2026-12-18 UTC. Closed the fifth CodeRabbit review round on top of
+  `6a6a033`. Relative `scratch_root` values are resolved against the
+  construction-time working directory while an empty value stays rejected;
+  `SystemEnvironment::remove_root` treats a missing parent as an
+  already-removed owned root with fake- and production-environment coverage.
+  Missing reference evidence now exits through `SystemExit` with
+  `make width-reference` guidance, and `width-extension` installs
+  `PYTHON_DEV_DEPS` whenever it prepares the virtual environment. Process wait
+  and drain outcomes are classified in `process_outcome.rs`: a clean teardown
+  after a batch timeout stays a timeout, an unconfirmed teardown is a transport
+  failure, and wait errors retain drain teardown details. The domain evaluator
+  records selection metadata before geometry admission and owns zero-count
+  consistency classification through raw `ZeroCountProbe` facts;
+  `SessionEvidence` now carries a domain `BatchOutcome` instead of a raw
+  process exit code. Object names must be ASCII to match Galen's object-name
+  grammar, and the Python crate drops PyO3's deprecated `extension-module`
+  feature so its unit tests link libpython while maturin sets
+  `PYO3_BUILD_EXTENSION_MODULE`. Test assertions carry diagnostic messages, and
+  the docs record these contracts. Final-tree gates pass: `make check-fmt`,
+  `make typecheck`, `make lint`, `make test` (291 passed, 16 skipped, one
+  doctest), `make test-ui` (no compile-time targets),
+  `make test-workflow-contracts`, `make test-scripts` (49 tests),
+  `make markdownlint` (including spelling), `make nixie`,
+  `cargo test --manifest-path python/Cargo.toml --lib` (15 tests),
+  `make oracle-build`, `make width-adapter` (6 live tests),
+  `make width-correspondence` (Python and Selenium agree; the 722-pixel
+  perturbation is rejected with two mismatches), `make width-browser`,
+  `make verify-width` (14 verified, 0 errors), and `make width-python` (18
+  tests).
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -1041,7 +1071,7 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: make the final 2026-12-18 fourth-round repair commit without
+Next action: make the final 2026-12-18 fifth-round repair commit without
 `[skip ci]`, push over SSH, post the thread and pre-merge reconciliation
 replies, request a fresh CodeRabbit review through `comenq`, and merge PR #18
 once CI and review reach equilibrium.

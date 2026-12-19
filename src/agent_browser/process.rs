@@ -23,6 +23,7 @@ use std::{
 
 use wait_timeout::ChildExt;
 
+use super::process_outcome::{Collection, WaitOutcome, resolve, termination_failure};
 use crate::case::MeasurementFailure;
 
 /// The byte cap for each standard stream.
@@ -66,39 +67,6 @@ pub(crate) trait ProcessRunner: Send + Sync {
 
 /// The production runner.
 pub(crate) struct SystemRunner;
-
-/// The outcome of waiting for the child to exit.
-struct WaitOutcome {
-    status: Option<i32>,
-    is_timed_out: bool,
-    wait_error: Option<String>,
-}
-
-impl WaitOutcome {
-    /// Classifies the wait result.
-    fn classify(wait: std::io::Result<Option<std::process::ExitStatus>>) -> Self {
-        match wait {
-            Ok(Some(status)) => Self {
-                status: status.code(),
-                is_timed_out: false,
-                wait_error: None,
-            },
-            Ok(None) => Self {
-                status: None,
-                is_timed_out: true,
-                wait_error: None,
-            },
-            Err(error) => Self {
-                status: None,
-                is_timed_out: false,
-                wait_error: Some(error.to_string()),
-            },
-        }
-    }
-
-    /// Whether the child must be terminated before its streams are read.
-    const fn is_unsettled(&self) -> bool { self.is_timed_out || self.wait_error.is_some() }
-}
 
 /// Builds the child command with its environment and, on Unix, its own group.
 fn build_command(spec: &ProcessSpec) -> Command {
@@ -160,31 +128,13 @@ impl ProcessRunner for SystemRunner {
         if wait.is_unsettled()
             && let Err(cleanup) = terminate(&mut child, deadline)
         {
-            return Err(MeasurementFailure::Transport(format!(
-                "cannot terminate the measurement process: {cleanup}"
-            )));
+            return Err(termination_failure(&wait, &cleanup));
         }
         // The drain shares the absolute deadline. A timed-out child was killed,
-        // so its output is irrelevant and a drain that could not finish is not
-        // an additional failure: the timeout is reported with precedence, which
-        // is why the drain needs no grace past the deadline.
+        // so its output is irrelevant, but a teardown failure that leaves
+        // termination unconfirmed must still outrank the timeout.
         let collected = collect(&receiver, &mut child, deadline);
-        if let Some(detail) = wait.wait_error {
-            return Err(MeasurementFailure::Transport(format!(
-                "cannot wait for the measurement process: {detail}"
-            )));
-        }
-        if wait.is_timed_out {
-            return Err(MeasurementFailure::Timeout {
-                phase: "batch".to_owned(),
-            });
-        }
-        let (stdout, is_truncated) = collected?;
-        Ok(ProcessOutput {
-            status: wait.status,
-            stdout,
-            is_truncated,
-        })
+        resolve(wait, collected)
     }
 }
 
@@ -288,7 +238,7 @@ fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
     absolute: Instant,
-) -> Result<(Vec<u8>, bool), MeasurementFailure> {
+) -> Collection {
     // The drain is capped by a short post-exit grace but never past the run's
     // absolute deadline, so neither a lingering descendant nor a timed-out
     // close can keep the reader open beyond the run budget.
@@ -301,19 +251,17 @@ fn collect(
             Ok((false, bytes, truncated)) => stdout = Some((bytes, truncated)),
             Ok((true, _bytes, truncated)) => stderr_truncated = truncated,
             Err(_) => {
-                let detail = match terminate(child, deadline) {
-                    Ok(()) => "the measurement process left its output streams open".to_owned(),
-                    Err(error) => format!(
-                        "the measurement process left its output streams open; teardown failed: \
-                         {error}"
-                    ),
+                return Collection::Open {
+                    teardown: terminate(child, deadline),
                 };
-                return Err(MeasurementFailure::Transport(detail));
             }
         }
     }
     let (stdout_bytes, stdout_truncated) = stdout.unwrap_or((Vec::new(), true));
-    Ok((stdout_bytes, stdout_truncated || stderr_truncated))
+    Collection::Complete {
+        stdout: stdout_bytes,
+        is_truncated: stdout_truncated || stderr_truncated,
+    }
 }
 
 fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {

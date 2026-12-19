@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from conftest import AGENT_BROWSER, CHROME, SCRATCH, SOURCE
-from gallus import BrowserViewPool, RunError
+from gallus import BrowserViewPool, ConfigurationError, RunError
 from interrupt_support import CHILD, hanging_server, surviving_processes
 
 COLLISION_CHILD = """\
@@ -125,6 +125,43 @@ def test_scope_exit_retains_a_caller_supplied_scratch_root(tmp_path: Path) -> No
     ):
         pass
     assert tmp_path.exists(), "the caller-supplied scratch root must be retained"
+
+
+def test_a_relative_scratch_root_is_resolved_at_construction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative scratch root must not follow the subprocess working directory."""
+    monkeypatch.chdir(tmp_path)
+    expected = Path.cwd() / "relative-scratch"
+    with BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=AGENT_BROWSER,
+        chrome_path=CHROME,
+        scratch_root="relative-scratch",
+    ) as pool:
+        assert Path(pool.scratch_root) == expected, (
+            "the relative scratch root must resolve against the construction"
+            f" directory; expected {str(expected)!r}, got {pool.scratch_root!r}"
+        )
+        assert expected.is_dir(), (
+            f"the resolved relative scratch root must be created: {expected}"
+        )
+
+
+def test_an_empty_scratch_root_is_rejected_before_startup() -> None:
+    """An empty scratch root must not resolve to the working directory."""
+    with pytest.raises(ConfigurationError) as raised:
+        BrowserViewPool(
+            engine="chromium",
+            workers=1,
+            executable_path=AGENT_BROWSER,
+            chrome_path=CHROME,
+            scratch_root="",
+        )
+    assert "empty" in str(raised.value), (
+        f"the empty scratch-root error must explain the rejection: {raised.value}"
+    )
 
 
 def test_an_interrupted_readiness_wait_raises_run_cancelled() -> None:

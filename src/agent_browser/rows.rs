@@ -18,6 +18,7 @@ use crate::case::{
     RawRect,
     SessionEvidence,
     StorageSentinel,
+    ZeroCountProbe,
 };
 
 pub(super) const fn failure_outcome(failure: MeasurementFailure) -> MeasurementOutcome {
@@ -88,15 +89,8 @@ pub(super) fn measurement_from_rows(
     };
     let count = selection_count(rows)?;
     if count == 0 && is_object_probe(rows, failed) {
-        if zero_count_conflicts_with_evidence(rows)? {
-            return Ok(zero_count_measurement(
-                ObjectMeasurement::InconsistentZeroCount,
-                observed_viewport,
-                evidence,
-            ));
-        }
         return Ok(zero_count_measurement(
-            ObjectMeasurement::Absent,
+            zero_count_probe(rows)?,
             observed_viewport,
             evidence,
         ));
@@ -112,21 +106,26 @@ pub(super) fn measurement_from_rows(
     )))
 }
 
-/// Reports whether a zero selection count conflicts with earlier object evidence.
+/// Builds the raw facts for a zero-count probe failure.
 ///
-/// A successful box probe or a successful `is visible` returning `true` proves
-/// an object was observed, so the zero count cannot be reported as absence. A
-/// malformed visibility value is a protocol failure rather than absence.
-fn zero_count_conflicts_with_evidence(rows: &[Row]) -> Result<bool, MeasurementFailure> {
-    if rows.get(7).is_some_and(Row::is_success) {
-        return Ok(true);
-    }
-    let Some(visible) = rows.get(6).filter(|row| row.is_success()) else {
-        return Ok(false);
+/// The domain evaluator decides whether the facts mean absence or inconsistent
+/// evidence. A malformed visibility value is still a protocol failure, even if
+/// a successful box probe already establishes the conflict.
+fn zero_count_probe(rows: &[Row]) -> Result<ZeroCountProbe, MeasurementFailure> {
+    let selection_count = selection_count(rows)?;
+    let visibility = match rows.get(6).filter(|row| row.is_success()) {
+        Some(row) => Some(
+            row.boolean("visible")
+                .map_err(|error| protocol_failure(&error))?,
+        ),
+        None => None,
     };
-    visible
-        .boolean("visible")
-        .map_err(|error| protocol_failure(&error))
+    let box_probe_succeeded = rows.get(7).is_some_and(Row::is_success);
+    Ok(ZeroCountProbe {
+        selection_count,
+        visibility,
+        box_probe_succeeded,
+    })
 }
 
 fn complete_measurement_with_evidence(
@@ -194,13 +193,13 @@ fn is_object_probe(rows: &[Row], index: usize) -> bool {
 }
 
 const fn zero_count_measurement(
-    object: ObjectMeasurement,
+    probe: ZeroCountProbe,
     observed_viewport: ObservedViewport,
     evidence: SessionEvidence,
 ) -> Measurement {
     Measurement {
         observed_viewport,
-        object,
+        object: ObjectMeasurement::ZeroCount(probe),
         storage_sentinel: StorageSentinel(None),
         evidence,
     }

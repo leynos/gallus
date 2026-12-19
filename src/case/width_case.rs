@@ -19,7 +19,15 @@ use super::{
     Selector,
     Url,
     Viewport,
-    width_case_support::{CENTRAL, measurement, observed_object, outcome, run, run_with},
+    width_case_support::{
+        CENTRAL,
+        measurement,
+        observed_object,
+        outcome,
+        run,
+        run_with,
+        zero_count,
+    },
 };
 use crate::{contract::Contract, width::WidthRange};
 
@@ -73,7 +81,7 @@ fn the_central_witnesses_classify_exactly(
 #[test]
 fn an_absent_object_is_a_failed_measurement() {
     let mut value = measurement(720, 1.0);
-    value.object = ObjectMeasurement::Absent;
+    value.object = ObjectMeasurement::ZeroCount(zero_count(0, Some(false), false));
     let result = run(value);
     assert_eq!(
         result.status(),

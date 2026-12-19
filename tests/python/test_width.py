@@ -182,8 +182,14 @@ def test_a_concurrent_call_is_rejected_as_busy(urls, contract) -> None:
         assert not thread.is_alive(), "the holder thread must finish"
         holder_result = outcome.get("holder")
         assert holder_result is not None, "the holder case must complete"
-        assert holder_result.status == "error"
-        assert holder_result.reason == "readiness"
+        assert holder_result.status == "error", (
+            "the holder must report an error, got "
+            f"{holder_result.status!r} with reason {holder_result.reason!r}"
+        )
+        assert holder_result.reason == "readiness", (
+            "the holder must report readiness, got "
+            f"{holder_result.reason!r} with status {holder_result.status!r}"
+        )
         assert saw_busy, (
             "a concurrent call must be rejected as busy while one is in flight"
         )

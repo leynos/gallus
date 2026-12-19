@@ -9,7 +9,7 @@ use super::{
     CaseStatus,
     ObjectMeasurement,
     RawRect,
-    width_case_support::{measurement, observed_object, outcome, run, run_with},
+    width_case_support::{measurement, observed_object, outcome, run, run_with, zero_count},
 };
 
 fn raw_rect(width: f64) -> RawRect {
@@ -35,6 +35,19 @@ fn a_transformed_object_is_inconclusive() {
         result.reason().name(),
         "capability",
         "the transform must be reported as unavailable geometry"
+    );
+    assert_eq!(
+        result.selection_count(),
+        1,
+        "a rejected transform must retain the matched selection count"
+    );
+    assert!(
+        result.present(),
+        "a rejected transform must retain presence"
+    );
+    assert!(
+        result.displayed(),
+        "a rejected transform must retain the displayed state"
     );
 }
 
@@ -74,6 +87,19 @@ fn an_unstable_frame_sequence_is_inconclusive() {
         result.reason().name(),
         "unstable_geometry",
         "the frame instability must be named"
+    );
+    assert_eq!(
+        result.selection_count(),
+        1,
+        "unstable geometry must retain the matched selection count"
+    );
+    assert!(
+        result.present(),
+        "unstable geometry must retain object presence"
+    );
+    assert!(
+        result.displayed(),
+        "unstable geometry must retain the displayed state"
     );
 }
 
@@ -160,12 +186,25 @@ fn a_fractional_width_keeps_its_raw_evidence() {
         Some(720.5),
         "the raw subpixel width must be retained"
     );
+    assert_eq!(
+        result.selection_count(),
+        1,
+        "a fractional width must retain the matched selection count"
+    );
+    assert!(
+        result.present(),
+        "a fractional width must retain object presence"
+    );
+    assert!(
+        result.displayed(),
+        "a fractional width must retain the displayed state"
+    );
 }
 
 #[test]
 fn an_inconsistent_zero_count_measurement_is_unstable() {
     let mut value = measurement(720, 1.0);
-    value.object = ObjectMeasurement::InconsistentZeroCount;
+    value.object = ObjectMeasurement::ZeroCount(zero_count(0, Some(true), false));
     let result = run(value);
     assert_eq!(
         result.status(),
@@ -176,6 +215,57 @@ fn an_inconsistent_zero_count_measurement_is_unstable() {
         result.reason().name(),
         "unstable",
         "the conflicting zero-count evidence must be named unstable"
+    );
+}
+
+#[test]
+fn a_zero_count_with_a_successful_box_probe_is_unstable_without_visibility() {
+    let mut value = measurement(720, 1.0);
+    value.object = ObjectMeasurement::ZeroCount(zero_count(0, None, true));
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a successful box probe conflicts with a zero count"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "unstable",
+        "a box probe with a zero count must be named unstable"
+    );
+}
+
+#[test]
+fn a_zero_count_with_failed_probes_is_absence() {
+    let mut value = measurement(720, 1.0);
+    value.object = ObjectMeasurement::ZeroCount(zero_count(0, None, false));
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Failed,
+        "a zero count with no positive object evidence is absence"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "absent",
+        "absence must keep the absent reason"
+    );
+}
+
+#[test]
+fn a_nonzero_selection_count_in_a_zero_count_probe_is_inconclusive() {
+    let mut value = measurement(720, 1.0);
+    value.object = ObjectMeasurement::ZeroCount(zero_count(2, Some(false), false));
+    let result = run(value);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Inconclusive,
+        "a nonzero count in a zero-count probe cannot witness a verdict"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "ambiguous_selection",
+        "the probe count must be reported as an ambiguous selection"
     );
 }
 

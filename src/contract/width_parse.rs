@@ -309,6 +309,12 @@ fn multiple_assertions_are_not_recovered_partially() {
     5,
     "syntax"
 )]
+#[case("@objects\n    café css #checkout\n", 2, "syntax")]
+#[case(
+    "@objects\n    checkout css #checkout\n\n= Checkout =\n    café:\n        width 0 px\n",
+    5,
+    "syntax"
+)]
 fn malformed_object_names_are_syntax_errors(
     #[case] source: &str,
     #[case] line: u32,

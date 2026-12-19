@@ -10,7 +10,7 @@ use std::{ffi::OsString, path::PathBuf, sync::atomic::Ordering};
 use cap_std::{ambient_authority, fs::Dir};
 
 use super::{AgentBrowserAdapter, ownership::CaseOwnership};
-use crate::case::{MeasurementFailure, SessionEvidence};
+use crate::case::{BatchOutcome, MeasurementFailure, SessionEvidence};
 
 /// The owned identities of one case.
 #[derive(Debug)]
@@ -32,7 +32,7 @@ impl Lease {
             session: self.session.clone(),
             namespace: self.namespace.clone(),
             generation: self.generation,
-            batch_exit,
+            batch: batch_outcome(batch_exit),
         }
     }
 
@@ -238,6 +238,18 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
     ]
 }
 
+/// Classifies the batch process exit status into a domain outcome.
+///
+/// The adapter owns this translation so raw process exit codes stay at the
+/// process boundary.
+const fn batch_outcome(exit_code: Option<i32>) -> BatchOutcome {
+    match exit_code {
+        Some(0) => BatchOutcome::Completed,
+        Some(_) => BatchOutcome::Failed,
+        None => BatchOutcome::Unobserved,
+    }
+}
+
 /// Returns `root` as an absolute path, resolved against the working directory.
 ///
 /// The child inherits the case home as `HOME`, and the runner sets the case
@@ -299,4 +311,30 @@ pub(super) fn open_shared_root(path: &std::path::Path) -> Result<Dir, Measuremen
     Dir::open_ambient_dir(path, ambient_authority()).map_err(|error| {
         MeasurementFailure::Unavailable(format!("cannot open {}: {error}", path.display()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for adapter exit-status classification.
+
+    use rstest::rstest;
+
+    use super::batch_outcome;
+    use crate::case::BatchOutcome;
+
+    #[rstest]
+    #[case(Some(0), BatchOutcome::Completed)]
+    #[case(Some(1), BatchOutcome::Failed)]
+    #[case(Some(7), BatchOutcome::Failed)]
+    #[case(None, BatchOutcome::Unobserved)]
+    fn a_process_exit_code_maps_to_a_batch_outcome(
+        #[case] exit_code: Option<i32>,
+        #[case] expected: BatchOutcome,
+    ) {
+        assert_eq!(
+            batch_outcome(exit_code),
+            expected,
+            "exit code {exit_code:?} must map to {expected:?}"
+        );
+    }
 }

@@ -2,6 +2,7 @@
 
 use crate::{
     case::{
+        BatchOutcome,
         CaseRequest,
         CaseResult,
         Dpr,
@@ -18,6 +19,7 @@ use crate::{
         StorageSentinel,
         Url,
         Viewport,
+        ZeroCountProbe,
         check,
     },
     contract::Contract,
@@ -98,7 +100,7 @@ pub(super) fn measurement(width: i64, dpr: f64) -> Measurement {
             session: "gallus-test".to_owned(),
             namespace: "gallus-test".to_owned(),
             generation: 1,
-            batch_exit: Some(0),
+            batch: BatchOutcome::Completed,
         },
     }
 }
@@ -106,9 +108,21 @@ pub(super) fn measurement(width: i64, dpr: f64) -> Measurement {
 pub(super) fn observed_object(measurement: &mut Measurement) -> &mut ObservedObject {
     match &mut measurement.object {
         ObjectMeasurement::Observed(object) => object,
-        ObjectMeasurement::Absent | ObjectMeasurement::InconsistentZeroCount => {
+        ObjectMeasurement::ZeroCount(_) => {
             panic!("the test measurement should be observed")
         }
+    }
+}
+
+pub(super) fn zero_count(
+    selection_count: u64,
+    visibility: Option<bool>,
+    has_box_probe: bool,
+) -> ZeroCountProbe {
+    ZeroCountProbe {
+        selection_count,
+        visibility,
+        box_probe_succeeded: has_box_probe,
     }
 }
 

@@ -354,9 +354,12 @@ browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 `scratch.rs` owns scratch-root ownership through the injectable
 `ScratchEnvironment` seam, `paths.rs` resolves executable paths against the
 supplied working directory, and `cancellation.rs` owns worker polling and
-exception mapping. `cargo test --manifest-path python/Cargo.toml --lib` runs
-the scratch-root and path-resolution unit tests using the fake environment and
-working directory.
+exception mapping. The `pyo3` dependency omits the deprecated
+`extension-module` Cargo feature: maturin 1.16 sets
+`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+`cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
+test binary can run the scratch-root and path-resolution unit tests using the
+fake environment and working directory.
 
 The Python development dependencies are pinned in
 `python/requirements-dev.txt`: maturin 1.16.0, pytest 9.2.0 and

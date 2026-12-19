@@ -14,7 +14,7 @@ from serve_width_fixtures import create_server, fixture_urls, is_fixture_name
 
 @pytest.mark.parametrize("name", ["control.html", "seeded.html", "a-b_c.html"])
 def test_is_fixture_name_accepts_plain_names(name: str) -> None:
-    assert is_fixture_name(name)
+    assert is_fixture_name(name), f"plain fixture name {name!r} must be accepted"
 
 
 @pytest.mark.parametrize(
@@ -22,7 +22,7 @@ def test_is_fixture_name_accepts_plain_names(name: str) -> None:
     ["", "/", "../manifest.json", "sub/control.html", "..", "control..html"],
 )
 def test_is_fixture_name_rejects_empty_slash_and_dotdot(name: str) -> None:
-    assert not is_fixture_name(name)
+    assert not is_fixture_name(name), f"invalid fixture name {name!r} must be rejected"
 
 
 @pytest.fixture
@@ -55,8 +55,10 @@ def request(host: str, port: int, path: str) -> tuple[int, bytes]:
 def test_server_serves_a_named_fixture(served_fixture: tuple[str, int]) -> None:
     host, port = served_fixture
     status, body = request(host, port, "/control.html")
-    assert status == 200
-    assert body == b"<html>ok</html>"
+    assert status == 200, f"a named fixture must return 200, got {status}"
+    assert body == b"<html>ok</html>", (
+        f"the served fixture body must match, got {body!r}"
+    )
 
 
 @pytest.mark.parametrize("path", ["/", "/../manifest.json", "/sub/control.html"])
@@ -65,7 +67,7 @@ def test_server_returns_404_for_invalid_paths(
 ) -> None:
     host, port = served_fixture
     status, _ = request(host, port, path)
-    assert status == 404
+    assert status == 404, f"invalid fixture path {path!r} must return 404, got {status}"
 
 
 def test_server_returns_404_for_a_missing_fixture(
@@ -73,7 +75,9 @@ def test_server_returns_404_for_a_missing_fixture(
 ) -> None:
     host, port = served_fixture
     status, _ = request(host, port, "/missing.html")
-    assert status == 404
+    assert status == 404, (
+        f"a missing fixture path must return 404, got {status}"
+    )
 
 
 def test_fixture_urls_cover_every_named_fixture(tmp_path: Path) -> None:
@@ -82,5 +86,9 @@ def test_fixture_urls_cover_every_named_fixture(tmp_path: Path) -> None:
         urls = fixture_urls(server)
     finally:
         server.server_close()
-    assert set(urls) == {"control", "seeded", "sentinel", "ambiguous"}
-    assert all(url.startswith("http://127.0.0.1:") for url in urls.values())
+    assert set(urls) == {"control", "seeded", "sentinel", "ambiguous"}, (
+        f"the fixture URLs must cover every named fixture, got {sorted(urls)!r}"
+    )
+    assert all(url.startswith("http://127.0.0.1:") for url in urls.values()), (
+        f"every fixture URL must point at loopback HTTP, got {urls!r}"
+    )

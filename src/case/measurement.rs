@@ -55,17 +55,30 @@ pub struct RawRect {
     pub height: f64,
 }
 
+/// Raw facts from a probe pass whose selection count was zero and whose later
+/// object probe failed.
+///
+/// The adapter reports these facts without deciding whether they mean absence
+/// or inconsistent evidence; that policy belongs to the domain evaluator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZeroCountProbe {
+    /// The observed selection count.
+    pub selection_count: u64,
+    /// The successful `is visible` value, or `None` when that probe failed.
+    pub visibility: Option<bool>,
+    /// Whether the first `get box` probe succeeded.
+    pub box_probe_succeeded: bool,
+}
+
 /// The raw object evidence from one read-only probe pass.
 ///
 /// The adapter reports what it observed without applying measurement policy:
 /// the domain evaluator decides whether the raw evidence is admissible.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObjectMeasurement {
-    /// No matching element: the object probes failed with a zero count.
-    Absent,
-    /// A zero selection count conflicted with a successful object probe before
-    /// a later probe failed.
-    InconsistentZeroCount,
+    /// The selection count was zero and a later object probe failed; the raw
+    /// facts let the domain decide between absence and inconsistent evidence.
+    ZeroCount(ZeroCountProbe),
     /// Every probe succeeded; the fields are raw evidence for the domain policy.
     Observed(ObservedObject),
 }
@@ -91,6 +104,36 @@ pub struct ObservedObject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageSentinel(pub Option<String>);
 
+/// Whether the batch process completed and with what outcome.
+///
+/// The adapter classifies its raw process exit status into this domain outcome
+/// at the port boundary; raw exit codes remain adapter telemetry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchOutcome {
+    /// The batch exited with a zero status.
+    Completed,
+    /// The batch exited with a non-zero status.
+    Failed,
+    /// The batch did not report an exit status.
+    Unobserved,
+}
+
+impl BatchOutcome {
+    /// Returns a stable name for diagnostics and the Python boundary.
+    ///
+    /// # Returns
+    ///
+    /// The stable snake-case outcome name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Unobserved => "unobserved",
+        }
+    }
+}
+
 /// The owned session that produced a measurement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEvidence {
@@ -100,8 +143,8 @@ pub struct SessionEvidence {
     pub namespace: String,
     /// The adapter's lease generation.
     pub generation: u64,
-    /// The batch process exit code when one was observed.
-    pub batch_exit: Option<i32>,
+    /// The domain-level outcome of the batch process.
+    pub batch: BatchOutcome,
 }
 
 /// Valid evidence from a measurement pass.
@@ -118,6 +161,10 @@ pub struct Measurement {
 }
 
 /// Why a measurement produced no valid evidence.
+///
+/// These are domain execution-failure categories, not adapter implementation
+/// terms: the adapter maps its native errors into them at the port boundary so
+/// the case result and Python exceptions share one stable contract.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MeasurementFailure {
     /// Another case already holds the adapter.

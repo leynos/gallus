@@ -17,6 +17,7 @@ use super::{
     RawRect,
     Rect,
     Viewport,
+    ZeroCountProbe,
     outcome::{base_result, outcome_case},
 };
 use crate::width::{CssPixels, WidthVerdict};
@@ -40,20 +41,49 @@ pub(super) fn evaluate(request: &CaseRequest<'_>, measurement: &Measurement) -> 
         .storage_sentinel
         .clone_from(&measurement.storage_sentinel.0);
     match &measurement.object {
-        ObjectMeasurement::Absent => {
-            evaluate_absent(request, measurement.observed_viewport, result)
+        ObjectMeasurement::ZeroCount(probe) => {
+            evaluate_zero_count(request, measurement.observed_viewport, probe, result)
         }
-        ObjectMeasurement::InconsistentZeroCount => finish(
+        ObjectMeasurement::Observed(object) => {
+            evaluate_observed(request, measurement.observed_viewport, object, result)
+        }
+    }
+}
+
+fn evaluate_zero_count(
+    request: &CaseRequest<'_>,
+    observed_viewport: ObservedViewport,
+    probe: &ZeroCountProbe,
+    result: CaseResult,
+) -> CaseResult {
+    if probe.selection_count != 0 {
+        return finish(
+            result,
+            CaseStatus::Inconclusive,
+            CaseReason::Selection {
+                count: probe.selection_count,
+            },
+        );
+    }
+    if zero_count_conflicts_with_evidence(probe) {
+        return finish(
             result,
             CaseStatus::Inconclusive,
             CaseReason::Unstable(
                 "the selection count is zero while an object probe reported evidence".to_owned(),
             ),
-        ),
-        ObjectMeasurement::Observed(object) => {
-            evaluate_observed(request, measurement.observed_viewport, object, result)
-        }
+        );
     }
+    evaluate_absent(request, observed_viewport, result)
+}
+
+/// Reports whether a zero selection count conflicts with object evidence.
+///
+/// A successful box probe or a successful visibility probe reporting `true`
+/// proves an object was observed, so the zero count cannot be reported as
+/// absence. A failed visibility probe contributes no evidence either way.
+fn zero_count_conflicts_with_evidence(probe: &ZeroCountProbe) -> bool {
+    probe.box_probe_succeeded || probe.visibility == Some(true)
 }
 
 fn evaluate_absent(
@@ -82,6 +112,11 @@ fn evaluate_observed(
     object: &ObservedObject,
     mut result: CaseResult,
 ) -> CaseResult {
+    // Record the observed selection metadata before admission so a rejected
+    // geometry, transform or unstable evidence still reports what was matched.
+    result.selection_count = object.selection_count;
+    result.present = object.selection_count > 0;
+    result.displayed = object.displayed;
     let admitted = match admit_object(object, observed_viewport) {
         Ok(admitted) => admitted,
         Err(reason) => {
@@ -96,9 +131,6 @@ fn evaluate_observed(
     };
     result.raw_width = Some(admitted.raw.width);
     result.observed_rect = Some(admitted.rect);
-    result.selection_count = object.selection_count;
-    result.present = true;
-    result.displayed = object.displayed;
     if let Err((reason, status)) = epoch_matches(request.viewport, observed_viewport) {
         return finish(result, status, reason);
     }

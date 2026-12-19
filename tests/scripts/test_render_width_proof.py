@@ -16,7 +16,9 @@ MARKER = "#[cfg(test)]"
 
 def test_production_half_strips_module_docs_and_returns_production() -> None:
     source = "//! docs\npub const X: u32 = 1;\n#[cfg(test)]\nmod tests {}\n"
-    assert production_half(source) == "pub const X: u32 = 1;"
+    assert production_half(source) == "pub const X: u32 = 1;", (
+        "the production half must drop module docs and tests"
+    )
 
 
 @pytest.mark.parametrize(
@@ -45,5 +47,7 @@ def test_attach_specs_rejects_a_duplicated_signature() -> None:
 def test_attach_specs_renders_the_production_kernel() -> None:
     source = (DEFAULT_REPO_ROOT / "src/width.rs").read_text(encoding="utf-8")
     rendered = attach_specs(production_half(source))
-    assert "ensures" in rendered
-    assert "pub struct CssPixels(pub u32);" in rendered
+    assert "ensures" in rendered, "the rendered kernel must include its proof clauses"
+    assert "pub struct CssPixels(pub u32);" in rendered, (
+        "the rendered kernel must include the CssPixels declaration"
+    )

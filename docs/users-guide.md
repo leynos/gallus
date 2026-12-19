@@ -11,9 +11,9 @@ The `galen-core-v1` profile admits:
 
 - one `@objects` declaration for one CSS id selector, such as
   `checkout css #checkout` or `checkout css #-checkout`; the admitted subset is
-  one unescaped identifier starting with a letter or `_`, or a `-` followed by
-  a letter, `_`, or another `-`, with later characters limited to letters,
-  digits, `_`, and `-`;
+  one unescaped identifier starting with an ASCII letter or `_`, or a `-`
+  followed by an ASCII letter, `_`, or another `-`, with later characters
+  limited to ASCII letters, digits, `_`, and `-`;
 - one named section and one object block;
 - one `width` assertion written as `width L to U px` or `width L px`;
 - inclusive whole-pixel bounds in `0..=2,147,483,647`;
@@ -111,8 +111,9 @@ with BrowserViewPool(engine="chromium", workers=1) as pool:
 The default `agent-browser` executable is resolved from `PATH`. Pass
 `executable_path=` to `BrowserViewPool` to select a different installation, and
 `chrome_path=` to select a browser binary explicitly. `scratch_root=` selects
-where owned per-case directories are created; it defaults to a directory under
-the system temporary directory.
+where owned per-case directories are created; a relative value is resolved
+against the working directory when the pool is constructed, and omitting it
+defaults to a directory under the system temporary directory.
 
 ## Results
 
@@ -128,7 +129,8 @@ the system temporary directory.
 - `observed_rect`, `selection_count`, `present`, and `displayed`;
 - `reason`, `distance`, and `detail`;
 - `subordinate`: retained reasons when more than one applies;
-- `evidence`: the owned session, namespace, generation, and batch exit code;
+- `evidence`: the owned session, namespace, generation, and batch outcome
+  (`completed`, `failed`, or `unobserved`);
 - `storage_sentinel`: the observed sentinel value, when one was read.
 
 `assert_passed()` returns only when every required predicate passed on valid

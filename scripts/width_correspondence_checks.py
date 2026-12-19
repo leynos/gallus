@@ -38,7 +38,14 @@ def load_reference(path: Path) -> dict[str, object]:
     SystemExit
         When the evidence is missing, stale, or recorded for different inputs.
     """
-    evidence = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        encoded = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(
+            f"cannot read the reference evidence at {path}: {error};"
+            " regenerate it with make width-reference"
+        ) from error
+    evidence = json.loads(encoded)
     generated = require_generated_at(evidence)
     require_fresh(generated)
     require_contract(evidence)

@@ -20,7 +20,7 @@ use crate::{
     UnsupportedFeature,
     Viewport,
     cancellation::{CheckOutcome, CheckRequest, interrupted, run_cancellable},
-    paths::{absolutize_against, resolve_executable, which_agent_browser},
+    paths::{absolutize_against, resolve_executable, resolve_scratch_root, which_agent_browser},
     scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
 };
 
@@ -70,7 +70,9 @@ impl BrowserViewPool {
         };
         let executable = resolve_executable(executable_path.or(discovered), &current_dir)
             .map_err(ConfigurationError::new_err)?;
-        let scratch = ScratchRoot::create(scratch_root.map(PathBuf::from), environment.as_ref())
+        let scratch_root = resolve_scratch_root(scratch_root, &current_dir)
+            .map_err(ConfigurationError::new_err)?;
+        let scratch = ScratchRoot::create(scratch_root, environment.as_ref())
             .map_err(ConfigurationError::new_err)?;
         let mut config = AgentBrowserConfig::new(executable, scratch.path().to_path_buf());
         if let Some(chrome) = chrome_path {

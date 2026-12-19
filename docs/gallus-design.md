@@ -1015,9 +1015,15 @@ sections remain proposals.
   then evaluates the production classifier. A result retains a confirmed
   violation when a later cleanup failure raises the aggregate status to error.
   Adapter-owned execution failures (busy, quarantined, unavailable, transport,
-  timeout, protocol, readiness, and cleanup) remain typed `CaseReason` values
-  so callers receive one bounded result contract; `SessionEvidence` carries the
-  generation and observed batch exit for correlation.
+  timeout, protocol, readiness, and cleanup) are mapped at the port boundary to
+  typed `CaseReason` values so callers receive one bounded result contract;
+  `SessionEvidence` carries the session, namespace, generation, and domain
+  `BatchOutcome` for correlation, while raw process exit codes stay in adapter
+  telemetry. The domain evaluator decides whether raw zero-count probe facts
+  mean absence or inconsistent evidence. Scenario URLs remain a product
+  constraint of the profile: `Url::new` admits only bounded absolute HTTP(S)
+  URLs without user information, and structural authority checks are recorded
+  here as that profile rule.
 - **Adapter protocol.** The `agent_browser` adapter owns one unique session,
   namespace, short socket directory, home, daemon, and browser tree per case.
   It sends one `batch --json --bail` request whose commands carry URLs and

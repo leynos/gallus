@@ -37,7 +37,7 @@ use super::{
     AgentBrowserConfig,
     process::{ProcessOutput, ProcessRunner, ProcessSpec},
 };
-use crate::case::{CaseReason, CaseStatus, MeasurementFailure};
+use crate::case::{BatchOutcome, CaseReason, CaseStatus, MeasurementFailure};
 
 fn well_formed() -> WellFormed { WellFormed::central() }
 
@@ -153,14 +153,14 @@ fn a_missing_marker_is_a_readiness_error() {
         "the readiness reason must be retained"
     );
     assert_eq!(
-        result.evidence().and_then(|evidence| evidence.batch_exit),
-        Some(1),
-        "the observed batch exit must survive the readiness failure"
+        result.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "the failed batch outcome must survive the readiness failure"
     );
 }
 
 #[test]
-fn a_protocol_failure_retains_the_observed_batch_exit() {
+fn a_protocol_failure_retains_the_failed_batch_outcome() {
     let result = run_mode(Mode::Raw {
         stdout: b"not a protocol frame".to_vec(),
         status: Some(7),
@@ -177,14 +177,14 @@ fn a_protocol_failure_retains_the_observed_batch_exit() {
         "the malformed response must be reported as protocol"
     );
     assert_eq!(
-        result.evidence().and_then(|evidence| evidence.batch_exit),
-        Some(7),
-        "the observed batch exit must survive the protocol failure"
+        result.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "the failed batch outcome must survive the protocol failure"
     );
 }
 
 #[test]
-fn a_missing_batch_exit_stays_recorded_as_none() {
+fn a_missing_batch_exit_is_unobserved_in_the_evidence() {
     let result = run_mode(Mode::Raw {
         stdout: b"not a protocol frame".to_vec(),
         status: None,
@@ -204,8 +204,9 @@ fn a_missing_batch_exit_stays_recorded_as_none() {
         .evidence()
         .expect("a started batch must carry session evidence");
     assert_eq!(
-        evidence.batch_exit, None,
-        "no observed exit code must remain None in the evidence"
+        evidence.batch,
+        BatchOutcome::Unobserved,
+        "an unobserved exit code must be recorded as unobserved"
     );
 }
 

@@ -32,6 +32,7 @@ pub use input::{
     Viewport,
 };
 pub use measurement::{
+    BatchOutcome,
     Measurement,
     MeasurementFailure,
     MeasurementOutcome,
@@ -43,5 +44,6 @@ pub use measurement::{
     Rect,
     SessionEvidence,
     StorageSentinel,
+    ZeroCountProbe,
 };
 pub use result::{CaseReason, CaseResult, CaseStatus, ScenarioIdentity};
