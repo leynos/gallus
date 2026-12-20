@@ -1,15 +1,16 @@
 # 1.1.2. Check a real page's width from Python
 
-Status: COMPLETE 2026-12-15. M0–M4 are delivered, roadmap task 1.1.2 is ticked,
-and the third review round's adapter-bound evidence is in place: the
+Status: COMPLETE 2026-12-20. M0–M4 are delivered, roadmap task 1.1.2 is ticked,
+and all review rounds through the seventh are repaired: the
 `make width-adapter` lane proves ownership, quarantine and the best-effort
 30-second whole-case bound through the adapter (see the accepted residual
-below), and the correspondence lane asserts cross-path process distinctness.
-The owner authorized budget exceptions on 2026-12-14 and 2026-12-20 that raised
-the code-line ceiling from 8,000 to 16,000 and then 20,000, lifting the
-original 8,000-line BLOCKED status. Owner-accepted residuals, the CodeScene
-corpus exclusion and the cooperative-cancellation follow-up (issue #25) are
-recorded in Blockers.
+below), the correspondence lane asserts cross-path process distinctness, and
+the current-head completeness assessment found no concrete implementation
+defect beyond the code-line budget overrun. The owner authorized budget
+exceptions on 2026-12-14 and 2026-12-20 that raised the code-line ceiling from
+8,000 to 16,000 and then 20,000, lifting the original 8,000-line BLOCKED
+status. Owner-accepted residuals, the CodeScene corpus exclusion and the
+cooperative-cancellation follow-up (issue #25) are recorded in Blockers.
 
 ## Purpose / big picture
 
@@ -1044,14 +1045,23 @@ and evidence before declaring completion.
   `make verify-width` (14 verified, 0 errors), and `make width-python` (19
   tests).
 
-- [x] 2026-12-20 UTC. Recorded the owner-authorized budget exception raising
-  the code-line ceiling from 16,000 to 20,000 after the current-head
-  completeness assessment measured 18,676 net code lines against the 16,000
-  ceiling. Updated the budget table to the current head, recorded the
-  6,877-line review-repair growth and the duplication, NIH and unnecessary-code
-  reductions, and left the ExecPlan complete under the recorded owner decisions.
+- [x] 2026-12-20 UTC. Closed the current-head completeness assessment: it found
+  M0–M4 implemented with no concrete defect beyond the 18,676-line net code
+  total exceeding the 16,000 ceiling. CodeRabbit approved
+  `969a057e9b4e91bcfeec0b356b7ba26ba7a1587e` with no actionable comments and
+  all 14 pre-merge checks passed. The owner authorized raising the code-line
+  ceiling from 16,000 to 20,000; the budget table now records the current spend
+  and the duplication, NIH and unnecessary-code reductions, and the ExecPlan is
+  complete under the recorded owner decisions.
 
 ## Surprises & discoveries
+
+2026-12-20. The review repair rounds grew the net code total from 11,799 to
+18,676 lines (production code, tests, scripts, proof, Makefile and Java probe,
+excluding docs, configuration, fixtures, snapshots and ExecPlan), exceeding the
+2026-12-14 16,000-line ceiling. The current-head completeness assessment found
+no concrete implementation defect besides that overrun, and the owner raised
+the ceiling to 20,000.
 
 2026-12-14. agent-browser's daemon is spawned with
 `pre_exec { libc::setsid() }` (and `DETACHED_PROCESS` on Windows), so neither
@@ -1178,6 +1188,14 @@ because bounding in-progress syscalls needs the async execution model deferred
 to issue #25. The accepted residual is recorded there with the strict-bound
 work.
 
+**Owner decision (budget exception), 2026-12-20.** After the current-head
+completeness assessment measured 18,676 net code lines against the 16,000-line
+ceiling, the owner authorized raising the ceiling to 20,000 with no other
+budget or scope change. The spend is recorded in Tables 1 and 2 and is
+review-required lifecycle, ownership, error-path and regression coverage, not
+new product scope; the plan records the duplication, NIH and unnecessary-code
+reductions made during the repair rounds.
+
 ## Blockers
 
 2026-12-15. No implementation blocker remains.
@@ -1217,9 +1235,8 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: validate and publish the 2026-12-20 budget exception record,
-answer the current-head completeness assessment, and merge PR #18 once the
-refreshed review, pre-merge checks and CI reach equilibrium.
+Next action: merge PR #18 once the refreshed checks pass on the final
+candidate, then verify the landed commit and post-merge integration.
 
 ## Outcomes & retrospective
 
