@@ -5,10 +5,11 @@ and the third review round's adapter-bound evidence is in place: the
 `make width-adapter` lane proves ownership, quarantine and the best-effort
 30-second whole-case bound through the adapter (see the accepted residual
 below), and the correspondence lane asserts cross-path process distinctness.
-The owner authorized a budget exception on 2026-12-14 that raised the code-line
-ceiling to 16,000, lifting the original 8,000-line BLOCKED status.
-Owner-accepted residuals, the CodeScene corpus exclusion and the
-cooperative-cancellation follow-up (issue #25) are recorded in Blockers.
+The owner authorized budget exceptions on 2026-12-14 and 2026-12-20 that raised
+the code-line ceiling from 8,000 to 16,000 and then 20,000, lifting the
+original 8,000-line BLOCKED status. Owner-accepted residuals, the CodeScene
+corpus exclusion and the cooperative-cancellation follow-up (issue #25) are
+recorded in Blockers.
 
 ## Purpose / big picture
 
@@ -420,11 +421,11 @@ lines plus automation. Tests and module splits pushed 55 files to 56. Those
 exceptions were recorded without automatic increases. The new slice reuses the
 harness but adds a compiler, proof, two browser paths and Python. Budget 2,000
 lines for parsing and evaluation, 2,500 for adapters, 2,500 for integration and
-tests and 1,000 contingency. Stop above 8,000 code lines (raised to 16,000 by
-the authorized budget exception below). Allow 600 configuration lines plus
-1,400 for lock resolution, 500 documentation lines plus 200 for decision
-records, and 600 fixture lines plus 600 for sealed data. These are independent
-proposed ceilings.
+tests and 1,000 contingency. Stop above 8,000 code lines (raised to 16,000 and
+then 20,000 by the authorized budget exceptions below). Allow 600 configuration
+lines plus 1,400 for lock resolution, 500 documentation lines plus 200 for
+decision records, and 600 fixture lines plus 600 for sealed data. These are
+independent proposed ceilings.
 
 ### Budget exception (authorized 2026-12-14)
 
@@ -452,13 +453,14 @@ complete candidate, excluding the ExecPlan:
 
 Table 1: Code-line budget spend against the authorized 16,000-line ceiling.
 
-The code total is 74% of the new 16,000 ceiling, leaving 4,201 lines of
-headroom for the remaining review repairs. The previous plan's experience,
-where a 2,700-line estimate became roughly 6,300 Rust and 730 Java lines, was a
-similar multi-path underestimate; a 2× margin over that estimate is more
-realistic than the original 8,000.
+At that measurement, the code total was 74% of the 16,000 ceiling, leaving
+4,201 lines of headroom for review repairs; later repairs exceeded that
+headroom and the owner authorized the further exception below. The previous
+plan's experience, where a 2,700-line estimate became roughly 6,300 Rust and
+730 Java lines, was a similar multi-path underestimate; a 2× margin over that
+estimate is more realistic than the original 8,000.
 
-How the code budget was spent:
+How the 2026-12-14 code budget was spent:
 
 - **Parsing and evaluation (3,664).** A Logos/Chumsky compiler over the
   admitted Galen surface with located errors (`src/contract/`, 1,847 lines
@@ -480,7 +482,8 @@ How the code budget was spent:
   existing orchestrator, normalizer and validator were reused; only the
   real-page request, probe and main were added (583 of 1,300+ Java lines).
 
-Reduction of duplication, not-invented-here (NIH) and unnecessary code:
+Reduction of duplication, not-invented-here (NIH) and unnecessary code during
+the initial implementation:
 
 - **Shared helpers replaced near-duplicate blocks.** `exactly_one` in
   `src/contract/lower.rs` replaced three structurally identical single-item
@@ -509,6 +512,93 @@ Reduction of duplication, not-invented-here (NIH) and unnecessary code:
   eager composition; `49d74ad` and `517a871` collapsed duplicate event code. The
   `Drop` path no longer duplicates removal; it reports a retained root and
   leaves removal to `__exit__`/`close`.
+
+### Budget exception (authorized 2026-12-20)
+
+The owner authorized raising the code-line ceiling from **16,000 to 20,000** on
+2026-12-20, with no other budget or scope change, after the current-head
+completeness assessment measured 18,676 net code lines and identified a
+2,676-line overrun. The ceiling again applies to code as defined below; the
+configuration, documentation, fixture and sealed-data ceilings are unchanged.
+
+Measured with
+`git diff --numstat 14698894da8ba462363d13ee6b3634699a9f2297 969a057e9b4e91bcfeec0b356b7ba26ba7a1587e`
+on the complete candidate, excluding the ExecPlan:
+
+| Category                    | Additions  | Deletions | Net        |
+| --------------------------- | ---------: | --------: | ---------: |
+| Parsing and evaluation      | 4,845      | 5         | 4,840      |
+| Browser and Python adapters | 7,837      | 0         | 7,837      |
+| Integration, tests, scripts | 5,354      | 38        | 5,316      |
+| Java reference probe        | 684        | 1         | 683        |
+| **Code total**              | **18,720** | **44**    | **18,676** |
+| Configuration (incl. locks) | 1,424      | 17        | 1,407      |
+| Documentation               | 771        | 279       | 492        |
+| Fixtures, snapshots, sealed | 1,010      | 29        | 981        |
+| ExecPlan (excluded)         | 1,149      | 0         | 1,149      |
+
+Table 2: Code-line budget spend at head `969a057` against the authorized
+20,000-line ceiling.
+
+The code total is 93% of the 20,000 ceiling, leaving 1,324 lines of headroom.
+Since the 2026-12-14 measurement, review repairs added 6,877 net code lines
+(11,799 to 18,676): parsing and evaluation +1,176, browser and Python adapters
++3,747, integration, tests and scripts +1,854, and the Java reference probe
++100. The additions are review-required lifecycle, ownership, error-path and
+regression coverage, not new product scope.
+
+How the revised budget was spent:
+
+- **Parsing and evaluation (4,840 net).** The `src/contract/` compiler (2,210,
+  including property and parser tests), the width kernel (`src/width.rs`, 300),
+  the case algebra and policy (`src/case/`, 2,323) and the crate root (7).
+  Review repairs added zero-count consistency, selection metadata,
+  frame-stability and geometry-admission refinements, and boundary regressions.
+- **Browser and Python adapters (7,837 net).** The agent-browser process
+  adapter (`src/agent_browser/`, 6,218, including ownership, lease, protocol,
+  cleanup, termination, process-outcome and live-lane tests) and the PyO3
+  extension (`python/src/`, 1,619, split into pool, paths, scratch,
+  cancellation, inputs, result, contract and error modules). Review repairs
+  added verified ownership, whole-case deadline and drain classification,
+  scratch ownership, lazy path resolution, GIL release and focused unit tests.
+- **Integration, tests, scripts (5,316 net).** Conformance, live and Python
+  tests and helper modules (`tests/`, 3,602 including the feature scenario),
+  verification obligations (59), and development scripts, correspondence
+  modules and Makefile targets (1,655 combined; the Makefile targets split into
+  `scripts/width-make-targets.mk`). These cover the recorded oracle, live
+  Selenium, live browser, Python, correspondence and proof lanes.
+- **Java reference probe (683 net).** The development-only Selenium/Galen
+  adapter reuses the existing orchestrator, normalizer and validator; the
+  additions are the real-page request, probe and main plus its request test.
+
+Reduction of duplication, not-invented-here (NIH) and unnecessary code during
+the review repairs:
+
+- **Shared seams replaced duplicated policy.** `process_outcome.rs` owns wait
+  and drain classification for the runner and cleanup; `src/case/evaluate.rs`
+  owns `record_selection` and zero-count consistency; `resolve_pool_paths` in
+  `python/src/paths.rs` owns lazy working-directory resolution; and the
+  `ScratchEnvironment` seam isolates filesystem claims and removals.
+- **Test setup reused fixtures and parameterized tables.** An `rstest`
+  `scratch_case` fixture backed by `tempfile::TempDir` replaced hand-rolled
+  unique-directory helpers; `rstest` tables replace repeated boundary and
+  zero-count tests; pytest's `tmp_path` owns the three isolation child scripts,
+  removing the persistent `SCRATCH` setup and its import.
+- **Shared support modules replaced repeated harness code.**
+  `tests/scripts/width_correspondence_test_support.py` and
+  `tests/python/interrupt_support.py` centralize evidence fixtures and child
+  process and survivor helpers; the correspondence checks split into config,
+  checks and compare modules with one owner per rule instead of a monolith.
+- **Established crates instead of custom code.** Python tests use existing
+  `rstest` and `tempfile` dev-dependencies rather than bespoke temporary-path
+  code; runtime code continues to use Logos, Chumsky, `thiserror`, `cap-std`,
+  `wait-timeout`, `serde_json`, `tracing` and `metrics` rather than hand-rolled
+  parsers, JSON, errors, file capabilities, waits or telemetry.
+- **Removed speculative and duplicated code.** Test-only admission types are
+  compiled out of the library (`9fd42ed`); the two pool tests share one test
+  admission gate (`85d91b6`); the runner extracts its wait outcome and command
+  build (`b81906d`); and the `Drop` path reports a retained root instead of
+  duplicating removal.
 
 Record `base=$(git rev-parse HEAD)` immediately before approved work. Stage the
 complete candidate and use `git diff --cached --numstat "$base"` for cumulative
@@ -954,6 +1044,13 @@ and evidence before declaring completion.
   `make verify-width` (14 verified, 0 errors), and `make width-python` (19
   tests).
 
+- [x] 2026-12-20 UTC. Recorded the owner-authorized budget exception raising
+  the code-line ceiling from 16,000 to 20,000 after the current-head
+  completeness assessment measured 18,676 net code lines against the 16,000
+  ceiling. Updated the budget table to the current head, recorded the
+  6,877-line review-repair growth and the duplication, NIH and unnecessary-code
+  reductions, and left the ExecPlan complete under the recorded owner decisions.
+
 ## Surprises & discoveries
 
 2026-12-14. agent-browser's daemon is spawned with
@@ -1085,9 +1182,9 @@ work.
 
 2026-12-15. No implementation blocker remains.
 
-- The budget overrun is resolved by the owner's 2026-12-14 exception, recorded
-  under Tolerances: the 11,799 net code lines are within the raised 16,000
-  ceiling.
+- The budget overrun is resolved by the owner's 2026-12-14 and 2026-12-20
+  exceptions, recorded under Tolerances: the current 18,676 net code lines are
+  within the raised 20,000 ceiling.
 - The earlier completeness findings were repaired round by round; the proof
   assessment returned clear, and the third round's three remaining items are
   now proven through the adapter (`make width-adapter`) and the correspondence
@@ -1120,10 +1217,9 @@ work.
   or overrun. The strict bound is deferred to issue #25 with the async work;
   see the Outcomes note for the full disposition.
 
-Next action: commit the seventh-round repairs without `[skip ci]`, push over
-SSH, reply to inline findings `4989708575` and `4989708578`, reconcile the
-refreshed pre-merge checks, await the CodeRabbit review and approval, and merge
-PR #18 once CI and review reach equilibrium.
+Next action: validate and publish the 2026-12-20 budget exception record,
+answer the current-head completeness assessment, and merge PR #18 once the
+refreshed review, pre-merge checks and CI reach equilibrium.
 
 ## Outcomes & retrospective
 
@@ -1146,4 +1242,6 @@ tied comparison to the Python result. 2026-12-11. The owner approved the plan
 and authorized implementation. 2026-12-12. M0-M4 were implemented and
 validated. An independent CodeRabbit CLI review and a local CodeScene delta
 were then remediated; the current revision records those repairs, the refreshed
-adapter pin and the green deterministic and live lanes.
+adapter pin and the green deterministic and live lanes. 2026-12-20. Recorded
+the owner-authorized 20,000-line ceiling, the 18,676-line current spend and the
+reduction record after the current-head completeness assessment.
