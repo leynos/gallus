@@ -28,6 +28,8 @@ mod corpus_check;
 #[cfg(test)]
 mod corpus_tests;
 mod domain;
+#[cfg(test)]
+mod fixture_server;
 mod java;
 #[cfg(all(test, unix))]
 mod java_tests;
@@ -37,6 +39,10 @@ mod model;
 #[cfg(test)]
 mod model_tests;
 mod pin;
+#[cfg(test)]
+mod production;
+#[cfg(test)]
+mod production_tests;
 mod query;
 mod record;
 mod recorded;
@@ -47,6 +53,12 @@ mod run_dir;
 mod seal;
 mod structure;
 mod test_support;
+#[cfg(test)]
+mod width_bdd;
+#[cfg(test)]
+mod width_browser;
+#[cfg(test)]
+mod width_reference;
 mod wire;
 #[cfg(test)]
 mod witness_tests;

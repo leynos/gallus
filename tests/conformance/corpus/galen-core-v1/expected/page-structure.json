@@ -79,5 +79,190 @@
       },
       "kind": "rejected"
     }
+  },
+  {
+    "id": "page-trailing-garbage",
+    "query_sha256": "abbf3f71b3ab14bce6d7d01eb1d0fce022bc7c544e5f25cd50cfcedbc0c61915",
+    "answer": {
+      "diagnostic": {
+        "line": 7,
+        "message": "Unknown statement: trailing garbage\n    in inline.gspec:7"
+      },
+      "kind": "rejected"
+    }
+  },
+  {
+    "id": "page-duplicate-object",
+    "query_sha256": "a9bcf632f4b5541b9e5449cb046165845530e2747491c21fb214520fc040b051",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "page",
+        "objects": [
+          {
+            "locator_type": "css",
+            "locator_value": "#second",
+            "name": "object"
+          }
+        ],
+        "sections": [
+          {
+            "name": "Main section",
+            "objects": [
+              {
+                "name": "object",
+                "specs": [
+                  {
+                    "form": "between",
+                    "kind": "width",
+                    "lower": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "240"
+                    },
+                    "unit": "css_px",
+                    "upper": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "720"
+                    }
+                  }
+                ]
+              }
+            ],
+            "sections": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "page-empty",
+    "query_sha256": "a21d6ef98cb089f30904b3ec1ba9b54eb7a34c9416123d1cb6ff1df3a60a7828",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "page",
+        "objects": [],
+        "sections": []
+      }
+    }
+  },
+  {
+    "id": "page-nested-section",
+    "query_sha256": "26263d1a476dd841ee68d498aba6368555d86b362c9738a64d4469e9e8859d65",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "page",
+        "objects": [
+          {
+            "locator_type": "css",
+            "locator_value": "#checkout",
+            "name": "checkout"
+          }
+        ],
+        "sections": [
+          {
+            "name": "Outer",
+            "objects": [
+              {
+                "name": "checkout",
+                "specs": [
+                  {
+                    "form": "between",
+                    "kind": "width",
+                    "lower": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "240"
+                    },
+                    "unit": "css_px",
+                    "upper": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "720"
+                    }
+                  }
+                ]
+              }
+            ],
+            "sections": [
+              {
+                "name": "Inner",
+                "objects": [
+                  {
+                    "name": "checkout",
+                    "specs": [
+                      {
+                        "form": "between",
+                        "kind": "width",
+                        "lower": {
+                          "inclusive": true,
+                          "precision": 0,
+                          "value": "100"
+                        },
+                        "unit": "css_px",
+                        "upper": {
+                          "inclusive": true,
+                          "precision": 0,
+                          "value": "200"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "sections": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "page-width-only",
+    "query_sha256": "e02940cc910fa93826a3c850bf27e1c8408914c369a4151bde3f4da0a933f1c5",
+    "answer": {
+      "kind": "accepted",
+      "structure": {
+        "kind": "page",
+        "objects": [
+          {
+            "locator_type": "css",
+            "locator_value": "#checkout",
+            "name": "checkout"
+          }
+        ],
+        "sections": [
+          {
+            "name": "Checkout",
+            "objects": [
+              {
+                "name": "checkout",
+                "specs": [
+                  {
+                    "form": "between",
+                    "kind": "width",
+                    "lower": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "240"
+                    },
+                    "unit": "css_px",
+                    "upper": {
+                      "inclusive": true,
+                      "precision": 0,
+                      "value": "720"
+                    }
+                  }
+                ]
+              }
+            ],
+            "sections": []
+          }
+        ]
+      }
+    }
   }
 ]

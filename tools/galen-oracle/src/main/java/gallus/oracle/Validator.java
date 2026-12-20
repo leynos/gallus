@@ -84,7 +84,8 @@ public final class Validator {
                 "messages", messages);
     }
 
-    private static String reason(List<String> messages) {
+    /** Classifies Galen's failure messages for the shared result algebra. */
+    static String reason(List<String> messages) {
         String joined = String.join(" ", messages);
         if (joined.contains("is absent on page")) {
             return "absent";

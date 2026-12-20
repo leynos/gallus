@@ -1,22 +1,14 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify
+.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools install-cranelift check-build-tools check-rust-toolchain check-coverage-tools oracle-build oracle-record oracle-verify width-tools width-agent-browser width-reference width-browser width-adapter verify-width width-extension width-python width-correspondence test-scripts
 
 SHELL := bash
 
+# Defined before any `:=` expansion that uses it. Several immediately-expanded
+# variables (TEST_CMD, ORACLE_*_TEST, RELEASE_CARGO) need `$(CARGO)` at parse
+# time, so this default must precede them and the includes below.
+CARGO ?= cargo
 
 TARGET ?= libgallus.rlib
 
-USER_WHITAKER := $(HOME)/.local/bin/whitaker
-USER_BIN_PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(HOME)/.bun/bin
-CARGO ?= cargo
-BUILD_JOBS ?=
-BUILD_TOOLS_PREFIX ?= $(HOME)/.local
-BUILD_TOOLS_PATH = $(BUILD_TOOLS_PREFIX)/bin:$$PATH
-# Capability checks report what the machine has; they never install anything.
-# Each is overridable so a caller with an equivalent environment can replace it
-# without editing the target graph.
-CHECK_BUILD_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh
-CHECK_RUST_TOOLCHAIN ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --toolchain-only
-CHECK_COVERAGE_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --coverage-only
 POLONIUS_FLAGS ?=
 # RUSTFLAGS inherited from the environment is appended: assigning RUSTFLAGS in
 # a recipe replaces both the environment value and the flags Cargo would read
@@ -30,6 +22,10 @@ DEV_LINKER_FLAGS ?= $(if $(filter Linux,$(shell uname -s)),-C link-arg=-fuse-ld=
 # instrumented coverage and release linking must keep the platform codegen.
 DEV_CODEGEN_FLAGS ?= -Zthreads=8 -Zcodegen-backend=cranelift
 DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(DEV_CODEGEN_FLAGS) $(DEV_LINKER_FLAGS)
+# Host lanes that exercise hashing or browser fixtures avoid Cranelift's
+# current gaps (for example `llvm.x86.sse2.pmulhu.w`) while keeping the pinned
+# linker and denied warnings.
+HOST_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(DEV_LINKER_FLAGS)
 WHITAKER_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS)
 RELEASE_RUST_FLAGS ?= $(POLONIUS_FLAGS)
 RELEASE_CARGO ?= $(CARGO) +stable
@@ -78,30 +74,8 @@ UI_TEST_TARGETS := $(patsubst tests/%.rs,%,$(wildcard tests/compile_*.rs))
 # exclusion is added only when a target was discovered; the `cargo test`
 # fallback cannot express it and runs them as ordinary tests.
 TEST_UI_EXCLUDE := $(if $(filter nextest run,$(TEST_CMD)),$(if $(strip $(UI_TEST_TARGETS)),-E 'not binary(compile_*)'))
-# Coverage makes the same split through the same filter. The shared CI
-# coverage action exposes no test filter and always runs workspace nextest, so
-# its caller deselects the targets in the project's nextest profile with
-# `scripts/exclude-ui-targets.sh`; the targets stay in the crate.
-COVERAGE_NEXTEST := $(if $(filter nextest run,$(TEST_CMD)),nextest)
-NIXIE ?= nixie
-# YAML, workflow and shell lint tools are provisioned by the shared
-# install-yaml-lint action in CI and may come from any package manager
-# locally. Each target names the missing tool and how to install it.
-YAMLLINT ?= yamllint
-ACTIONLINT ?= actionlint
-SHELLCHECK ?= shellcheck
-TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
-TYPOS_CONFIG_BUILDER = uv tool run --python 3.14 --from \
-	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
-	typos-config-builder
-WHITAKER ?= $(or $(shell command -v whitaker 2>/dev/null),$(wildcard $(USER_WHITAKER)),whitaker)
-UV ?= uv
-# The shared CV-005 checker is pinned by one revision, so a rule fix is a pin
-# bump and the generated project never carries its own copy of the rules.
-CV005_CONTRACTS_REF ?= 38905b4b2caec5b049438e6dc3f3f6b36c04d2df
-CV005_CONTRACTS = $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+include scripts/width-make-config.mk
+include scripts/width-make-targets.mk
 
 build: target/debug/$(TARGET) ## Build debug binary
 release: target/release/$(TARGET) ## Build release binary
@@ -197,6 +171,7 @@ lint-shell: ## Lint tracked shell scripts
 lint: check-build-tools lint-yaml lint-actions lint-shell ## Run Clippy with warnings denied
 	PATH="$(BUILD_TOOLS_PATH)" RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) doc --no-deps
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) clippy $(CLIPPY_FLAGS)
+	CARGO_TARGET_DIR="$(abspath target/python-check)" PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) clippy --manifest-path python/Cargo.toml --all-targets -- -D warnings
 	@echo "Whitaker binary: $(WHITAKER)"
 	PATH="$(USER_BIN_PATH):$(PATH)" RUSTFLAGS="$(WHITAKER_RUST_FLAGS)" $(WHITAKER) --all -- $(CARGO_FLAGS)
 
@@ -211,7 +186,7 @@ oracle-build: ## Build the pinned Galen oracle adapter (development only)
 	  -f tools/galen-oracle/pom.xml \
 	  -s tools/galen-oracle/settings.xml \
 	  -gs tools/galen-oracle/settings.xml \
-	  --strict-checksums clean compile dependency:copy-dependencies; \
+	  --strict-checksums clean test dependency:copy-dependencies; \
 	java_path="$$(command -v $(JAVA) 2>/dev/null || true)"; \
 	if [ -z "$$java_path" ]; then \
 	  echo "Java is required to run the oracle; install a JDK of feature release 21" >&2; \
@@ -233,13 +208,16 @@ oracle-verify:
 
 typecheck: check-build-tools ## Type-check without building
 	PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check $(CARGO_FLAGS)
+	CARGO_TARGET_DIR="$(abspath target/python-check)" PATH="$(BUILD_TOOLS_PATH)" RUSTFLAGS="$(DEV_RUST_FLAGS)" $(CARGO) check --manifest-path python/Cargo.toml --all-targets
 
 fmt: check-rust-toolchain ## Format Rust and Markdown sources
 	$(CARGO) fmt --all
+	$(CARGO) fmt --manifest-path python/Cargo.toml --all
 	$(MDTABLEFIX) --in-place $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 check-fmt: check-rust-toolchain ## Verify formatting
 	$(CARGO) fmt --all -- --check
+	$(CARGO) fmt --manifest-path python/Cargo.toml --all -- --check
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 markdownlint: ## Lint Markdown files

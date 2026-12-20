@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Gallus transformed-ancestor fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+      }
+
+      /* An independent transform on an ancestor of the measured element. */
+      #wrapper {
+        scale: 0.5;
+      }
+
+      #checkout {
+        box-sizing: border-box;
+        width: 720px;
+        height: 100px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid #333333;
+        animation: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="wrapper"><div id="checkout" data-test-ready></div></div>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+---
+source: tests/conformance/production_tests.rs
+expression: report
+---
+Production page report
+  eligible: 4
+    page-broken-indentation: rejected; page rejection: malformed indentation
+    page-unknown-predicate: rejected; page rejection: unknown predicate
+    page-trailing-garbage: rejected; page rejection: trailing top-level text
+    page-width-only: accepted; admitted width-only page
+  excluded: 5
+    page-minimal: contains visible, outside the 1.1.2 admission
+    page-upstream-syntax-error: omits the locator type; this profile rejects the declaration before Galen's line
+    page-duplicate-object: Galen accepts duplicate declarations; this profile rejects them
+    page-empty: no assertions is a runtime inconclusive, not a compile rejection
+    page-nested-section: nested sections are outside the one-section admission

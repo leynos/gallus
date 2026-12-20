@@ -228,5 +228,68 @@
     "licence": "ISC",
     "query": {"kind": "syntax", "mode": "line", "source": "visible"},
     "prediction": {"kind": "syntax_accepted", "structure": {"kind": "visible"}}
+  },
+  {
+    "id": "dim-width-exact-zero",
+    "disposition": "core",
+    "tags": ["dimension", "width", "exact"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 0 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "0", "precision": 0, "inclusive": true}, "upper": {"value": "0", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-exact-max",
+    "disposition": "core",
+    "tags": ["dimension", "width", "exact"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 2147483647px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "2147483647", "precision": 0, "inclusive": true}, "upper": {"value": "2147483647", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-range-zero-max",
+    "disposition": "core",
+    "tags": ["dimension", "width", "between"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 0 to 2147483647 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "0", "precision": 0, "inclusive": true}, "upper": {"value": "2147483647", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-overflow",
+    "disposition": "core",
+    "tags": ["dimension", "width", "overflow"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 2147483648px"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
+  },
+  {
+    "id": "dim-width-reversed",
+    "disposition": "core",
+    "tags": ["dimension", "width", "between", "reversed"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 720 to 240 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "between", "unit": "css_px", "lower": {"value": "720", "precision": 0, "inclusive": true}, "upper": {"value": "240", "precision": 0, "inclusive": true}}}
+  },
+  {
+    "id": "dim-width-decimal-two-places",
+    "disposition": "core",
+    "tags": ["dimension", "width", "decimal"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 240.50 px"},
+    "prediction": {"kind": "syntax_accepted", "structure": {"kind": "width", "form": "exact", "unit": "css_px", "lower": {"value": "240.50", "precision": 2, "inclusive": true}, "upper": {"value": "240.50", "precision": 2, "inclusive": true}}}
+  },
+  {
+    "id": "dim-reject-double-to",
+    "disposition": "core",
+    "tags": ["dimension", "rejection"],
+    "origin": {"kind": "synthetic"},
+    "licence": "ISC",
+    "query": {"kind": "syntax", "mode": "line", "source": "width 100 to 200 to 300 px"},
+    "prediction": {"kind": "syntax_rejected", "line": null}
   }
 ]
