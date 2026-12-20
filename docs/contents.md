@@ -13,6 +13,8 @@ documentation set.
   Galen syntax and semantic oracle, typed IR, and browser execution model.
 - [GIST roadmap](roadmap.md) sequences usable vertical slices with hypotheses,
   acceptance criteria, and dependencies.
+- [Phase 1 Logisphere review](expert-reviews/phase-1-logisphere.md) assesses
+  the first experiments and the evidence needed for further work.
 
 ## Decision records
 
