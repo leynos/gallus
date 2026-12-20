@@ -40,7 +40,7 @@ rstest = "0.29.1"
 rstest-bdd = "0.6.0"
 rstest-bdd-macros = "0.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 tempfile = "3.27.0"
 tracing-test = "0.2.6"
 
