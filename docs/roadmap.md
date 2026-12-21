@@ -463,17 +463,20 @@ fits the existing observation and lifecycle contracts.
 
 - [ ] 6.2.1. Execute staged page queries and bind their results into the
   case-specific IR through `pool.check(...)` and `pool.verify(...)`.
-  - Requires 6.1.2 and 3.2.2. See
+  - Requires 6.1.2. Only reset or reused-worker modes require 3.2.2. See
     [design §§5.3, 6](gallus-design.md#53-logos-chumsky-and-embedded-languages)
     and [§9](gallus-design.md#9-browser-pool-and-execution).
   - Success: two viewport cases that require different expansion values
     receive different bindings; source caching cannot freeze either value.
     Query epochs, capabilities, budgets, and lease ownership remain explicit.
+    Even in fresh runs, one case holds its exclusive lease through binding
+    and evidence capture. Discard observations from a different generation.
     Changing binding inputs discard the staged observations and trigger a
     bounded retry or an `unstable_binding` result.
 - [ ] 6.2.2. Deliver the dynamic contract's full Python conformance and replay
   demonstration.
-  - Requires 6.2.1 and 5.2.2. See
+  - Requires 6.2.1. Only contracts combining Galen and native assertions
+    require 5.2.2. See
     [design §§7, 8.3](gallus-design.md#7-galen-conformance-oracle)
     and [§12.1](gallus-design.md#121-obligations-and-negative-controls).
   - Success: syntax, normalized expansion, and predicate results agree with

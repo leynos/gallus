@@ -212,12 +212,13 @@ benchmark infrastructure are not required.
 
 #### Design and roadmap status text has drifted
 
-**Dinolump and Telefono.** At this revision the roadmap described every
-implementation task as open. Parts of the design describe the original scaffold
-as the baseline, while §14 records the delivered width subset. ADRs 0001 and
-0002 remain labelled proposed even though their text contains later amendments
-and implementation decisions. The guide's runtime version claims also need to
-track the tested installation evidence.
+**Dinolump and Telefono.** The roadmap introduction said every implementation
+task remained open, while its checkboxes marked 1.1.1 and 1.1.2 complete. Parts
+of the design describe the original scaffold as the baseline, while §14 records
+the delivered width subset. ADRs 0001 and 0002 remain labelled proposed even
+though their text contains later amendments and implementation decisions. The
+guide's runtime version claims also need to track the tested installation
+evidence.
 
 The design additionally needs clear distinctions between rejected empty source,
 an empty runtime selection, and cancellation. The current compiler rejects
