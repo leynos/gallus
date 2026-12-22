@@ -2,9 +2,10 @@
 
 This draft translates [the terms of reference](terms-of-reference.md) and
 [the technical design](gallus-design.md) into usable Python library outcomes.
-The documented baseline contains a Rust scaffold; every implementation task
-below remains open. The [domain context](context.md) owns the terminology. No
-accepted architecture decision record supplements this initial design.
+Step 1.1 delivered the oracle and a Python width check. The
+[Phase 1 review](expert-reviews/phase-1-logisphere.md) explains the limits of
+those results. The [domain context](context.md) owns the terminology. Open
+tasks describe proposed work. A deferred experiment stays unchecked.
 
 The Goals, Ideas, Steps, and Tasks (GIST) structure connects goals G1–G5 to
 testable ideas. Each phase delivers an end-to-end slice; each step answers a
@@ -20,9 +21,10 @@ unresolved experiments retain their explicit status.
 
 ## 1. Check one real page from Python
 
-Idea: a small Galen-compatible profile can already diagnose a real layout
-defect from Python when syntax, IR meaning, and browser observations agree with
-the reference implementation.
+Idea: a Python developer can diagnose a reproducible defect on a responsive
+page with a small oracle-backed Galen profile, distinguish a violation from
+unavailable evidence or failed execution, and repeat the check after a clean
+installation.
 
 The exit workflow is `Contract.from_galen(...)`, `Scenario(...)`, and
 `BrowserViewPool.check(..., viewport=Viewport(...))`, followed by an actionable
@@ -54,6 +56,14 @@ the language, IR, or measurement boundary before more syntax enters it.
   - Success: the same Python call passes the control fixture and identifies
     the seeded width violation; measured values and oracle results agree.
 
+**Step outcome.** The
+[oracle](execplans/1-1-1-galen-core-v1-oracle-harness-and-corpus.md)
+establishes independent comparisons and distinguishing controls. The
+[width record](execplans/1-1-2-python-native-real-page-width-check.md) confirms
+agreement at 720 px and a one-pixel excess at 721 px. The pages use different
+fixed widths. Whether one page fails as its viewport changes remains open under
+[assumptions A1 and A2](terms-of-reference.md#82-load-bearing-assumptions).
+
 ### 1.2. Explain displayed-state failures and unusable checks
 
 Can the caller distinguish a layout violation from missing evidence or failed
@@ -66,6 +76,14 @@ profile can advertise without overstating compatibility.
     [design §5.1](gallus-design.md#51-a-declared-compatibility-profile),
     [§7.1](gallus-design.md#71-two-independent-oracle-questions), and
     [§10](gallus-design.md#10-predicate-semantics).
+  - First run the existing width check on one representative responsive
+    layout as described in [design §1.2](gallus-design.md#12-delivery-boundary).
+    If the contract cannot express the defect, identify the missing capability
+    and revise the proposed expansion before adding syntax.
+  - Compare width with Selenium using a separate readiness marker. Exercise
+    clipping, fractional positions and widths, and replacement of a target
+    without changing its box. Resolve discrepancies or restrict admission.
+    Reuse interval classification for height and test a swapped axis.
   - Success: reference fixtures distinguish missing elements, hidden
     ancestors, opacity, and offscreen placement; unsupported geometry produces
     an explicit capability result rather than borrowing another meaning of
@@ -78,6 +96,12 @@ profile can advertise without overstating compatibility.
     selection handling.
   - Reference the adapter's `gallus.browser.*` metric names when completing
     the lifecycle contract.
+  - Resolve [issue #25](https://github.com/leynos/gallus/issues/25) before
+    claiming a strict deadline. If the bound cannot be met, obtain an explicit
+    contract and acceptance revision before scheduling multiple cases.
+    Interrupt a case that would pass and verify that cancellation remains
+    distinguishable. Keep storage contamination detectable without requiring
+    normal checks to read test storage.
   - Success: malformed input fails before navigation; an unsupported runtime
     capability, readiness timeout, and browser crash cannot pass
     `assert_passed()`; owned sessions close within the declared budget.
@@ -99,6 +123,12 @@ packaging decision and supplies the fixture used by later slices.
   conformance matrix as the slice acceptance path.
   - Requires 1.3.1. See [design §7](gallus-design.md#7-galen-conformance-oracle)
     and [§12.1](gallus-design.md#121-obligations-and-negative-controls).
+  - Reuse the responsive fixture through the installed wheel. Show repeatable
+    passes and failures at different widths and a pass after the CSS repair.
+    Record the fresh-case cost and cleanup results from
+    [design §12.2](gallus-design.md#122-performance-experiments). Size the
+    first search from this evidence. If it cannot fit, narrow the workload
+    or address the measured bottleneck before scaling up.
   - Success: the installed package exercises passing, failing, inconclusive,
     and error outcomes across the supported predicates; a deliberate
     measurement mismatch fails browser correspondence. Update the README and
@@ -124,6 +154,10 @@ shrinking, reproducibility checks, and later pool comparisons.
   generation with separately accounted mandatory probes.
   - Requires 1.3.2. See
     [design §§8.1–8.2](gallus-design.md#81-domain-aware-generation).
+  - Replay the hand-picked widths from 1.3.2 first. Compare deterministic
+    breakpoint neighbours against that baseline on the same page. Add
+    generated exploration where those probes miss relevant regions and
+    record which additional defects it finds for the same case budget.
   - Success: generated cases satisfy their constraints; each valid in-domain
     breakpoint neighbour runs at minimum, midpoint, and maximum height and
     every declared DPR after deduplication, while combinations excluded by a
@@ -176,6 +210,8 @@ introduces another source of state.
   - Requires 2.2.2. See
     [design §§8.3, 12.1](gallus-design.md#83-semantic-shrinking-and-a-worked-counterexample)
     and [ToR S2](terms-of-reference.md#7-success-criteria).
+  - Reuse the Phase 1 defect. Compare the original and reduced cases for
+    diagnostic value and replay cost before adding more shrink strategies.
   - Success: the controlled island produces an independently reproduced
     reduced failure; other cases expose unsupported global-minimum claims and
     report `unstable` or `budget_exhausted` correctly. Existing df12
@@ -185,14 +221,14 @@ introduces another source of state.
 
 ## 3. Reuse browser resources without changing the answer
 
-Idea: verified fixture restoration and exclusive browser ownership can reduce
-the cost of the same Python workload while preserving its case semantics and
-resource limits.
+Idea: if the measured cost of fresh checks limits useful searches, bounded
+concurrency or verified restoration may reduce it while preserving results.
 
-The exit workflow runs the existing contract and viewport space through bounded
-concurrent workers, with warm reuse available only for a fixture whose reset
-contract passes. This slice addresses G4, GAP3, and S4. Fresh execution remains
-the comparison baseline and fallback.
+Use the Phase 2 manifest and the limits from 1.3.2. If fresh runs suffice,
+defer this phase and leave G4 and S4 open. Otherwise try bounded fresh workers
+(3.2.1) first where memory permits. Proceed to 3.1 only if startup cost still
+warrants restoration. Fresh isolation remains the fallback. Claim G4, GAP3
+closure, and S4 only for reuse that passes equivalence and cost checks.
 
 ### 3.1. Establish what a reusable case restores
 
@@ -201,7 +237,7 @@ answer determines whether its cases qualify for warm reuse at all.
 
 - [ ] 3.1.1. Add the explicit fixture restoration contract and its Python
   scenario configuration.
-  - Requires 2.3.1. See
+  - Requires 2.3.1 and evidence justifying restoration. See
     [design §§9.2–9.3](gallus-design.md#92-exclusive-leases-and-case-establishment).
   - Success: contaminated storage, service-worker state, application data,
     focus, scroll, and in-memory state either restore to declared
@@ -225,13 +261,14 @@ state, readiness, or work performed.
 
 - [ ] 3.2.1. Apply one resource budget across admitted cases, session process
   trees, observation buffers, and shutdown.
-  - Requires 3.1.2 and 2.1.2. See
+  - Requires 2.3.1 and evidence justifying concurrency. Exercise fresh
+    workers independently of restoration. See
     [design §§9–11](gallus-design.md#9-browser-pool-and-execution).
   - Success: queueing counts towards deadlines; capacity remains bounded
     under contention, cancellation, and multiple test-runner allocations;
     worker assignment does not change case identity or failure selection.
 - [ ] 3.2.2. Deliver the fresh-versus-reused end-to-end equivalence matrix.
-  - Requires 3.2.1. See
+  - Requires 3.1.2 and, for concurrent runs, 3.2.1. See
     [design §12.1](gallus-design.md#121-obligations-and-negative-controls),
     V5, and V7.
   - Success: identical indexed cases retain predicate outcomes and valid
@@ -247,16 +284,17 @@ a private transport adapter deserves further implementation.
 
 - [ ] 3.3.1. Add stage-level measurements and execute the declared pool
   experiment, resolving ToR Q3 for the selected workload.
-  - Requires 3.2.2. See
+  - Requires 3.2.1 for concurrency or 3.2.2 for warm reuse. See
     [design §12.2](gallus-design.md#122-performance-experiments).
-  - Success: choose thresholds before measurement; compare one fresh worker,
-    several fresh workers, and verified warm reuse using identical cases.
+  - Success: choose thresholds before measurement. Compare one fresh worker
+    with each justified mode using identical cases.
     Retain latency distributions, correctness, completed work, and peak
     browser-tree memory. Keep a native-generation microbenchmark separate
     from whole-run claims.
 - [ ] 3.3.2. Resolve observation-cache eligibility with a bounded prototype
   on a deterministic fixture.
-  - Requires 3.3.1. See
+  - Requires 3.3.1 and repeated equivalent observations whose measured cost
+    warrants caching. Otherwise defer the prototype. See
     [design §9.3](gallus-design.md#93-resource-and-cache-identities)
     and [§12.2](gallus-design.md#122-performance-experiments).
   - Success: complete identities, metric coverage, byte limits, concurrent
@@ -264,6 +302,10 @@ a private transport adapter deserves further implementation.
     Adopt the cache only if the predeclared experiment supports it; otherwise
     record the deferral and retain the simpler execution path. Apply the same
     evidence gate before replacing the documented process adapter.
+
+Workloads from Phases 1 and 2 determine whether Phase 4 or 5 comes first.
+Prioritize existing contracts that cannot be reused or layout defects that need
+a native assertion. Defer either extension without a concrete example.
 
 ## 4. Reuse declarative Galen contracts from Python
 
@@ -312,10 +354,10 @@ distinguishing oracle case first.
     lowering and binding; deliberate flag loss or rounding changes fail V2
     witnesses, and live observations satisfy V3 for each admitted variant.
 - [ ] 4.2.2. Publish the expanded profile's Python conformance matrix.
-  - Requires 4.2.1 and 3.2.2. See
+  - Requires 4.2.1 and, for reset modes only, 3.2.2. See
     [design §§7.2, 12.1](gallus-design.md#72-corpus-and-guided-implementation).
   - Success: representative imported/rule-based contracts run across fresh
-    and certified-reset modes, preserve failure signatures during replay, and
+    and any enabled reset modes, preserve failure signatures during replay, and
     retain all previous profile results. Independent held-out cases and
     separate agreement denominators prevent score improvements that drop
     predicates or relabel oracle failures.
@@ -371,7 +413,8 @@ must remain outwith its guarantee.
     does not establish visual visibility. Probes do not click, scroll, or
     mutate the page to obtain a result.
 - [ ] 5.2.2. Deliver the combined Python predicate and capability matrix.
-  - Requires 5.1.2, 5.2.1, and 4.2.2. See
+  - Requires 5.1.2 and 5.2.1. Use the delivered Galen profile until
+    4.2.2 supplies expanded forms. See
     [design §12.1](gallus-design.md#121-obligations-and-negative-controls).
   - Success: combined Galen and native contracts retain separate meanings
     across viewport/DPR, fresh/reset, and cache-hit/miss modes where enabled.
@@ -397,8 +440,8 @@ slice proceeds and which capabilities it may expose.
 
 - [ ] 6.1.1. Add a representative dynamic-contract corpus and record the
   profile/runtime decision against its oracle behaviour.
-  - Requires 4.2.2. See
-    [design §§7, 11.1](gallus-design.md#7-galen-conformance-oracle)
+  - Requires 4.2.2 and a contract that declarative reuse cannot express.
+    See [design §§7, 11.1](gallus-design.md#7-galen-conformance-oracle)
     and [§13](gallus-design.md#13-delivery-boundaries-and-open-decisions).
   - Success: distinguish specification evaluation from browser JavaScript,
     identify the exact required queries and effects, and resolve Q2 before
@@ -420,17 +463,20 @@ fits the existing observation and lifecycle contracts.
 
 - [ ] 6.2.1. Execute staged page queries and bind their results into the
   case-specific IR through `pool.check(...)` and `pool.verify(...)`.
-  - Requires 6.1.2 and 3.2.2. See
+  - Requires 6.1.2. Only reset or reused-worker modes require 3.2.2. See
     [design §§5.3, 6](gallus-design.md#53-logos-chumsky-and-embedded-languages)
     and [§9](gallus-design.md#9-browser-pool-and-execution).
   - Success: two viewport cases that require different expansion values
     receive different bindings; source caching cannot freeze either value.
     Query epochs, capabilities, budgets, and lease ownership remain explicit.
+    Even in fresh runs, one case holds its exclusive lease through binding
+    and evidence capture. Discard observations from a different generation.
     Changing binding inputs discard the staged observations and trigger a
     bounded retry or an `unstable_binding` result.
 - [ ] 6.2.2. Deliver the dynamic contract's full Python conformance and replay
   demonstration.
-  - Requires 6.2.1 and 5.2.2. See
+  - Requires 6.2.1. Only contracts combining Galen and native assertions
+    require 5.2.2. See
     [design §§7, 8.3](gallus-design.md#7-galen-conformance-oracle)
     and [§12.1](gallus-design.md#121-obligations-and-negative-controls).
   - Success: syntax, normalized expansion, and predicate results agree with

@@ -2,10 +2,10 @@
 
 Taking the swagger out of fragile CSS
 
-Status: draft v0.2; the 1.1.2 width slice is implemented, and the remaining
+Status: draft v0.3; the 1.1.2 width slice is implemented, and the remaining
 architecture is proposed. Scope: the Python library experience and its Rust
 core for declaring layout contracts, exploring viewport cases, and retaining
-reproducible counterexamples. Revision: 2026-12-12. Audience: library
+reproducible counterexamples. Revision: 2026-12-20. Audience: library
 implementers, maintainers, and reviewers. Precedence: the
 [terms of reference](terms-of-reference.md) govern requirements and success
 criteria; the [domain context](context.md) fixes vocabulary; accepted
@@ -50,12 +50,17 @@ the documents exist.
 | Input                                    | Revision and authority                                        | Consequence                                                                               |
 | ---------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | User brief                               | Project discussion and documentation request, 2026-12-06      | Governs purpose, name, tagline, Python experience, oracle, and slice structure.           |
-| Gallus tree                              | `464fa01e795e11e0f16e9758d84cf6c9cfa022df`                    | Rust scaffold, `greet()` library stub, and stub test; no layout engine or Python package. |
+| Original Gallus tree                     | `464fa01e795e11e0f16e9758d84cf6c9cfa022df`                    | Rust scaffold, `greet()` library stub, and stub test; no layout engine or Python package. |
 | `terms-of-reference.md` and `context.md` | Companion draft v0.1, 2026-12-06, in this change              | Problem-space goals G1–G5 and normative proposed vocabulary.                              |
 | Repository instructions                  | `AGENTS.md` and documentation standards at the baseline above | Enforce ownership, bounded effects, verification, and documentation conventions.          |
 | df12 documentation skills                | `2aa55237cdb7c81b1056a15dffff36260d9a28bd`                    | Separate intent, design, sequencing, and implementation evidence.[^1]                     |
 
-Table 1: Authority and observed baseline.
+Table 1: Authority and original baseline.
+
+The [Phase 1 review](expert-reviews/phase-1-logisphere.md) assesses the merged
+width slice at `686ea3d`. Section 14 records delivered behaviour. The remaining
+Phase 1 experiments below test whether the same workflow helps diagnose
+responsive defects.
 
 There is no established Gallus source API to preserve. Change this unreleased
 API and its examples together; do not introduce deprecated aliases or parallel
@@ -70,7 +75,21 @@ lowering, browser observation, predicate evaluation, and an actionable result.
 It includes differential witnesses against Galen. A standalone parser is not
 the first product increment.
 
-Subsequent slices deliver viewport search and shrinking, measured resource
+Before extending the profile, extract one representative responsive layout with
+a known breakpoint defect. Keep its page, data, and contract fixed while
+checking a few widths inside and outside the failure region in fresh sessions.
+Repeat the checks and require the same rule, endpoint, and measured discrepancy
+at the same viewport. Change only the faulty CSS and verify that the failure
+disappears. If the current contract cannot describe the defect, use that gap to
+choose the next capability. This tests assumptions A1 and A2 without requiring
+an application integration or a generator.
+
+Reuse that example to compare hand-picked widths, breakpoint neighbours, and
+any additional generated cases under the same budget. Record which failures
+each strategy discovers. A reduction earns its cost when it simplifies a
+diagnosis and an independent replay reproduces the same violation.
+
+Candidate later slices cover viewport search and shrinking, measured resource
 reuse, declarative Galen reuse, explicit Gallus predicates, and a gated form of
 page-dependent expansion. Full Rhino/Java interoperation, unrestricted host
 scripting, exhaustive layout proof, and general pixel-accurate occlusion stay
@@ -104,10 +123,9 @@ possible pages, dimensions, devices, or interaction histories.
 
 ## 3. Python library experience
 
-The following API is the target contract. The baseline repository cannot
-execute these examples. A fixture server must provide the page, fixed
-application data, and the readiness marker; constructing `Scenario` does not
-start that server.
+The examples show the target API. The [user guide](users-guide.md) gives the
+delivered width workflow. The caller supplies the fixture server, fixed data,
+and readiness marker. Constructing `Scenario` does not start the server.
 
 ### 3.1. Check one page
 
@@ -258,18 +276,22 @@ finished lexer, parser, evaluator, and pool in succession.
 
 ### 5.1. A declared compatibility profile
 
-`galen-core-v1` initially admits ordinary CSS object locators, named sections,
-`visible`, and absolute width/height ranges for the supported ordinary-document
-measurement domain. The profile manifest records accepted syntax, semantic
-features, DOM restrictions, the Galen revision, measurement adapter revisions,
-and known limitations. Features enter that manifest only after their slice's
-oracle and real-browser obligations pass.
+The delivered `galen-core-v1` subset admits one CSS ID selector and one integer
+width assertion (§14). The wider target includes named sections, ordinary CSS
+locators, `visible`, and absolute width/height ranges for the supported
+ordinary-document measurement domain. The profile manifest records accepted
+syntax, semantic features, DOM restrictions, the Galen revision, measurement
+adapter revisions, and known limitations. Features enter that manifest only
+after their slice's oracle and real-browser obligations pass.
 
 Strict mode rejects a recognized but unimplemented feature with its source span
 and profile name. Unknown text is a syntax error. Neither path silently drops a
 predicate. A valid contract that selects no assertions cannot produce an
 unqualified pass: the runner reports `inconclusive` with `no_assertions` unless
-the caller explicitly allows an empty selection.
+the caller explicitly allows an empty selection. This rule applies to future
+runtime filtering. Today a source without an assertion fails compilation. A
+valid width assertion whose target is absent fails when reliable evidence
+establishes absence.
 
 Galen's reader already separates indentation parsing, macro processing, and
 post-processing.[^3] Gallus preserves that distinction. A structural parser
@@ -699,6 +721,25 @@ cache.
 
 ## 10. Predicate semantics
 
+Width already uses displayed state. Compare it with Selenium before admitting
+`visible`. Keep the ready marker independent of the target so a missing or
+hidden target cannot turn into a readiness timeout. Compare selection, state,
+geometry where available, and verdict separately for the cases below. Restrict
+the advertised domain wherever disagreement remains.
+
+The current two box readings sample geometry. They cannot establish node
+identity or continuous stability. Replace a target between probes with one of
+equal size but different displayed state. If mixed observations can pass,
+capture the necessary facts together or report inconclusive evidence.
+
+Compare a centred 720 px box at 1280 and 1281 px viewport widths. The latter
+can place its left edge at 280.5 px. Include a percentage track producing a
+fractional width. Relax whole-rectangle admission only if reference evidence
+shows that an unrelated fractional coordinate leaves the predicate valid. Keep
+unsupported required measurements inconclusive. For height, reuse the interval
+classifier and its proof where the premises hold. Use unequal axes to expose an
+incorrect choice of measurement.
+
 Visibility is several separate questions. Galen-compatible predicates preserve
 the oracle's meanings; Gallus extensions receive explicit names and a versioned
 extension namespace. The proposed Python extension builder is
@@ -743,6 +784,14 @@ assertion set as a successful run.
 ## 11. Budgets, failures, and artefacts
 
 ### 11.1. Bounded work and scripting
+
+The following bounds are targets. Today an interrupted Python check waits for
+the native worker and attaches its `CaseResult` to `RunCancelled`. Even a
+passing measurement cannot establish successful completion of the interrupted
+operation. Test that distinction through Python. Resolve the teardown limit in
+[issue #25](https://github.com/leynos/gallus/issues/25) before relying on a
+hard deadline. If it remains best-effort, revise the contract and acceptance
+criteria explicitly before composing cases.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,
@@ -845,8 +894,15 @@ fixed-case result and lifecycle contract in 1.2.2.
 ### 12.1. Obligations and negative controls
 
 Each obligation needs a reachable positive witness and a plausible wrong
-implementation that its checks reject. The table describes intended evidence;
-none exists in the baseline scaffold.
+implementation that its checks reject. The table describes intended evidence.
+§14 records the subset exercised. Include an accepted complete page for each
+new syntax form alongside distinguishing negative cases. Keep production
+compiler and evaluator denominators separate from harness totals.
+
+The current storage sentinel is an isolation witness. Move it into the fixture
+before distribution so ordinary checks need no access to test storage. For
+example, let leaked state change the next page’s width. Confirm that
+intentional session reuse exposes the change and fresh execution removes it.
 
 | ID  | Property and method                                                                                                         | Negative control and discharge condition                                                                                                                                                             | Boundary                                                                           |
 | --- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -921,17 +977,29 @@ in the capability matrix rather than labelling them covered.
 
 ### 12.2. Performance experiments
 
+Start with repeated installed Python checks on the responsive fixture. Set a
+workload and resource ceiling first. Record elapsed time, completed and
+inconclusive counts, peak browser process-tree memory, cleanup failures, and
+survivors in the execution record. Use that cost to bound the first search.
+
+If fresh execution suffices, defer concurrency and restoration. Otherwise try
+bounded fresh workers where memory permits. Consider restoration only when
+startup remains a material cost. Require repeated equivalent observations
+before prototyping a cache. Revisit transport independently if ownership,
+measurement fidelity, or execution cost prevents a useful run. Compare one
+alternative through `MeasurementPort` before adding more process machinery.
+
 Measure generation separately from compile/expand, driver transport,
 navigation, reset, readiness, layout, observation, shrinking, and report
 writing. Compare a simple Python generator with a batched native strategy only
 on equivalent cases and shrink work. A PyO3 wrapper alone does not establish a
 useful speedup.
 
-For pool experiments, run identical case manifests under one fresh worker,
-several fresh workers, verified warm reuse, and optional observation caching.
-Report cold and warm runs separately, including tail latency, failures, CPU,
-peak process-tree memory, cache hit rate, and total work. Pooling preserves a
-case's meaning before it earns credit for reducing its cost.
+Compare each justified mode against one fresh worker on the identical case
+manifest. Require equivalence before comparing cost. Report cold and warm runs
+separately, including tail latency, failures, CPU, peak process-tree memory,
+cache hit rate, and total work. Pooling preserves a case's meaning before it
+earns credit for reducing its cost.
 
 Compare agent-browser with direct Playwright only if backend choice depends on
 the result. Use the same browser build, scenario, probe script, readiness
@@ -950,7 +1018,7 @@ for that outcome, plus the corresponding oracle evidence. There is no separate
 
 | Gap  | Requirement and baseline                                                   | Resolution owner and unblock evidence                                                                               | Disposition                                                                       |
 | ---- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| GAP1 | R1/R3: no compiler, Python package, or real-page result exists.            | Maintainers implement the first slice and discharge V1–V3 for its narrow profile.                                   | Proposed work.                                                                    |
+| GAP1 | R1/R3: fixed-width Python checks work on controlled pages.                 | Maintainers demonstrate responsive diagnosis, V1–V3, and clean installation.                                        | Step 1.1 complete. Steps 1.2 and 1.3 remain open.                                 |
 | GAP2 | R2: no strategy, shrinker, or replay record exists.                        | Maintainers demonstrate the controlled failure island and V4/V6 through Python.                                     | Proposed work after the first slice.                                              |
 | GAP3 | R4: no fixture reset contract or pool cost evidence exists.                | Maintainers establish V5/V7 and resolve ToR Q3 with declared workloads and limits.                                  | Fresh isolation remains the baseline until evidence supports reuse.               |
 | GAP4 | R3: expanded and page-dependent Galen constructs have no profile evidence. | Maintainers prioritize corpus demand, prove declarative reuse, then resolve ToR Q2 before choosing a script engine. | Declarative expansion proposed; script execution gated.                           |
@@ -965,23 +1033,17 @@ constraint; it does not imply that Python users must install Rust. A wheel
 build and install experiment in the first slice resolves that packaging
 question.
 
-Durable decision-record candidates are the Galen compatibility/profile
-contract, agent-browser process adapter, and fixture isolation policy. They
-remain draft design decisions here; maintainers can record accepted decisions
-in architecture decision records without duplicating this entire document. Vibe
-Coder, Wildside, and df12-www provide internal application workloads for
-exercising delivered capabilities (see
-[ToR §4.1](terms-of-reference.md#41-internal-validation-targets)). Use them
-alongside controlled fixtures as appropriate. External recruitment does not
-gate implementation, and application use does not substitute for conformance
-evidence.
+[ADR 0001](adrs/adr-0001-galen-oracle-harness.md) and
+[ADR 0002](adrs/adr-0002-width-profile-proof-and-browser-ownership.md) record
+the implemented choices. Both headers remain proposed. Confirm owner decisions
+before changing their status. Restrict support claims to tested wheel and
+browser combinations. An ABI floor alone cannot establish support.
 
-This draft is ready to inform the first bounded implementation plan. No
-installed `execplans` skill was available during documentation authoring, so a
-subsequent implementation must inspect its then-current template and cite the
-accepted document revisions. The handoff includes R1/R3/R5, GAP1, V1–V3, the
-oracle/adapter pins, and the initial Python workflow; it does not authorize
-claiming later slices complete.
+Use [internal workloads](terms-of-reference.md#41-internal-validation-targets)
+to identify missing contracts. Prioritize declarative reuse or native layout
+predicates according to the observed gap. Either can use fresh execution.
+Require a demonstrated need beyond declarative reuse before evaluating a
+dynamic runtime. External recruitment remains outside acceptance.
 
 Re-check affected evidence after changes to the oracle, browser/driver,
 fixture, fonts, numeric conversion, probe implementation, serialized schema, or
@@ -993,8 +1055,8 @@ expand scope to make a patch appear conformant.
 ## 14. 1.1.2 implementation record
 
 The first Python width slice is implemented against the pinned browser and
-oracle. This section records the delivered subset and its limits; later
-sections remain proposals.
+oracle. This section records the delivered subset and its limits. Other
+capabilities remain proposals.
 
 - **Admission.** One `@objects` CSS-id declaration, one named section, one
   object block, and one inclusive integer `width` range written as
