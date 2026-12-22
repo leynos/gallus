@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@c325c8135eea3c3386b869c062cc8fb91381b4ef
+        uses: leynos/shared-actions/.github/actions/setup-rust@df9d870007fc64ef769c31987a25a0abb7ce0c3b
         with:
           rustflags: -D warnings
           # mold accelerates dev builds; coverage uses lld for llvm-tools compatibility.
@@ -58,7 +58,7 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@12d13f90bc3a5a1971bebad4beb09a4dfa962e91
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@c325c8135eea3c3386b869c062cc8fb91381b4ef
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@df9d870007fc64ef769c31987a25a0abb7ce0c3b
       # The checker is the shared CV-005 rules, pinned in the Makefile; it
       # proves the pull-request lane never reaches CodeScene and that only the
       # publisher uploads and advances the ratchet baseline.
@@ -117,7 +117,7 @@ jobs:
           echo "Coverage CFLAGS: -fuse-ld=lld"
           echo "Coverage LDFLAGS: -fuse-ld=lld"
       - name: Test and Measure Coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@c325c8135eea3c3386b869c062cc8fb91381b4ef
+        uses: leynos/shared-actions/.github/actions/generate-coverage@df9d870007fc64ef769c31987a25a0abb7ce0c3b
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
           RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
