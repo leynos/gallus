@@ -1,0 +1,399 @@
+# Cancel an in-flight width case promptly with a partial report (issue #25)
+
+This ExecPlan (execution plan) is a living document. The sections `Constraints`,
+`Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
+be kept up to date as work proceeds.
+
+Status: IN PROGRESS (approved by the user's implementation instruction of
+2026-12-22)
+
+Branch: `issue-25-cancel-an-in-flight-width-case-promptly-with-a-partial-report`
+
+Roadmap item: follow-up to roadmap task 1.1.2 in `docs/roadmap.md` (roadmap
+task 1.2.2 names issue #25 as the precondition for claiming a strict deadline).
+
+## Purpose / big picture
+
+An interrupted `BrowserViewPool.check` must stop the in-flight browser case
+promptly, raise `RunCancelled` with the latest validated partial report, and
+keep verified teardown ownership in native code until the browser tree is gone
+or the slot is quarantined. Today the Python boundary observes SIGINT, joins
+the scoped worker, and raises `RunCancelled` only after the whole bounded case
+(30 s budget plus 5 s cleanup reserve) finishes. The adapter also runs all
+commands in one `batch --json --bail` invocation, so the readiness wait is not
+observably separate and cannot be cancelled on its own.
+
+After this change, a SIGINT delivered during the readiness wait cancels the
+active CLI process group within about a second, `RunCancelled.report` carries a
+session-bearing partial `CaseResult`, the supervisor still closes the session,
+terminates verified-owned survivors, rescans, removes scratch state, and
+releases the slot only after verified cleanup. A cancellation before lease
+acquisition raises `RunCancelled` without inventing a session. A 30-second
+whole-case budget governs when the caller receives a result; cleanup that has
+started synchronously (a `kill` or recursive removal) is completed by the
+native supervisor, and admission stays held until that cleanup is verified.
+
+## Constraints
+
+- Keep the public Python API signature unchanged: `BrowserViewPool.check`,
+  `CaseResult`, and the exception hierarchy keep their current shape;
+  `RunCancelled.report` continues to carry a `CaseResult` when available.
+- Keep `MakeMeasurementPort` (`MeasurementPort::measure`) and `case::check`
+  working for ordinary Rust callers; new cancellation APIs are additive.
+- Keep PyO3 out of the core crate. Python dependency manifest gains no crate.
+- Keep the 30-second whole-case default and 5-second measurement reserve.
+- Never abandon a live browser tree: admission is not released and a
+  replacement case is not admitted while cleanup may still own processes or its
+  cleanup state is unverified. Unverified (argument-only) processes are never
+  signalled and quarantine the adapter.
+- Follow cap-std filesystem conventions, forbid `unsafe`, keep modules under
+  400 lines, and use structured `tracing` fields for new events.
+- Do not retroactively edit the completed 1.1.2 ExecPlan; add another amendment
+  amendment to ADR 0002 and update the guides.
+
+## Tolerances (exception triggers)
+
+Comparison base: `git rev-parse HEAD` immediately before issue #25 work
+(`d2a82db337b634fdc900aef99dc28ea236b4d783`). Counts are net lines (additions
+minus deletions) from `git diff --numstat <base>` excluding this ExecPlan file.
+Code means Rust and Python production sources and tests, plus executable
+scripts; configuration means manifests, locks and workflows; documentation
+means prose guides and ADRs excluding ExecPlans.
+
+- Files: escalate if more than 45 non-ExecPlan files change.
+- Code: escalate if more than 3,000 net lines change.
+- Configuration: escalate if more than 100 net lines change.
+- Documentation: escalate if more than 450 net lines change.
+- Interface: escalate before changing an existing public Rust or Python type
+  other than adding variants and additive methods explicitly named in this plan.
+- Dependencies: escalate before adding any new runtime or development crate.
+- Iterations: escalate if a focused test still fails after five repair
+  attempts without a new recorded diagnosis.
+- Architecture: escalate if verified teardown cannot preserve the existing
+  `ProcessRunner`, `ProcessTable`, and `DirectoryOps` seams.
+
+## Risks
+
+- Risk: a cancelled case's supervisor finishes cleanup after `check` returns;
+  the Python scratch root could be removed underneath it. Severity: high.
+  Likelihood: medium. Mitigation: `BrowserViewPool` tracks outstanding
+  `CaseRun` handles and `close()`/context exit waits for them with the GIL
+  released before removing an owned scratch root; `Drop` also drains them;
+  tests assert safe handoff.
+- Risk: detached worker threads leak admission or race slot reuse.
+  Severity: high. Likelihood: medium. Mitigation: the worker owns the admission
+  guard and slot lock for the whole case; foreground return at the deadline
+  never drops them; late completions are fenced by generation and quarantined
+  on failure; tests use explicit gates to hold cleanup and probe admission
+  transitions.
+- Risk: cancellation races process spawn or stream collection and leaves a
+  child alive. Severity: high. Likelihood: medium. Mitigation: the runner polls
+  the token in bounded slices during both wait and collection, terminates the
+  child group, proves reaping, and distinguishes unconfirmed termination as a
+  transport failure, never a clean cancellation.
+- Risk: the staged batches change observable timing or protocol handling.
+  Severity: medium. Likelihood: medium. Mitigation: each stage validates its
+  own echoes, exit status, bail semantics and byte cap using the existing
+  parser; existing adapter tests are updated to inspect all three stages while
+  keeping fault modes targeted at one stage.
+- Risk: cleanup continuation past the whole-case deadline changes the
+  superseded skip-at-deadline behaviour. Severity: medium. Likelihood: low.
+  Mitigation: record the contract change in the Decision log and ADR amendment;
+  the live whole-case deadline lanes still bound the caller's return, while
+  supervisor verification gets a fresh bounded attempt.
+
+## Progress
+
+- [x] (2026-12-22 23:20Z) Renamed branch and Lody session; recorded the
+  session link on issue #25; provisioned pinned Chrome and agent-browser.
+- [x] (2026-12-22 23:30Z) Reconnaissance of the Python boundary, adapter,
+  runner, case algebra, docs and tests; initial ExecPlan drafted.
+- [ ] `EP-M1` Stage setup/readiness/probe batches, add per-invocation
+  cancellation token, cancellation reason, progress snapshots and native run
+  handle; adapter tests and live cancellation test.
+- [ ] `EP-M2` Supervisor deadline ownership, cleanup continuation, quarantine
+  and admission retention, Python prompt cancellation and close handoff.
+- [ ] `EP-M3` Readiness-gated Python test, delayed-removal deadline test,
+  signal-handler and contention coverage, documentation updates, full gates,
+  CodeRabbit reviews, draft PR and merge.
+
+## Surprises & discoveries
+
+- Observation: the Python control code named in issue #25
+  (`python/src/pool.rs`) moved into `python/src/cancellation.rs` during PR #18
+  review; the scoped worker join is in `interrupted_outcome`. Evidence:
+  `python/src/cancellation.rs:66-106`. Impact: replace the scoped worker with a
+  native run handle rather than threading a token through the existing join
+  path.
+- Observation: `AgentBrowserAdapter::measure` holds a `MutexGuard<Slot>` and
+  an admission guard for its whole body, and `rows::measurement_from_rows`
+  assumes one 13-command batch with fixed indices. Evidence:
+  `src/agent_browser/mod.rs:213-248`, `src/agent_browser/rows.rs`;
+  `src/agent_browser/commands.rs:47-88`. Impact: staging requires local row
+  indices per stage and a supervisor that owns the slot/admission beyond a
+  caller deadline.
+
+## Decision log
+
+- D1. Cancellation is a per-invocation `CancellationToken` (`Arc<AtomicBool>`)
+  supplied when a case run starts, not an adapter-wide switch. Rationale: a
+  cancelled case must not affect a concurrent or later invocation; the Python
+  signature stays unchanged.
+- D2. The case sequence is three CLI batches on one lease: setup (`open`,
+  `set viewport`, `navigate`), readiness (single `wait` whose `--timeout` is
+  capped by remaining measurement allowance), and the existing nine-command
+  read-only probe pass. Rationale: makes wait start observable and lets
+  cancellation stop the waiting child; keeps the pinned CLI protocol and
+  two-frame geometry checks.
+- D3. Native work is owned by a detached supervisor thread and observed through
+  a `CaseRun` handle with cancellation token, latest `CaseResult` snapshot and
+  completion notification. `MeasurementPort::measure` starts a run and waits
+  only up to the whole-case deadline; the supervisor retains lease, admission,
+  slot and cleanup until verified completion.
+- D4. A caller-deadline expiry returns the best available result with a
+  cleanup-pending failure; it never claims verified cleanup. If cleanup later
+  verifies clean the slot becomes reusable; if it fails the slot is quarantined.
+- D5. After a cancellation the cleanup's graceful `close` gets a short bounded
+  attempt (one second cap) so the survivor scan and directory removals retain
+  their allowance; cleanup ignores the cancelled token.
+- D6. `MeasurementFailure::Cancelled` / `CaseReason::Cancelled` ("cancelled",
+  status `error`) represent cancellation in the existing report shape. A
+  partial snapshot before measurement carries `cancelled` plus session
+  evidence; an unfinished JSON response is never decoded into a verdict.
+- D7. The SteppingClock skip-at-deadline test encodes the residual accepted in
+  PR #18; under issue #25 cleanup continues with a fresh bounded verification
+  attempt while admission is held. Update that test and record the contract
+  change in ADR 0002.
+- D8. The interrupted-readiness Python test uses a wrapper around the pinned
+  CLI that positively acknowledges the readiness-only `wait` invocation before
+  SIGINT; timing starts at SIGINT and asserts `RunCancelled` under two seconds,
+  with separate bounded checks for eventual cleanup and a clean follow-up case.
+
+## Outcomes & retrospective
+
+To be filled in at completion.
+
+## Context and orientation
+
+Entry points and owners (baseline `d2a82db`):
+
+- `python/src/pool.rs` exports `BrowserViewPool` and owns the scratch root;
+  `python/src/cancellation.rs` polls signals and joins the worker;
+  `python/src/result.rs` and `python/src/errors.rs` map results and exceptions.
+- `src/case/` holds the pure algebra: `CancellationToken` will live in
+  `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/input.rs`, and
+  `MeasurementFailure`/`CaseReason` variants in `measurement.rs`/`result.rs`.
+  `outcome::outcome_case` maps an outcome to `CaseResult`; expose a
+  `pub(crate)` helper for adapter snapshots.
+- `src/agent_browser/` owns process execution. `mod.rs` owns slot/quarantine,
+  `lease.rs` creates the exclusive session/namespace/directories, `commands.rs`
+  builds the batch, `protocol.rs` validates rows, `rows.rs` turns rows into
+  measurements, `execute.rs` runs the batch, `process.rs` runs and bounds one
+  subprocess, `cleanup.rs`/`close.rs`/`ownership.rs`/`fs.rs` tear down, and
+  `run.rs` (new) will own `CaseRun` snapshots and the supervisor thread.
+- `tests/python/test_width_isolation.py` and `tests/python/interrupt_support.py`
+  exercise the interrupted Python child; `src/agent_browser/width_driver*.rs`
+  are adapter tests with `FakeRunner` and `width_driver_live.rs` is the ignored
+  host lane selected by `make width-adapter`.
+- Host tools now provisioned under ignored `target/`: Chrome for Testing
+  `159.0.8154.6` and agent-browser `0.45.0`; `make width-tools` and
+  `make width-agent-browser` provision them. The Python lane builds a local
+  Python 3.14 venv with maturin 1.16.0.
+
+Budget survey: the 1.1.2 ExecPlan ended at 18,676 net code lines against a
+20,000 ceiling; issue #25 adds focused concurrency, lifecycle and test code
+plus documentation. The category budgets in Tolerances give 3,000 code lines,
+which covers supervisor/runner/Python changes and the required deterministic
+and live tests, with a small contingency.
+
+## Conformance basis
+
+- Issue #25 (`https://github.com/leynos/gallus/issues/25`) desired behaviour:
+  prompt SIGINT/cancellation, partial evidence in `RunCancelled`, verified
+  teardown before slot release.
+- Owner-supplied Coding Plan for issue #25 (3 tasks: staged execution, owned
+  native state and notifications, named handoffs and documentation).
+- `docs/gallus-design.md` §3.3, §9.2, §11.1 (bounded work, cancellation,
+  `RunCancelled` report; currently notes the join limitation).
+- `docs/adrs/adr-0002-width-profile-proof-and-browser-ownership.md`
+  amendments of 2026-12-14 and 2026-12-18 (ownership verification and
+  best-effort cleanup deadline).
+- Repository instructions: `AGENTS.md` (Rust/Python/Markdown/commit rules),
+  `docs/documentation-style-guide.md`,
+  `docs/complexity-antipatterns-and-refactoring-strategies.md`.
+
+Trace: `ISSUE25-CANCEL -> EP-M1 -> width_driver tests + process tests`;
+`ISSUE25-CLEANUP -> EP-M2 -> width_driver live/fake tests + python tests`;
+`ISSUE25-READINESS-SIGNAL -> EP-M3 -> tests/python/test_width_isolation.py`.
+
+## Verification plan
+
+### Abstract model
+
+A case run has states: created (lease absent), leased (session identity
+published), measuring (stages setup, readiness, probe), cleaning (close,
+verified survivor scan/terminate/rescan, removals), and finished (verdict or
+failure, cleanup verified or failed). A cancellation token is a per-run
+monotonic flag. The caller observes either a completed `CaseResult` or
+`RunCancelled` with the latest published snapshot; the supervisor always
+observes the final outcome and owns admission, slot and lease until cleanup
+finishes.
+
+### Invariants and lemmas
+
+- `INV-CANCEL-PROMPT`: when a token is set during a child wait or collection,
+  the runner terminates the child group and returns a cancellation outcome
+  within the poll slice plus bounded reap/teardown, distinct from unconfirmed
+  teardown.
+- `INV-STAGE-ISOLATION`: each stage validates its own rows, exit status and
+  cap; no later stage starts after a failure or cancellation; aggregate batch
+  outcome is `completed` only after all stages succeed.
+- `INV-SNAPSHOT-VALID`: a published snapshot carries either partial
+  request/session metadata or a fully validated measurement, never a verdict
+  decoded from an incomplete response.
+- `INV-ADMISSION-OWNED`: admission and slot are held by the supervisor until
+  cleanup completes; foreground return never releases them; after
+  verified-clean completion the slot is reusable, after failure it is
+  quarantined and unsafe reuse blocked.
+- `INV-CLEANUP-INDEPENDENT`: cleanup does not observe the cancelled token and
+  always attempts close, verified survivor termination/rescan, and removals;
+  argument-only labels are never signalled.
+- `INV-PYTHON-HANDOFF`: `BrowserViewPool.close`/context exit waits for
+  outstanding runs with the GIL released before removing an owned scratch root.
+
+### Axioms
+
+- `AXIOM-PROC`: Linux `/proc` and `/bin/kill` behaviour as exercised by
+  existing live lanes; verified ownership is environment-based.
+- `AXIOM-CLI`: pinned agent-browser 0.45.0 executes each batch on an existing
+  session when invoked with the same session/namespace/environment.
+- `AXIOM-PYO3`: `Python::detach` releases the GIL around blocking waits and
+  `check_signals` reports pending SIGINT on the interpreter thread.
+
+### Methods per obligation
+
+- Obligation: `INV-CANCEL-PROMPT` and `INV-CLEANUP-INDEPENDENT`.
+  Method: parameterized and fake-clock adapter tests plus a live stand-in CLI
+  lane; Python SIGINT test. Rationale: process timing needs real child
+  processes and deterministic handoffs. Artefacts:
+  `src/agent_browser/width_driver_process.rs` (blocked child cancelled with a
+  handoff file), `width_driver_live.rs` (blocked readiness with recorded
+  handoff; cancellation leaves no survivor),
+  `tests/python/test_width_isolation.py`. Evidence: cancellation returns under
+  two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
+  no owned survivor remains. Non-vacuity: handoff proves the child is running
+  before cancel; an uncancelled control completes; removing the polling loop
+  must make the timeout test fail.
+- Obligation: `INV-STAGE-ISOLATION`.
+  Method: existing `FakeRunner` and stand-in CLI extended per stage with
+  targeted fault modes; table tests. Artefacts: `width_driver.rs`,
+  `width_driver_fake.rs`, `width_driver_live_cli.rs`. Evidence: failures at
+  setup/readiness/probe report the right reason and no later batch runs.
+  Non-vacuity: tests assert recorded stage order and that a readiness failure
+  records only setup+readiness invocations.
+- Obligation: `INV-SNAPSHOT-VALID`.
+  Method: unit tests with fake port and adapter progress snapshots. Artefacts:
+  `src/case/width_case.rs`, `width_driver*.rs`. Evidence: snapshot after
+  readiness failure has session evidence and `cancelled`/failure reason but no
+  measured width; snapshot after probe has validated measurement. Non-vacuity:
+  malformed partial JSON yields protocol failure not measurement.
+- Obligation: `INV-ADMISSION-OWNED` and `INV-PYTHON-HANDOFF`.
+  Method: deterministic gate tests with injected `DirectoryOps`/runner and a
+  short-budget companion plus live default-budget delayed removal. Artefacts:
+  `width_driver_*` tests and Python isolation tests. Evidence: result returns
+  within 30 s while delayed removal is gated; admission remains unavailable;
+  release gate yields eventual removal and verified reuse; failed scan
+  quarantines. Non-vacuity: gate asserts the removal started and is blocked at
+  the deadline; admission probe during hold is rejected.
+- Formal verification decision: no new proof kernel or model checker is
+  justified; the properties are concurrent/process lifecycle invariants
+  discharged by deterministic integration tests and live lanes, not arithmetic
+  kernels.
+
+### Suggested BDD features
+
+Existing `tests/features/width.feature` covers verdict outcomes; no new BDD
+runner work is required. Add adapter/Python deterministic tests listed above.
+
+## Plan of work
+
+### EP-M1 Stage and cancel native execution
+
+- Add `src/case/cancellation.rs` (`CancellationToken`), `OwnedCaseRequest`,
+  `MeasurementFailure::Cancelled`, `CaseReason::Cancelled` with mappings and
+  unit tests.
+- Split `src/agent_browser/commands.rs` into setup/readiness/probe builders;
+  update `execute.rs`, `rows.rs`, `lease.rs` evidence/batch outcome, and add
+  `src/agent_browser/run.rs` with `CaseRun` (latest snapshot, completion
+  condvar, supervisor thread starting the worker).
+- Add cancellation polling to `src/agent_browser/process.rs` wait and
+  collection with bounded slices, prompt group termination, and
+  unconfirmed-teardown distinction; add structured readiness-start event.
+- Update `FakeRunner`, `width_driver*.rs`, stand-in CLI and process tests.
+  Run focused `cargo test --lib width_driver` and
+  `cargo test --lib width_driver_process`.
+- Commit checkpoint; run deterministic gates and CodeRabbit review for this
+  milestone.
+
+### EP-M2 Deadline ownership, cleanup continuation, Python prompt cancel
+
+- Make `CaseRun`/supervisor own admission, slot, lease and final outcome;
+  `MeasurementPort::measure` waits only up to the whole-case deadline and
+  returns best available result with cleanup-pending failure; supervisor
+  continues cleanup, applies fresh bounded verification when the foreground
+  deadline expired, quarantines on failure, releases admission only after
+  verified cleanup/safe handoff.
+- Rewrite `python/src/cancellation.rs` to start a core `CaseRun`, poll signals
+  with GIL released, cancel token and return `RunCancelled` with latest
+  snapshot without joining; register outstanding runs in `BrowserViewPool`,
+  wait for them in `close`/`__exit__` with GIL detached, and drain in `Drop`.
+  Ensure non-KeyboardInterrupt signal exceptions are preserved.
+- Add adapter/Python tests for early interrupt, unrelated signal exception,
+  contention while cleanup held, delayed removal/termination, quarantine on
+  failed verification, and close handoff.
+- Commit checkpoint; gates and CodeRabbit review.
+
+### EP-M3 Acceptance evidence, docs and delivery
+
+- Gate interrupted-readiness Python test on a CLI wrapper handoff proving the
+  readiness-only invocation is in flight; assert SIGINT-to-`RunCancelled` under
+  two seconds, session match, pre-existing owned process, eventual no survivor,
+  clean follow-up case.
+- Update ADR 0002 (amendment closing #25 strict deadline and staged execution),
+  `docs/gallus-design.md` §9/§11, `docs/users-guide.md` cancellation and budget
+  behaviour, `docs/developers-guide.md` modules/events/tests; keep completed
+  1.1.2 ExecPlan untouched.
+- Run `make width-adapter`, `make width-python`, `make width-browser`,
+  `make verify-width` (if available), and ordinary gates `make check-fmt`,
+  `make lint`, `make test`, `make test-ui`, `make test-workflow-contracts`,
+  `make markdownlint`, `make spelling` (and `make nixie` if diagrams change).
+- Push and open draft PR with issue reference and Lody session link; run
+  CodeRabbit; shepherd to equilibrium with `pr-babysitting` and merge.
+
+## Milestones and plateaus
+
+- `EP-M1`: staged execution with cancellation-aware runner and `CaseRun`
+  snapshots. Discharges `ISSUE25-CANCEL`. Recovery: revert milestone commit; no
+  persisted format. Remaining: deadline supervisor and Python boundary.
+- `EP-M2`: supervisor deadline ownership, cleanup continuation, prompt Python
+  cancellation and safe close. Discharges `ISSUE25-CLEANUP`. Recovery: revert
+  milestone commit. Remaining: acceptance tests and docs.
+- `EP-M3`: readiness-gated evidence and documentation, gates, PR. Discharges
+  `ISSUE25-READINESS-SIGNAL` and delivery.
+- Compatibility decision: none; pre-1.0 internal API, Python signature
+  unchanged.
+
+## Appendix: files and commands
+
+Focused commands used during development:
+
+```sh
+cargo test --lib width_driver
+cargo test --lib width_driver_process
+cargo test --manifest-path python/Cargo.toml --lib
+make width-adapter
+make width-python
+```
+
+Logs go under `/tmp` and do not belong in the repository.
