@@ -98,7 +98,7 @@ compact and omits build output such as `target/`.
 ## Path responsibilities
 
 - `.cargo/config.toml`: Configures Cargo defaults for local development,
-  including the Linux linker and the Cranelift and thread development flags.
+  including the Linux linker and the thread development flag.
 - `.config/nextest.toml`: Bounds test runs with per-test and whole-run timeouts
   and serializes compiler-spawning tests in a `nested-cargo` group.
 - `.github/cv005.toml`: Selects the workflows and output policy for the shared

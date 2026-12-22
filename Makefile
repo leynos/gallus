@@ -17,14 +17,15 @@ INHERITED_RUST_FLAGS := $(RUSTFLAGS)
 RUST_FLAGS ?=
 RUST_FLAGS := $(INHERITED_RUST_FLAGS) -D warnings $(RUST_FLAGS)
 DEV_LINKER_FLAGS ?= $(if $(filter Linux,$(shell uname -s)),-C link-arg=-fuse-ld=mold)
-# Development builds use Cranelift through rustc's nightly flag and run the
-# compiler frontend on eight threads. Coverage, Whitaker and release omit both:
-# instrumented coverage and release linking must keep the platform codegen.
-DEV_CODEGEN_FLAGS ?= -Zthreads=8 -Zcodegen-backend=cranelift
+# Development builds run the compiler frontend on eight threads and use the
+# default LLVM backend. Cranelift is opt-in: override DEV_CODEGEN_FLAGS with
+# `-Zthreads=8 -Zcodegen-backend=cranelift`. Coverage, Whitaker and release do
+# not read it, so they always keep the platform codegen.
+DEV_CODEGEN_FLAGS ?= -Zthreads=8
 DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(DEV_CODEGEN_FLAGS) $(DEV_LINKER_FLAGS)
-# Host lanes that exercise hashing or browser fixtures avoid Cranelift's
-# current gaps (for example `llvm.x86.sse2.pmulhu.w`) while keeping the pinned
-# linker and denied warnings.
+# Host lanes that exercise hashing or browser fixtures never take the opt-in
+# Cranelift flags, because of its current gaps (for example
+# `llvm.x86.sse2.pmulhu.w`). They keep the pinned linker and denied warnings.
 HOST_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(DEV_LINKER_FLAGS)
 WHITAKER_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS)
 RELEASE_RUST_FLAGS ?= $(POLONIUS_FLAGS)

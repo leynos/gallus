@@ -51,10 +51,11 @@ Testing" section for behaviour, and promote surviving mutants into new tests.
 
 ## Tooling
 
-Development builds use Cranelift for debug code generation. On Linux targets,
-`.cargo/config.toml` configures clang to link with `mold` so debug builds link
-quickly. Coverage generation uses `lld` because LLVM coverage tooling expects
-LLVM-compatible linker behaviour.
+Development builds use the default LLVM backend; Cranelift is
+[opt-in](#opting-in-to-cranelift). On Linux targets, `.cargo/config.toml`
+configures clang to link with `mold` so debug builds link quickly. Coverage
+generation uses `lld` because LLVM coverage tooling expects LLVM-compatible
+linker behaviour.
 
 ### Build tools and effective flags
 
@@ -69,22 +70,33 @@ and `sha256sum` on Linux, where it downloads and verifies the pinned `mold`
 archive.
 
 The development flags live in two places. `.cargo/config.toml` supplies
-`-Zcodegen-backend=cranelift` and `-Zthreads=8` to bare Cargo commands, and the
-Makefile composes the same values into `DEV_RUST_FLAGS` for its recipes. Cargo
-selects one `rustflags` source rather than merging them, so the Linux `cfg`
-table repeats every flag as well as the `mold` link argument, and an assigned
-`RUSTFLAGS` environment variable replaces all of them. Coverage, Whitaker, and
-release therefore use their own composed routes and omit the threading and
-Cranelift defaults. The release route keeps `-Zpolonius=next` only for a
-project whose source needs the borrow-checker analysis; every other project
-clears `RUSTFLAGS` and uses stable Cargo, which cannot parse nightly-only flags.
+`-Zthreads=8` to bare Cargo commands, and the Makefile composes the same value
+into `DEV_RUST_FLAGS` for its recipes. Cargo selects one `rustflags` source
+rather than merging them, so the Linux `cfg` table repeats every flag as well
+as the `mold` link argument, and an assigned `RUSTFLAGS` environment variable
+replaces all of them. Coverage, Whitaker, and release therefore use their own
+composed routes and omit the threading default. The release route keeps
+`-Zpolonius=next` only for a project whose source needs the borrow-checker
+analysis; every other project clears `RUSTFLAGS` and uses stable Cargo, which
+cannot parse nightly-only flags.
 
 The host-only `width-browser` and `width-reference` lanes override `RUSTFLAGS`
 with `HOST_RUST_FLAGS`. That route keeps warnings denied, the pinned `mold`
-linker and the same toolchain, but omits the Cranelift codegen backend because
-the current Cranelift release cannot compile the SHA-2 path this host selects
-(`llvm.x86.sse2.pmulhu.w`). Ordinary gates, including `make test`, continue to
-use `DEV_RUST_FLAGS`; only the live browser lanes take the host route.
+linker and the same toolchain, and never takes the opt-in Cranelift flags
+because the current Cranelift release cannot compile the SHA-2 path this host
+selects (`llvm.x86.sse2.pmulhu.w`). Ordinary gates, including `make test`,
+continue to use `DEV_RUST_FLAGS`; only the live browser lanes take the host
+route.
+
+#### Opting in to Cranelift
+
+Override the development code generation flags on the command line:
+
+```sh
+make test DEV_CODEGEN_FLAGS="-Zthreads=8 -Zcodegen-backend=cranelift"
+```
+
+`make install-cranelift` installs the component if it is missing.
 
 Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
