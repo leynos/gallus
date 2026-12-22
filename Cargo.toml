@@ -45,7 +45,7 @@ tempfile = "3.27.0"
 tracing-test = "0.2.6"
 
 # Development builds keep neither incremental state nor debug information, so
-# the target directory stays small and Cranelift rebuilds stay fast. Set
+# the target directory stays small and rebuilds stay fast. Set
 # CARGO_PROFILE_DEV_DEBUG=true to debug, or CARGO_INCREMENTAL=1 to rebuild
 # incrementally.
 [profile.dev]

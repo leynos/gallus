@@ -86,7 +86,8 @@ jobs:
           python-version: '3.x'
       # The shared action owns the installer version, its archive checksums,
       # the bootstrap cache and the no-source-fallback policy. Cranelift is
-      # installed because development builds select that codegen backend.
+      # installed because rust-toolchain.toml lists it for opt-in builds, and
+      # `make check-build-tools` requires every listed component.
       - name: Install Whitaker
         uses: leynos/shared-actions/.github/actions/install-whitaker@0eabb6bc07148981de5da395e30cd78d83f5c7c2
         with:

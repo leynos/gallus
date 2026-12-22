@@ -251,7 +251,7 @@ project:
     `RUST_FLAGS` both pass `-D warnings`, so documentation and Clippy warnings
     fail the command unless those variables are overridden. Whitaker's exit
     status decides its findings. Clippy gets the development flag route and
-    Whitaker its own, which omits the development codegen backend.
+    Whitaker its own, which omits the development flags.
     `check-build-tools` is read-only; it never installs a tool.
   - `make test` executes:
 
