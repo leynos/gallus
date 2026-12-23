@@ -121,9 +121,12 @@ pub(super) struct SteppingClock {
 }
 
 impl SteppingClock {
-    pub(super) fn new(step: Duration) -> Self {
+    pub(super) fn new(step: Duration) -> Self { Self::lagging(step, Duration::ZERO) }
+
+    pub(super) fn lagging(step: Duration, lag: Duration) -> Self {
+        let now = std::time::Instant::now();
         Self {
-            base: std::time::Instant::now(),
+            base: now.checked_sub(lag).unwrap_or(now),
             step,
             ticks: std::sync::atomic::AtomicU64::new(0),
         }

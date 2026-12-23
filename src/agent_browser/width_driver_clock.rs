@@ -3,7 +3,11 @@
 //! A stepping clock proves the caller's pending-deadline path follows the
 //! adapter's clock rather than reading wall time or sleeping in real time.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
 
 use rstest::rstest;
 use tempfile::TempDir;
@@ -35,8 +39,11 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
         inner: Arc::clone(&inner),
         gate,
     });
-    let clock = Arc::new(SteppingClock::new(Duration::from_secs(10)));
-    let stepping = Arc::clone(&clock);
+    let clock = Arc::new(SteppingClock::lagging(
+        Duration::from_secs(10),
+        Duration::from_secs(3600),
+    ));
+    let waiter_clock = Arc::clone(&clock);
     let injected: Arc<dyn Clock> = clock;
     let adapter = AgentBrowserAdapter::with_support(
         short_config(&root),
@@ -53,10 +60,29 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached before the caller wait");
 
-    let ticks_before = stepping.ticks();
-    let pending = run.wait_until(Duration::from_millis(100));
-    let ticks_after = stepping.ticks();
+    let (observed_tx, observed_rx) = mpsc::channel();
+    let waiter_run = run.clone();
+    let waiter = thread::spawn(move || {
+        let ticks_before = waiter_clock.ticks();
+        let pending = waiter_run.wait_until(Duration::from_millis(100));
+        let ticks_after = waiter_clock.ticks();
+        observed_tx
+            .send((pending, ticks_before, ticks_after))
+            .expect("the wait observation should be received");
+    });
+    let received = observed_rx.recv_timeout(Duration::from_secs(2));
+    let supervisor_was_running = !run.is_finished();
 
+    run.cancel();
+    release.send(()).expect("the readiness gate should release");
+    let finished = run.wait_completed_result();
+    waiter
+        .join()
+        .expect("the wait thread should finish after cleanup");
+
+    let (pending, ticks_before, ticks_after) = received.unwrap_or_else(|error| {
+        panic!("wait_until must expire using the injected clock without blocking: {error}")
+    });
     assert!(
         ticks_after.saturating_sub(ticks_before) >= 3,
         "wait_until must read its deadline and elapsed time from the injected clock: \
@@ -80,13 +106,9 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
         "the pending report must retain the unobserved lease evidence: {pending:?}"
     );
     assert!(
-        !run.is_finished(),
+        supervisor_was_running,
         "a pending caller wait must leave the supervisor owning cleanup"
     );
-
-    run.cancel();
-    release.send(()).expect("the readiness gate should release");
-    let finished = run.wait_completed_result();
     assert_eq!(
         finished.reason().name(),
         "cancelled",
