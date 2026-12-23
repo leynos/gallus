@@ -209,6 +209,9 @@ means prose guides and ADRs excluding ExecPlans.
 - D10. A stage that fails or is cancelled without an observed exit status
   marks the aggregate batch outcome `unobserved` (`BatchProgress::mark_failed`)
   so a cancelled readiness wait never reports a completed batch.
+- D12. Measurement and cleanup panics are caught inside the supervisor
+  (`run_supervisor.rs`) so a held lease is still cleaned up, quarantined on
+  failure and published to completion; an outer guard remains as a backstop.
 - D11. `CaseRun::cancellation_report` returns `None` when neither evidence nor
   a measurement has been published, so a cancellation before lease acquisition
   never invents a session.

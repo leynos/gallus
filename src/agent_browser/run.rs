@@ -41,6 +41,9 @@ use crate::case::{
     outcome_case,
 };
 
+#[path = "run_supervisor.rs"]
+mod supervisor;
+
 /// A structured report snapshot of one supervised run.
 #[derive(Debug, Clone, Default)]
 struct Progress {
@@ -109,8 +112,11 @@ impl CaseRun {
             .name("gallus-width-case".to_owned())
             .spawn(move || {
                 let _span = caller_span.enter();
+                // Measurement panics are handled inside `supervise` so the
+                // lease is still cleaned up; this outer guard only keeps a
+                // terminal outcome for an unexpected panic elsewhere.
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    supervise(&adapter, &supervisor_run)
+                    supervisor::supervise(&adapter, &supervisor_run)
                 }))
                 .unwrap_or_else(|_| {
                     rows::failure_outcome(MeasurementFailure::Transport(
@@ -316,46 +322,6 @@ impl CaseRun {
         drop(state);
         self.shared.completion.notify_all();
     }
-}
-
-/// Runs one supervised case and returns the final outcome.
-fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> MeasurementOutcome {
-    let started = adapter.support.clock.now();
-    if run.is_cancelled() {
-        return rows::failure_outcome(MeasurementFailure::Cancelled);
-    }
-    let Some(admission) = adapter.support.admission.try_acquire() else {
-        return *adapter.busy_outcome();
-    };
-    let (mut slot, generation) = match adapter.open_case() {
-        Ok(opened) => opened,
-        Err(outcome) => return *outcome,
-    };
-    if run.is_cancelled() {
-        return rows::failure_outcome(MeasurementFailure::Cancelled);
-    }
-    let span = tracing::info_span!("agent_browser.case", adapter_id = adapter.id, generation);
-    let _case_span = span.enter();
-    let lease = match adapter.acquire_lease(generation) {
-        Ok(lease) => lease,
-        Err(outcome) => return *outcome,
-    };
-    run.publish_evidence(lease.evidence(BatchOutcome::Unobserved));
-    let request = run.shared.request.borrowed();
-    let inputs = super::execute::StageInputs {
-        lease: &lease,
-        request: &request,
-        started,
-        run,
-    };
-    let execution = adapter.execute_stages(&inputs);
-    let cleanup = adapter.cleanup_at(&lease, started, Some(&run.token()));
-    let outcome = rows::assemble(execution.measured, cleanup, &lease, execution.batch);
-    adapter.record_quarantine(&mut slot, &outcome, generation);
-    adapter.record_outcome_metrics(&outcome, started);
-    drop(slot);
-    drop(admission);
-    outcome
 }
 
 fn lock_state(shared: &RunShared) -> MutexGuard<'_, RunState> {

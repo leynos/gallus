@@ -141,7 +141,16 @@ fn panic_now() -> ! {
 }
 
 impl ProcessRunner for PanickingRunner {
-    fn run(&self, _spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> { panic_now() }
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        if super::support::stage_of(spec) == "close" {
+            return Ok(ProcessOutput {
+                status: Some(0),
+                stdout: Vec::new(),
+                is_truncated: false,
+            });
+        }
+        panic_now()
+    }
 }
 
 #[test]
@@ -163,11 +172,15 @@ fn a_supervisor_panic_publishes_a_transport_failure() {
         result
             .reason()
             .detail()
-            .is_some_and(|detail| detail.contains("supervisor panicked")),
+            .is_some_and(|detail| detail.contains("execution panicked")),
         "the panic failure must be explicit: {result:?}"
     );
     assert!(
         run.is_finished(),
-        "a panicked supervisor must still publish a terminal outcome"
+        "a panicked case must still publish a terminal outcome"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "cleanup must still remove the scratch root after a measurement panic"
     );
 }
