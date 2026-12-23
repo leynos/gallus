@@ -145,7 +145,7 @@ means prose guides and ADRs excluding ExecPlans.
   only an observed non-zero exit or `unobserved` between stages
   (`BatchProgress::interim_outcome`), with in-flight snapshot assertions in the
   readiness and probe cancellation tests.
-- [x] (2026-12-23 17:00Z) CodeRabbit review round 4 findings addressed:
+- [x] (2026-12-23 04:15Z) CodeRabbit review round 4 findings addressed:
   cancelled cleanup passes no token to an already-cancelled graceful close and
   documents the exception; `AgentBrowserAdapter::drain` tracks outstanding
   supervisors with a registration guard; property tests cover `BatchProgress`,
@@ -154,11 +154,17 @@ means prose guides and ADRs excluding ExecPlans.
   metrics tests assert observable teardown and non-zero metric values; Python
   lifecycle tests cover closed-pool rejection, close waiting for verified
   cleanup, and Drop draining an outstanding run.
-- [x] (2026-12-23 17:30Z) The four Python lifecycle tests pass, and the
+- [x] (2026-12-23 04:45Z) The four Python lifecycle tests pass, and the
   official `make width-python` lane passes all 23 Python tests with the pinned
   tools and Python 3.14 venv. The close-delay fixture was shortened to 0.05 s
   so the wrapper forwards the real close inside the process runner's wait
   budget for a 1 s close allowance.
+- [x] (2026-12-23 05:30Z) Local `coderabbit review --agent` findings addressed:
+  close budget and token now come from one cancellation observation through
+  `close_request` (with a unit test), the drain waiter test uses a completion
+  channel instead of a sleep, and the Python readiness wrapper kills and reaps
+  a survivor whose PID handoff times out before publishing readiness. All
+  deterministic gates and `make width-python` (23 passed) pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 
 ## Surprises & discoveries
@@ -222,8 +228,10 @@ means prose guides and ADRs excluding ExecPlans.
   directory removals retain their allowance. When a cancellation is already set
   at cleanup start, `close` receives no cancellation token, so that earlier
   request cannot cut the graceful close short; a cancellation arriving while
-  `close` runs is still forwarded and stops it promptly. Verified survivor
-  termination, rescan and directory removals always run.
+  `close` runs is still forwarded and stops it promptly. The budget and token
+  come from one cancellation observation so a race between separate checks
+  cannot pair a full budget with no token. Verified survivor termination,
+  rescan and directory removals always run.
 - D6. `MeasurementFailure::Cancelled` / `CaseReason::Cancelled` ("cancelled",
   status `error`) represent cancellation in the existing report shape. A
   partial snapshot before measurement carries `cancelled` plus session

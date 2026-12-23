@@ -64,7 +64,10 @@ fn lock(active: &Mutex<usize>) -> MutexGuard<'_, usize> {
 mod tests {
     //! Tests for outstanding-supervisor registration and drain waiting.
 
-    use std::sync::Arc;
+    use std::{
+        sync::{Arc, mpsc},
+        time::Duration,
+    };
 
     use super::Outstanding;
 
@@ -78,14 +81,27 @@ mod tests {
     fn a_registration_blocks_wait_idle_until_it_is_dropped() {
         let outstanding = Arc::new(Outstanding::default());
         let registration = outstanding.register();
+        let (done_tx, done_rx) = mpsc::channel();
         let waiter = {
             let shared = Arc::clone(&outstanding);
-            std::thread::spawn(move || shared.wait_idle())
+            std::thread::spawn(move || {
+                shared.wait_idle();
+                done_tx
+                    .send(())
+                    .expect("the drain waiter completion should be received");
+            })
         };
-        // Give the waiter a moment to block; it must not return while the
-        // registration is held.
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            matches!(
+                done_rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "wait_idle must not finish while a registration is held"
+        );
         drop(registration);
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("wait_idle must finish once the registration is dropped");
         waiter.join().expect("the drain waiter should finish");
     }
 }

@@ -251,17 +251,7 @@ impl AgentBrowserAdapter {
         let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
         let remaining_close = remaining.saturating_sub(CLEANUP_TAIL);
-        let close_budget = cancellation.map_or(remaining_close, |token| {
-            if token.is_cancelled() {
-                remaining_close.min(CANCELLED_CLOSE_GRACE)
-            } else {
-                remaining_close
-            }
-        });
-        // A cancellation that has already been requested must not cut the
-        // graceful close short; only a cancellation arriving while the close
-        // runs stops it promptly.
-        let close_cancellation = cancellation.filter(|token| !token.is_cancelled()).cloned();
+        let (close_budget, close_cancellation) = close_request(remaining_close, cancellation);
         let close = self.close_session(lease, close_budget, close_cancellation);
         let verification_deadline = self.verification_deadline(deadline);
         let survivors = self.inspect_survivors_within(&lease.ownership(), verification_deadline);
@@ -283,6 +273,25 @@ impl AgentBrowserAdapter {
             deadline,
             self.config.cleanup_budget,
         )
+    }
+}
+
+/// Selects the graceful close budget and cancellation token from one
+/// observation of the cancellation state.
+///
+/// A cancellation already set when cleanup starts caps the close and drops the
+/// token, so that earlier request cannot interrupt the bounded close attempt.
+/// Otherwise the live token is forwarded so a later cancellation still stops
+/// the close promptly. Reading the state once prevents the budget and token
+/// from disagreeing when a cancellation lands between separate checks.
+fn close_request(
+    remaining_close: Duration,
+    cancellation: Option<&CancellationToken>,
+) -> (Duration, Option<CancellationToken>) {
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        (remaining_close.min(CANCELLED_CLOSE_GRACE), None)
+    } else {
+        (remaining_close, cancellation.cloned())
     }
 }
 

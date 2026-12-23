@@ -218,7 +218,7 @@ is_readiness = (
 )
 if is_readiness and not os.path.exists(MARKER):
     init = r'''trap '' TERM; printf '%s' "$$" > "$1.tmp" && mv "$1.tmp" "$1"; while :; do sleep 1; done'''
-    subprocess.Popen(
+    descendant = subprocess.Popen(
         ["/usr/bin/setsid", "/bin/sh", "-c", init, "sh", SURVIVOR],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -227,6 +227,11 @@ if is_readiness and not os.path.exists(MARKER):
     deadline = time.monotonic() + 5.0
     while not os.path.exists(SURVIVOR) and time.monotonic() < deadline:
         time.sleep(0.01)
+    if not os.path.exists(SURVIVOR):
+        descendant.kill()
+        descendant.wait(timeout=5)
+        sys.stderr.write("the owned survivor did not publish its pid in time\\n")
+        sys.exit(1)
     marker_tmp = MARKER + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
         handle.write(str(os.getpid()))

@@ -1,10 +1,11 @@
-//! Property tests for the verified survivor-scan deadline selection.
+//! Tests for verified survivor-scan deadline selection and close requests.
 
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 
-use super::select_verification_deadline;
+use super::{CANCELLED_CLOSE_GRACE, close_request, select_verification_deadline};
+use crate::case::CancellationToken;
 
 proptest! {
     /// Verified survivor inspection always receives a bounded deadline when
@@ -70,5 +71,34 @@ fn deadline_selection_witnesses_cover_each_case() {
         select_verification_deadline(base, past, allowance),
         base.checked_add(allowance),
         "a passed deadline must receive a fresh bounded allowance"
+    );
+}
+
+/// The close request observes cancellation once: an active token keeps the
+/// remaining budget and is forwarded, while an already-cancelled token caps
+/// the close and receives no token.
+#[test]
+fn close_request_uses_one_cancellation_observation_for_budget_and_token() {
+    let remaining = Duration::from_secs(30);
+    let active = CancellationToken::new();
+    let (active_budget, active_token) = close_request(remaining, Some(&active));
+    assert_eq!(
+        active_budget, remaining,
+        "an active cancellation must keep the remaining close budget"
+    );
+    assert!(
+        active_token.is_some(),
+        "an active cancellation token must still stop a later close promptly"
+    );
+    active.cancel();
+    let (cancelled_budget, cancelled_token) = close_request(remaining, Some(&active));
+    assert_eq!(
+        cancelled_budget,
+        remaining.min(CANCELLED_CLOSE_GRACE),
+        "an already-cancelled cleanup must cap the close grace"
+    );
+    assert!(
+        cancelled_token.is_none(),
+        "an already-cancelled cleanup must not forward that token to close"
     );
 }
