@@ -13,7 +13,7 @@ use super::{
     ownership::{CaseOwnership, OwnershipScan},
     trace::{duration_millis, duration_millis_f64, failure_category},
 };
-use crate::case::MeasurementFailure;
+use crate::case::{CancellationToken, MeasurementFailure};
 
 /// The slice of the remaining budget kept back from `close` for the survivor
 /// scan and the directory removals that follow it.
@@ -212,7 +212,7 @@ impl AgentBrowserAdapter {
         &self,
         lease: &Lease,
         case_started: Instant,
-        was_cancelled: bool,
+        cancellation: Option<&CancellationToken>,
     ) -> Option<MeasurementFailure> {
         let started = self.support.clock.now();
         let span = tracing::info_span!(
@@ -221,7 +221,7 @@ impl AgentBrowserAdapter {
             generation = lease.generation
         );
         let _cleanup_span = span.enter();
-        let failure = self.compose_cleanup(lease, case_started, was_cancelled);
+        let failure = self.compose_cleanup(lease, case_started, cancellation);
         let elapsed = self.support.clock.now().saturating_duration_since(started);
         emit_cleanup(self.id, lease.generation, failure.as_ref(), elapsed);
         failure
@@ -231,7 +231,7 @@ impl AgentBrowserAdapter {
         &self,
         lease: &Lease,
         case_started: Instant,
-        was_cancelled: bool,
+        cancellation: Option<&CancellationToken>,
     ) -> Option<MeasurementFailure> {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories. The close is given
@@ -250,13 +250,15 @@ impl AgentBrowserAdapter {
         // accepted residual in issue #25).
         let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
-        let close_budget = remaining.saturating_sub(CLEANUP_TAIL);
-        let grace_budget = if was_cancelled {
-            close_budget.min(CANCELLED_CLOSE_GRACE)
-        } else {
-            close_budget
-        };
-        let close = self.close_session(lease, grace_budget);
+        let remaining_close = remaining.saturating_sub(CLEANUP_TAIL);
+        let close_budget = cancellation.map_or(remaining_close, |token| {
+            if token.is_cancelled() {
+                remaining_close.min(CANCELLED_CLOSE_GRACE)
+            } else {
+                remaining_close
+            }
+        });
+        let close = self.close_session(lease, close_budget, cancellation.cloned());
         let verification_deadline = self.verification_deadline(deadline);
         let survivors = self.inspect_survivors_within(&lease.ownership(), verification_deadline);
         let scratch = self.remove_case(lease);

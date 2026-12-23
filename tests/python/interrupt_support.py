@@ -7,7 +7,6 @@ the interruption test stays a readable sequence of steps.
 from __future__ import annotations
 
 import os
-import select
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -85,8 +84,21 @@ def readiness_wrapper(root: Path, real_agent_browser: str) -> tuple[Path, Path, 
     Every other invocation is forwarded to the real CLI. The first `wait`
     batch records its process, spawns a detached TERM-ignoring descendant that
     inherits the lease environment, and then blocks until cancelled. The marker
-    is written last, so its appearance proves both the readiness wait is in
-    flight and the owned survivor exists.
+    is published atomically last, so its appearance proves both the readiness
+    wait is in flight and the owned survivor exists.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+    real_agent_browser : str
+        Path to the pinned agent-browser executable to forward to.
+
+    Returns
+    -------
+    tuple[Path, Path, Path]
+        The wrapper script, the readiness marker, and the survivor PID file, in
+        that order.
     """
     marker = root / "readiness.marker"
     survivor = root / "readiness.survivor"
@@ -126,10 +138,14 @@ if is_readiness and not os.path.exists(MARKER):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    with open(SURVIVOR, "w", encoding="utf-8") as handle:
+    survivor_tmp = SURVIVOR + ".tmp"
+    with open(survivor_tmp, "w", encoding="utf-8") as handle:
         handle.write(str(child.pid))
-    with open(MARKER, "w", encoding="utf-8") as handle:
+    os.replace(survivor_tmp, SURVIVOR)
+    marker_tmp = MARKER + ".tmp"
+    with open(marker_tmp, "w", encoding="utf-8") as handle:
         handle.write(str(os.getpid()))
+    os.replace(marker_tmp, MARKER)
     time.sleep(120)
     sys.exit(0)
 completed = subprocess.run([REAL, *args], input=data if data else None)
@@ -142,7 +158,18 @@ sys.exit(completed.returncode)
 
 
 def process_session(pid: str) -> str:
-    """Returns the `--session` value from a process's command line."""
+    """Returns the `--session` value from a process's command line.
+
+    Parameters
+    ----------
+    pid : str
+        Process identifier whose command line is inspected.
+
+    Returns
+    -------
+    str
+        The session value, or an empty string when absent.
+    """
     command_line = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     arguments = [part.decode() for part in command_line if part]
     if "--session" not in arguments:
@@ -152,7 +179,20 @@ def process_session(pid: str) -> str:
 
 
 def wait_for_path(path: Path, timeout: float) -> bool:
-    """Waits for a file to appear, bounded so a stuck wrapper fails."""
+    """Waits for a file to appear, bounded so a stuck wrapper fails.
+
+    Parameters
+    ----------
+    path : Path
+        File whose appearance is awaited.
+    timeout : float
+        Maximum seconds to wait.
+
+    Returns
+    -------
+    bool
+        ``True`` when the path exists before the timeout.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.exists():
@@ -162,7 +202,13 @@ def wait_for_path(path: Path, timeout: float) -> bool:
 
 
 def kill_pid(pid: int) -> None:
-    """Kills a stray process, ignoring one that already exited."""
+    """Kills a stray process, ignoring one that already exited.
+
+    Parameters
+    ----------
+    pid : int
+        Process identifier to signal with ``SIGKILL``.
+    """
     try:
         os.kill(pid, 9)
     except ProcessLookupError:

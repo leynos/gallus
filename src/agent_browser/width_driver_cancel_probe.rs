@@ -11,7 +11,7 @@ use std::{
 
 use tempfile::TempDir;
 
-use super::cancel::{
+use super::cancel_support::{
     Gate,
     GatedRunner,
     PROBE,
@@ -24,10 +24,10 @@ use crate::{
     agent_browser::{
         CaseRun,
         admission::OpenAdmission,
-        process::{ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
+        process::{ProcessOutput, ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
         width_driver::fake::{FakeRunner, Mode},
     },
-    case::{BatchOutcome, CancellationToken},
+    case::{BatchOutcome, CancellationToken, MeasurementFailure},
 };
 
 /// The runner announces a stage's start once the child and its pipes are live,
@@ -129,5 +129,45 @@ fn cancelling_a_blocked_probe_returns_promptly_without_a_measurement() {
     assert!(
         super::fake::is_empty(root.path()),
         "the cancelled probe must still remove its scratch directory"
+    );
+}
+
+/// A runner that panics, proving a supervisor panic still publishes a terminal
+/// outcome so a draining `close` cannot wait forever.
+struct PanickingRunner;
+
+fn panic_now() -> ! {
+    panic!("the injected runner panicked");
+}
+
+impl ProcessRunner for PanickingRunner {
+    fn run(&self, _spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> { panic_now() }
+}
+
+#[test]
+fn a_supervisor_panic_publishes_a_transport_failure() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let adapter = gated_adapter(
+        Arc::new(PanickingRunner),
+        Arc::new(OpenAdmission),
+        short_config(&root),
+    );
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    let result = run.wait_completed_result();
+    assert_eq!(
+        result.reason().name(),
+        "transport",
+        "a supervisor panic must surface as a transport failure: {result:?}"
+    );
+    assert!(
+        result
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("supervisor panicked")),
+        "the panic failure must be explicit: {result:?}"
+    );
+    assert!(
+        run.is_finished(),
+        "a panicked supervisor must still publish a terminal outcome"
     );
 }

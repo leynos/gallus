@@ -8,12 +8,12 @@
 
 use std::{
     sync::{Arc, Mutex, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
 
-use super::cancel::{
+use super::cancel_support::{
     CLOSE,
     Gate,
     GatedDirectories,
@@ -79,9 +79,10 @@ fn a_deadline_return_keeps_admission_until_cleanup_verifies() {
             .is_some_and(|detail| detail.contains("pending")),
         "the pending deadline detail must be explicit: {deadline_result:?}"
     );
-    assert!(
-        deadline_result.measured().is_some() || deadline_result.status() == CaseStatus::Error,
-        "the deadline result must retain available evidence"
+    assert_eq!(
+        deadline_result.measured(),
+        Some(720),
+        "the pending deadline report must retain the completed measurement: {deadline_result:?}"
     );
     let busy = measure_on(&contender);
     assert_eq!(
@@ -148,6 +149,45 @@ fn a_failed_late_cleanup_quarantines_the_slot() {
     );
     drop(inner);
     drop(admission);
+}
+
+/// A cancellation requested while the graceful close is already running stops
+/// that close promptly, so cleanup proceeds to verification without waiting
+/// for the ordinary close budget and without misreporting the interrupted
+/// close as a cleanup failure.
+#[test]
+fn a_close_in_flight_observes_a_later_cancellation() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, _release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let token = CancellationToken::new();
+    let run = CaseRun::start(adapter, owned_request(), token.clone());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached");
+    let cancelled_at = Instant::now();
+    token.cancel();
+    let finished = run.wait_completed_result();
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(1),
+        "a close already running must observe a later cancellation promptly, took {:?}",
+        cancelled_at.elapsed()
+    );
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "a completed measurement survives an interrupted close: {finished:?}"
+    );
+    assert_eq!(
+        finished.measured(),
+        Some(720),
+        "the measured width must be retained: {finished:?}"
+    );
 }
 
 #[test]

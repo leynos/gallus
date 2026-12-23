@@ -298,10 +298,12 @@ fn global_metrics_snapshotter() -> &'static metrics_util::debugging::Snapshotter
 
 #[test]
 fn the_adapter_records_bounded_metrics() {
-    // The case supervisor runs on another thread, so a thread-local recorder
-    // would miss its metrics; one global debugging recorder is installed for
-    // this test and every later snapshot observes its own case.
+    // `make test` uses nextest, which runs each test in its own process, so
+    // this global recorder observes only this case's metrics. Compare deltas
+    // rather than presence so a case that emits nothing cannot pass on another
+    // case's samples.
     let snapshotter = global_metrics_snapshotter();
+    let before = snapshot_names(snapshotter);
     let root = TempDir::new().expect("the scratch root should exist");
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
     let table = Arc::new(FakeProcessTable::new(Vec::new()));
@@ -312,23 +314,34 @@ fn the_adapter_records_bounded_metrics() {
         CaseStatus::Passed,
         "the metrics sample must complete a passing case"
     );
-    let names: Vec<String> = snapshotter
-        .snapshot()
-        .into_vec()
-        .into_iter()
-        .map(|(key, ..)| key.key().name().to_owned())
-        .collect();
+    let after = snapshot_names(snapshotter);
     for expected in [
         "gallus.browser.case.outcomes",
         "gallus.browser.case.duration_ms",
         "gallus.browser.batch.duration_ms",
         "gallus.browser.cleanup.duration_ms",
     ] {
+        let delta = after
+            .get(expected)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(before.get(expected).copied().unwrap_or(0));
         assert!(
-            names.iter().any(|name| name == expected),
-            "the adapter must record {expected}; saw {names:?}"
+            delta >= 1,
+            "the adapter must record {expected} during this case; delta={delta}, \
+             before={before:?}, after={after:?}"
         );
     }
+}
+
+fn snapshot_names(
+    snapshotter: &metrics_util::debugging::Snapshotter,
+) -> std::collections::BTreeMap<String, usize> {
+    let mut names = std::collections::BTreeMap::new();
+    for (key, ..) in snapshotter.snapshot().into_vec() {
+        *names.entry(key.key().name().to_owned()).or_insert(0) += 1;
+    }
+    names
 }
 
 #[test]

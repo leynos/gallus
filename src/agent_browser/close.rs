@@ -3,13 +3,14 @@
 use std::{ffi::OsString, time::Duration};
 
 use super::{AgentBrowserAdapter, Lease, lease::environment, process::ProcessSpec};
-use crate::case::MeasurementFailure;
+use crate::case::{CancellationToken, MeasurementFailure};
 
 impl AgentBrowserAdapter {
     pub(super) fn close_session(
         &self,
         lease: &Lease,
         budget: Duration,
+        cancellation: Option<CancellationToken>,
     ) -> Option<MeasurementFailure> {
         let spec = ProcessSpec {
             program: self.config.executable.clone(),
@@ -24,7 +25,7 @@ impl AgentBrowserAdapter {
             working_directory: Some(lease.base.clone()),
             stdin: Vec::new(),
             deadline: budget,
-            cancellation: None,
+            cancellation,
             started_event: None,
         };
         match self.support.runner.run(&spec) {
@@ -33,6 +34,10 @@ impl AgentBrowserAdapter {
                 "close exited with status {:?}; diagnostics suppressed",
                 output.status
             ))),
+            // A cancellation stopping the graceful close is the goal of the
+            // request, not a close failure; the survivor scan that follows
+            // decides whether the tree was truly terminated.
+            Err(MeasurementFailure::Cancelled) => None,
             Err(error) => Some(MeasurementFailure::Cleanup(error.to_string())),
         }
     }

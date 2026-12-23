@@ -35,7 +35,7 @@ pub(super) struct Recorded {
 
 /// How the runner should answer one batch.
 #[derive(Debug, Clone)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     WellFormed(WellFormed),
     Raw {
         stdout: Vec<u8>,
@@ -47,7 +47,7 @@ pub(super) enum Mode {
 
 /// The synthesis knobs for a well-formed batch.
 #[derive(Debug, Clone)]
-pub(super) struct WellFormed {
+pub(crate) struct WellFormed {
     pub(super) width: u32,
     pub(super) second_width: Option<u32>,
     pub(super) fractional_width: Option<String>,

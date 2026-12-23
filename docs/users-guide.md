@@ -156,7 +156,8 @@ owned session, or with no report when the interrupt arrived before a session
 was leased. Cleanup continues in the native supervisor after `RunCancelled` is
 raised, and `BrowserViewPool.close()` (or leaving the `with` block) waits for
 that verified cleanup before removing an owned scratch root. A follow-up case
-is admitted only after the slot is verified clean or the pool is quarantined.
+is admitted only after verified-clean completion; failed verification
+quarantines the adapter and rejects further checks.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result. If the budget expires first, the

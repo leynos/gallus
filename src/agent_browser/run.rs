@@ -109,7 +109,14 @@ impl CaseRun {
             .name("gallus-width-case".to_owned())
             .spawn(move || {
                 let _span = caller_span.enter();
-                let outcome = supervise(&adapter, &supervisor_run);
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    supervise(&adapter, &supervisor_run)
+                }))
+                .unwrap_or_else(|_| {
+                    rows::failure_outcome(MeasurementFailure::Transport(
+                        "the case supervisor panicked".to_owned(),
+                    ))
+                });
                 supervisor_run.finish(outcome);
             });
         if let Err(error) = spawned {
@@ -249,10 +256,14 @@ impl CaseRun {
             .failure
             .clone()
             .unwrap_or(MeasurementFailure::Cancelled);
+        let cleanup = state
+            .outcome
+            .as_ref()
+            .and_then(|outcome| outcome.cleanup.clone());
         let outcome = MeasurementOutcome {
             measurement: progress.measurement.clone(),
             failure: Some(failure),
-            cleanup: None,
+            cleanup,
             evidence: progress.evidence.clone(),
         };
         Some(outcome_case(&self.shared.request.borrowed(), &outcome))
@@ -338,7 +349,7 @@ fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> MeasurementOutcome
         run,
     };
     let execution = adapter.execute_stages(&inputs);
-    let cleanup = adapter.cleanup_at(&lease, started, run.is_cancelled());
+    let cleanup = adapter.cleanup_at(&lease, started, Some(&run.token()));
     let outcome = rows::assemble(execution.measured, cleanup, &lease, execution.batch);
     adapter.record_quarantine(&mut slot, &outcome, generation);
     adapter.record_outcome_metrics(&outcome, started);

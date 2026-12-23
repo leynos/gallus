@@ -245,18 +245,20 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         text=True,
         env=environment,
     )
+    wrapper_pid: int | None = None
     survivor_pid: int | None = None
+    survivors_after: str | None = None
     try:
         assert wait_for_path(marker, 90), (
             "the readiness wait must be positively recorded as in flight"
             " before SIGINT"
         )
-        wrapper_pid = marker.read_text(encoding="utf-8").strip()
-        session = process_session(wrapper_pid)
+        wrapper_pid = int(marker.read_text(encoding="utf-8").strip())
+        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
+        session = process_session(str(wrapper_pid))
         assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
             f"the readiness process must carry a real session, got {session!r}"
         )
-        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
         assert surviving_processes(session), (
             "the owned survivor from the blocked readiness wait must exist"
             " before SIGINT"
@@ -264,12 +266,15 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=90)
+        survivors_after = surviving_processes(session)
     finally:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
         if survivor_pid is not None:
             kill_pid(survivor_pid)
+        if wrapper_pid is not None:
+            kill_pid(wrapper_pid)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -297,8 +302,9 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
     assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", sessions[0]), (
         f"the partial report must carry a real session identifier, got {sessions[0]!r}"
     )
-    assert not surviving_processes(sessions[0]), (
-        f"the cancelled case must leave no surviving owned process: {sessions[0]}"
+    assert survivors_after is not None, "the survivor check must have run"
+    assert not survivors_after, (
+        f"the cancelled case must leave no surviving owned process: {survivors_after}"
     )
     assert "FOLLOWUP=passed" in stdout, (
         "a clean follow-up case must pass after the verified cleanup:"
