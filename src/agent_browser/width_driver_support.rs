@@ -128,6 +128,8 @@ impl SteppingClock {
             ticks: std::sync::atomic::AtomicU64::new(0),
         }
     }
+
+    pub(super) fn ticks(&self) -> u64 { self.ticks.load(std::sync::atomic::Ordering::Relaxed) }
 }
 
 impl super::super::trace::Clock for SteppingClock {

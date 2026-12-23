@@ -251,6 +251,18 @@ means prose guides and ADRs excluding ExecPlans.
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
 
+- [x] (2026-12-23 12:10Z) Fourth local review round: the stepping-clock wait
+  test uses `rstest` and asserts that `wait_until` consumes the injected
+  clock's observations for its deadline and elapsed-time accounting, so an
+  `Instant::now()` implementation cannot satisfy the no-sleep intent. The full
+  repair gate set passes: `make check-fmt`, `make lint`, `make test` (336
+  passed, 17 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (27 files, 0 issues,
+  including spelling), `make test-scripts` (54 passed), Python crate tests (20
+  passed), `ruff check tests/python`, `make width-adapter` (7 passed),
+  `make width-python` (23 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit`.
+
 ## Surprises & discoveries
 
 - Observation: `BrowserViewPool::drop` cannot release the GIL through PyO3
