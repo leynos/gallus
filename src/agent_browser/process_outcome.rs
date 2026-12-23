@@ -95,7 +95,7 @@ pub(super) fn resolve(
         return Err(wait_error_failure(&detail, &collected));
     }
     if wait.is_cancelled {
-        return cancellation_outcome(collected);
+        return cancellation_outcome(collected, wait.status);
     }
     if wait.is_timed_out {
         return timeout_outcome(collected);
@@ -112,7 +112,9 @@ pub(super) fn resolve(
         Collection::Open {
             teardown: Ok(()),
             cancelled: true,
-        } => Err(MeasurementFailure::Cancelled),
+        } => Err(MeasurementFailure::Cancelled {
+            observed_exit: wait.status,
+        }),
         Collection::Open {
             teardown: Ok(()),
             cancelled: false,
@@ -178,14 +180,18 @@ fn timeout_outcome(collected: Collection) -> Result<ProcessOutput, MeasurementFa
 /// Maps an interrupted run to cancellation unless teardown is unconfirmed.
 ///
 /// A clean termination after cancellation is reported as
-/// [`MeasurementFailure::Cancelled`]; a failed teardown outranks it so a live
-/// child is never hidden behind a clean cancellation.
-fn cancellation_outcome(collected: Collection) -> Result<ProcessOutput, MeasurementFailure> {
+/// [`MeasurementFailure::Cancelled`] with any exit status already observed; a
+/// failed teardown outranks it so a live child is never hidden behind a clean
+/// cancellation.
+fn cancellation_outcome(
+    collected: Collection,
+    observed_exit: Option<i32>,
+) -> Result<ProcessOutput, MeasurementFailure> {
     match collected {
         Collection::Complete { .. }
         | Collection::Open {
             teardown: Ok(()), ..
-        } => Err(MeasurementFailure::Cancelled),
+        } => Err(MeasurementFailure::Cancelled { observed_exit }),
         Collection::Open {
             teardown: Err(error),
             ..

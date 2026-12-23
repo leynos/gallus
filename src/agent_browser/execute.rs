@@ -21,6 +21,10 @@ use super::{
 };
 use crate::case::{BatchOutcome, CaseRequest, Measurement, MeasurementFailure};
 
+#[path = "execute_progress.rs"]
+mod progress;
+use progress::BatchProgress;
+
 /// The bounded names of the three measurement stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -45,74 +49,6 @@ pub(super) struct Execution {
     pub(super) batch: BatchOutcome,
     /// The measurement produced by the probe pass, or its failure.
     pub(super) measured: Result<Measurement, MeasurementFailure>,
-}
-
-/// Tracks the observed exit status across stages so the aggregate outcome is
-/// completed only after the whole sequence succeeds.
-struct BatchProgress {
-    saw_stage: bool,
-    observed_nonzero: Option<i32>,
-    all_succeeded: bool,
-    probe_validated: bool,
-}
-
-impl BatchProgress {
-    const fn new() -> Self {
-        Self {
-            saw_stage: false,
-            observed_nonzero: None,
-            all_succeeded: true,
-            probe_validated: false,
-        }
-    }
-
-    fn observe(&mut self, status: Option<i32>, succeeded: bool) {
-        self.saw_stage = true;
-        if let Some(code) = status
-            && code != 0
-        {
-            self.observed_nonzero = Some(code);
-        }
-        self.all_succeeded = self.all_succeeded && succeeded && status == Some(0);
-    }
-
-    /// Records a stage that did not complete, such as a cancellation or a
-    /// process error, without an observed exit status.
-    const fn mark_failed(&mut self) {
-        self.saw_stage = true;
-        self.all_succeeded = false;
-        self.probe_validated = false;
-    }
-
-    /// Records that the probe rows formed a validated measurement.
-    const fn mark_probe_validated(&mut self) { self.probe_validated = true; }
-
-    /// Returns the outcome that may be published before the probe stage has
-    /// finished. Only an observed non-zero exit is final at this point; a
-    /// sequence whose later stages are still pending or were cancelled reads
-    /// as unobserved rather than completed.
-    const fn interim_outcome(&self) -> BatchOutcome {
-        if self.observed_nonzero.is_some() {
-            BatchOutcome::Failed
-        } else {
-            BatchOutcome::Unobserved
-        }
-    }
-
-    const fn outcome(&self) -> BatchOutcome {
-        if self.observed_nonzero.is_some() {
-            BatchOutcome::Failed
-        } else if self.is_complete() {
-            BatchOutcome::Completed
-        } else {
-            BatchOutcome::Unobserved
-        }
-    }
-
-    /// Reports whether every stage succeeded and the probe validated.
-    const fn is_complete(&self) -> bool {
-        self.probe_validated && self.saw_stage && self.all_succeeded
-    }
 }
 
 /// One stage's shared inputs, grouped so each stage reads as a short story.
@@ -215,7 +151,7 @@ impl<'a> StageContext<'a> {
         let output = match self.run_batched(&spec, stage) {
             Ok(output) => output,
             Err(failure) => {
-                self.progress.mark_failed();
+                self.progress.record_failure(&failure);
                 self.run.publish_failure(&failure);
                 return Err(failure);
             }
@@ -239,7 +175,9 @@ impl<'a> StageContext<'a> {
             return Ok(());
         }
         self.progress.mark_failed();
-        let failure = MeasurementFailure::Cancelled;
+        let failure = MeasurementFailure::Cancelled {
+            observed_exit: None,
+        };
         record_stage_cancellation(self.adapter.id, self.lease.generation, stage.name());
         self.run.publish_failure(&failure);
         Err(failure)
@@ -326,7 +264,7 @@ impl<'a> StageContext<'a> {
         result: Result<T, MeasurementFailure>,
     ) -> Result<T, MeasurementFailure> {
         if let Err(failure) = &result {
-            self.progress.mark_failed();
+            self.progress.record_failure(failure);
             self.run.publish_failure(failure);
         }
         result
@@ -390,7 +328,3 @@ fn batch_input(commands: &[CommandArgs]) -> Result<Vec<u8>, MeasurementFailure> 
     }
     Ok(input)
 }
-
-#[cfg(test)]
-#[path = "execute_tests.rs"]
-mod tests;

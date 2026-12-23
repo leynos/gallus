@@ -24,12 +24,12 @@ from gallus import BrowserViewPool, ConfigurationError, RunError
 from interrupt_support import (
     CHILD,
     hanging_server,
-    kill_pid,
     process_session,
     readiness_wrapper,
     surviving_processes,
     wait_for_path,
 )
+from process_handles import kill_process, open_process
 
 COLLISION_CHILD = """\
 import os
@@ -246,7 +246,8 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         env=environment,
     )
     wrapper_pid: int | None = None
-    survivor_pid: int | None = None
+    wrapper_handle: int | None = None
+    survivor_handle: int | None = None
     survivors_after: str | None = None
     try:
         assert wait_for_path(marker, 90), (
@@ -254,7 +255,10 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
             " before SIGINT"
         )
         wrapper_pid = int(marker.read_text(encoding="utf-8").strip())
-        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
+        wrapper_handle = open_process(wrapper_pid)
+        survivor_handle = open_process(
+            int(survivor_file.read_text(encoding="utf-8").strip())
+        )
         session = process_session(str(wrapper_pid))
         assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
             f"the readiness process must carry a real session, got {session!r}"
@@ -271,10 +275,8 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
-        if survivor_pid is not None:
-            kill_pid(survivor_pid)
-        if wrapper_pid is not None:
-            kill_pid(wrapper_pid)
+        kill_process(survivor_handle)
+        kill_process(wrapper_handle)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)

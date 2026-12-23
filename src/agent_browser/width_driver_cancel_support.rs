@@ -84,7 +84,9 @@ fn wait_for_release(
             .as_ref()
             .is_some_and(CancellationToken::is_cancelled)
         {
-            return Err(MeasurementFailure::Cancelled);
+            return Err(MeasurementFailure::Cancelled {
+                observed_exit: None,
+            });
         }
         match receiver.recv_timeout(Duration::from_millis(10)) {
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),

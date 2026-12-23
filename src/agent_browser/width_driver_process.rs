@@ -258,7 +258,7 @@ fn a_cancelled_drain_reports_cancellation() {
         },
     );
     assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
         "a cancelled collection must not turn a completed child into a transport error: \
          {outcome:?}"
     );

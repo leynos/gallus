@@ -175,7 +175,7 @@ fn failure_status(failure: &MeasurementFailure) -> (CaseStatus, CaseReason) {
         MeasurementFailure::Cleanup(detail) => {
             (CaseStatus::Error, CaseReason::Cleanup(detail.clone()))
         }
-        MeasurementFailure::Cancelled => (CaseStatus::Error, CaseReason::Cancelled),
+        MeasurementFailure::Cancelled { .. } => (CaseStatus::Error, CaseReason::Cancelled),
     }
 }
 

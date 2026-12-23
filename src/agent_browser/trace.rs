@@ -96,6 +96,6 @@ pub(super) const fn failure_category(failure: &MeasurementFailure) -> &'static s
         MeasurementFailure::Protocol(_) => "protocol",
         MeasurementFailure::Readiness(_) => "readiness",
         MeasurementFailure::Cleanup(_) => "cleanup",
-        MeasurementFailure::Cancelled => "cancelled",
+        MeasurementFailure::Cancelled { .. } => "cancelled",
     }
 }

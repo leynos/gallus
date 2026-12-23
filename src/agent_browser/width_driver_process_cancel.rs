@@ -125,7 +125,7 @@ fn a_cancelled_child_is_terminated_promptly() {
         .join()
         .expect("the canceller thread should finish");
     assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
         "a cancelled wait must report cancellation, not a timeout: {outcome:?}"
     );
     assert!(
@@ -177,7 +177,7 @@ fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
         .join()
         .expect("the canceller thread should finish");
     assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
         "a cancelled drain must report cancellation, not wait out its grace: {outcome:?}"
     );
     assert!(

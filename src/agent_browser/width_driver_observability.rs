@@ -75,23 +75,12 @@ fn a_pending_wait_expiry_warns_with_cleanup_pending_context() {
         "cancelled",
         "the supervisor must still finish with the cancellation reason: {finished:?}"
     );
-    assert!(
-        logs_contain("browser case wait expired while cleanup remained pending"),
-        "a pending wait expiry must emit a warning event"
-    );
-    assert!(
-        logs_contain("category=\"cleanup_pending\""),
-        "the pending wait warning must carry the cleanup_pending category"
-    );
-    assert!(
-        logs_contain("elapsed_ms="),
-        "the pending wait warning must record elapsed time"
-    );
-    assert!(
-        logs_contain("adapter_id=") && logs_contain("generation="),
-        "the pending wait warning must carry adapter and generation identity"
-    );
+    let adapter_id = run.adapter_id();
+    let generation = run
+        .generation()
+        .expect("the leased run must publish a generation");
     drop(release);
+    logs_assert(|lines: &[&str]| validate_pending_event(lines, adapter_id, generation));
 }
 
 #[tracing_test::traced_test]
@@ -121,42 +110,93 @@ fn cancellation_at_a_stage_boundary_emits_the_stage_name() {
         "cancelled",
         "the stage-boundary cancellation must remain the primary reason: {finished:?}"
     );
-    assert!(
-        logs_contain("browser case cancellation requested"),
-        "a cancellation request must emit an event"
-    );
-    assert!(
-        logs_contain("browser batch observed cancellation before start"),
-        "a stage-boundary cancellation must emit an event"
-    );
-    assert!(
-        logs_contain("phase=\"probe\""),
-        "the stage-boundary event must name the probe stage"
-    );
-    assert!(
-        logs_contain("category=\"cancelled\""),
-        "cancellation events must carry the bounded cancelled category"
-    );
-    assert!(
-        logs_contain("adapter_id=") && logs_contain("generation="),
-        "cancellation events must carry adapter and generation identity"
-    );
+    let adapter_id = run.adapter_id();
+    let generation = run
+        .generation()
+        .expect("the leased run must publish a generation");
+    logs_assert(|lines: &[&str]| validate_stage_cancellation_events(lines, adapter_id, generation));
 }
 
 #[tracing_test::traced_test]
 #[test]
 fn a_supervisor_spawn_failure_emits_a_bounded_error() {
     crate::agent_browser::trace::record_spawn_failure(7);
-    assert!(
-        logs_contain("cannot start the case supervisor"),
-        "a spawn failure must emit an error event"
-    );
-    assert!(
-        logs_contain("category=\"spawn\""),
-        "the spawn failure event must carry the bounded spawn category"
-    );
-    assert!(
-        logs_contain("adapter_id=") && logs_contain("generation="),
-        "the spawn failure event must carry adapter and generation identity"
-    );
+    logs_assert(|lines: &[&str]| validate_spawn_failure_event(lines));
+}
+
+fn validate_pending_event(lines: &[&str], adapter_id: u64, generation: u64) -> Result<(), String> {
+    let line = lines
+        .iter()
+        .find(|line| line.contains("browser case wait expired while cleanup remained pending"))
+        .ok_or_else(|| "a pending wait expiry must emit a warning event".to_owned())?;
+    require_fields(
+        line,
+        &[
+            "category=\"cleanup_pending\"".to_owned(),
+            "elapsed_ms=".to_owned(),
+            format!("adapter_id={adapter_id}"),
+            format!("generation={generation}"),
+        ],
+    )
+}
+
+fn validate_stage_cancellation_events(
+    lines: &[&str],
+    adapter_id: u64,
+    generation: u64,
+) -> Result<(), String> {
+    let identity = [
+        format!("adapter_id={adapter_id}"),
+        format!("generation={generation}"),
+    ];
+    let request = lines
+        .iter()
+        .find(|line| line.contains("browser case cancellation requested"))
+        .ok_or_else(|| "a cancellation request must emit an event".to_owned())?;
+    require_fields(
+        request,
+        &[
+            "category=\"cancelled\"".to_owned(),
+            identity[0].clone(),
+            identity[1].clone(),
+        ],
+    )?;
+    let boundary = lines
+        .iter()
+        .find(|line| line.contains("browser batch observed cancellation before start"))
+        .ok_or_else(|| "a stage-boundary cancellation must emit an event".to_owned())?;
+    require_fields(
+        boundary,
+        &[
+            "phase=\"probe\"".to_owned(),
+            "category=\"cancelled\"".to_owned(),
+            identity[0].clone(),
+            identity[1].clone(),
+        ],
+    )
+}
+
+fn validate_spawn_failure_event(lines: &[&str]) -> Result<(), String> {
+    let line = lines
+        .iter()
+        .find(|line| line.contains("cannot start the case supervisor"))
+        .ok_or_else(|| "a spawn failure must emit an error event".to_owned())?;
+    require_fields(
+        line,
+        &[
+            "category=\"spawn\"".to_owned(),
+            "adapter_id=7".to_owned(),
+            "generation=0".to_owned(),
+        ],
+    )
+}
+
+fn require_fields(line: &str, fields: &[String]) -> Result<(), String> {
+    fields.iter().try_for_each(|field| {
+        if line.contains(field) {
+            Ok(())
+        } else {
+            Err(format!("event record is missing {field}: {line}"))
+        }
+    })
 }

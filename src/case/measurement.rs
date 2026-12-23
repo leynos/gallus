@@ -197,7 +197,29 @@ pub enum MeasurementFailure {
     Cleanup(String),
     /// Cancellation stopped the measurement before it completed.
     #[error("the measurement was cancelled")]
-    Cancelled,
+    Cancelled {
+        /// Exit status observed before cancellation stopped collection.
+        observed_exit: Option<i32>,
+    },
+}
+
+impl MeasurementFailure {
+    /// Returns the non-zero exit status observed before cancellation, when the
+    /// failure carries one.
+    ///
+    /// # Returns
+    ///
+    /// `Some(status)` for a cancellation that preserved an observed non-zero
+    /// exit, otherwise `None`.
+    #[must_use]
+    pub const fn observed_nonzero_exit(&self) -> Option<i32> {
+        match self {
+            Self::Cancelled {
+                observed_exit: Some(status),
+            } if *status != 0 => Some(*status),
+            _ => None,
+        }
+    }
 }
 
 /// The outcome of one measurement attempt.

@@ -34,7 +34,7 @@ use crate::{
         Support,
         admission::OpenAdmission,
         fs::SystemDirectoryOps,
-        process::ProcessRunner,
+        process::{ProcessOutput, ProcessRunner, ProcessSpec},
         trace::SystemClock,
     },
     case::{
@@ -293,6 +293,60 @@ fn a_failed_readiness_batch_is_published_before_cleanup_finishes() {
 }
 
 #[test]
+fn a_cancelled_readiness_with_an_observed_nonzero_exit_reports_a_failed_batch() {
+    struct CancelledAfterExitRunner {
+        inner: Arc<dyn ProcessRunner>,
+    }
+
+    impl ProcessRunner for CancelledAfterExitRunner {
+        fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+            if super::support::stage_of(spec) == "readiness" {
+                return Err(MeasurementFailure::Cancelled {
+                    observed_exit: Some(7),
+                });
+            }
+            self.inner.run(spec)
+        }
+    }
+
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let gated: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let runner: Arc<dyn ProcessRunner> = Arc::new(CancelledAfterExitRunner { inner: gated });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached after the cancelled readiness failure");
+    let pending = run.wait_until_result(Duration::ZERO);
+    assert_eq!(
+        pending.reason().name(),
+        "cancelled",
+        "a cancelled readiness failure must keep cancellation as its reason: {pending:?}"
+    );
+    assert_eq!(
+        pending.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "an observed non-zero exit must publish a failed batch before cleanup: {pending:?}"
+    );
+    release.send(()).expect("the close gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "the final report must keep the failed batch after cleanup: {finished:?}"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the cancelled readiness case must still remove its scratch directory"
+    );
+}
+
+#[test]
 fn the_partial_report_keeps_request_metadata_and_session() {
     let shared = SessionEvidence {
         session: "gallus-test".to_owned(),
@@ -310,7 +364,9 @@ fn the_partial_report_keeps_request_metadata_and_session() {
     };
     let outcome = MeasurementOutcome {
         measurement: None,
-        failure: Some(MeasurementFailure::Cancelled),
+        failure: Some(MeasurementFailure::Cancelled {
+            observed_exit: None,
+        }),
         cleanup: None,
         evidence: Some(shared),
     };

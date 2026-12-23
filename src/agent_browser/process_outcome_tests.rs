@@ -86,8 +86,48 @@ fn a_cancelled_wait_with_successful_teardown_is_cancelled() {
         },
     );
     assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
         "a clean teardown after cancellation must report cancellation: {outcome:?}"
+    );
+}
+
+#[test]
+fn cancellation_during_collection_keeps_an_observed_nonzero_exit() {
+    let outcome = resolve(
+        completed(Some(7)),
+        Collection::Open {
+            teardown: Ok(()),
+            cancelled: true,
+        },
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Cancelled {
+                observed_exit: Some(7)
+            })
+        ),
+        "cancellation after a non-zero exit must retain the observed status: {outcome:?}"
+    );
+}
+
+#[test]
+fn cancellation_before_an_observed_exit_keeps_no_status() {
+    let outcome = resolve(
+        cancelled(),
+        Collection::Open {
+            teardown: Ok(()),
+            cancelled: true,
+        },
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Cancelled {
+                observed_exit: None
+            })
+        ),
+        "cancellation before any observed exit must not invent a status: {outcome:?}"
     );
 }
 

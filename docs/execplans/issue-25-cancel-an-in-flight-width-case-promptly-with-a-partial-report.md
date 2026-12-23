@@ -200,6 +200,21 @@ means prose guides and ADRs excluding ExecPlans.
   `make markdownlint`, `make spelling`, `make test-scripts` (54 passed), and
   Python crate tests (20 passed).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
+- [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
+  observed non-zero exit through `Cancelled { observed_exit }` and
+  `BatchProgress::record_failure`, with process-outcome and adapter tests;
+  observability tests match required fields and values on one captured record;
+  Python fallback cleanup uses pidfd handles; the interruption child re-raises
+  unexpected outer errors; and lifecycle tests accept a cancellation-capped
+  close while still detecting a missing wait. Validation: `make check-fmt`,
+  `make lint`, `make test` (330 passed, 17 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint`, `make spelling`,
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `make width-adapter` (7 passed), `make width-python` (23 passed),
+  `make width-browser` (1 passed), and `make verify-width` (14 verified).
+  Targeted Python mutations removing close waiting, drop draining, or run
+  registration each made the lifecycle tests fail, so no tested mutation went
+  undetected.
 
 ## Surprises & discoveries
 
@@ -345,6 +360,19 @@ means prose guides and ADRs excluding ExecPlans.
   the assertion. The gated wrapper ends its close invocation without forwarding
   the real CLI because those tests intercept the readiness wait, so the
   handshake completes inside the process runner's half-budget wait.
+- D18. Cancellation keeps the observed exit status in
+  `MeasurementFailure::Cancelled { observed_exit }`. A non-zero status observed
+  before cancellation stops collection is retained through `BatchProgress` so
+  the batch stays `Failed` while the case reason remains `Cancelled`; a
+  cancellation before any observed exit keeps `None` and remains `Unobserved`.
+- D19. Python lifecycle fallback cleanup uses pidfd handles opened while the
+  readiness wrapper and its survivor are known alive, so a late cleanup signal
+  cannot reach a reused PID. The lifecycle gate distinguishes a correct
+  cancellation-capped close from a missing wait by checking whether the gated
+  wrapper has exited while the gate is held: if it has not, the child returning
+  is a failure; if it has, cleanup was legitimately capped and the test
+  verifies supervisor completion through root removal and survivor evidence
+  instead of requiring `CLOSE_END`.
 
 ## Outcomes & retrospective
 

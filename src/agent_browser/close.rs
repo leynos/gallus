@@ -57,7 +57,7 @@ impl AgentBrowserAdapter {
             // A cancellation stopping the graceful close is the goal of the
             // request, not a close failure; the survivor scan that follows
             // decides whether the tree was truly terminated.
-            Err(MeasurementFailure::Cancelled) => None,
+            Err(MeasurementFailure::Cancelled { .. }) => None,
             // An already-requested cancellation caps the close so it cannot
             // consume the verification allowance. Reaching that cap is the
             // bounded outcome, not evidence of a failed close: the survivor

@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 
-use super::BatchProgress;
-use crate::case::BatchOutcome;
+use super::super::progress::BatchProgress;
+use crate::case::{BatchOutcome, MeasurementFailure};
 
 /// Builds a progress value from arbitrary stage observations and optional
 /// probe validation.
@@ -99,5 +99,23 @@ fn completion_requires_a_validated_probe_and_successful_stages() {
         observed.interim_outcome(),
         BatchOutcome::Failed,
         "an observed non-zero exit remains Failed in the interim outcome"
+    );
+    let mut cancelled_nonzero = BatchProgress::new();
+    cancelled_nonzero.record_failure(&MeasurementFailure::Cancelled {
+        observed_exit: Some(7),
+    });
+    assert_eq!(
+        cancelled_nonzero.interim_outcome(),
+        BatchOutcome::Failed,
+        "a cancellation that retained a non-zero exit must remain Failed"
+    );
+    let mut cancelled_clean = BatchProgress::new();
+    cancelled_clean.record_failure(&MeasurementFailure::Cancelled {
+        observed_exit: Some(0),
+    });
+    assert_eq!(
+        cancelled_clean.outcome(),
+        BatchOutcome::Unobserved,
+        "a cancellation before any non-zero exit must stay Unobserved"
     );
 }

@@ -271,7 +271,9 @@ impl CaseRun {
         let failure = progress
             .failure
             .clone()
-            .unwrap_or(MeasurementFailure::Cancelled);
+            .unwrap_or(MeasurementFailure::Cancelled {
+                observed_exit: None,
+            });
         let cleanup = state
             .outcome
             .as_ref()

@@ -1111,21 +1111,25 @@ capabilities remain proposals.
   and a bounded completion wait. Aggregate batch evidence stays `unobserved`
   until the probe stage has completed and its measurement rows have validated,
   so a partial report taken during readiness or probe, or after a probe batch
-  preparation or byte-cap failure, never claims a completed batch. Cleanup
-  still attempts `close`, verified survivor termination, and directory removals
-  within a five-second reserve; teardown already started can finish after the
-  deadline. A cancellation already requested before cleanup starts caps the
-  graceful close at one second without forwarding that cancelled token, while a
-  later cancellation still stops an in-flight close; stopping at that cap is
-  not itself a cleanup failure, and the survivor scan decides whether the tree
-  was terminated, quarantining the slot on any owned or unverified survivor.
-  Survivor verification still runs after the whole-case deadline with a fresh
-  bounded allowance. A bounded `measure` that returns with cleanup pending
-  requires callers to run `AgentBrowserAdapter::drain` before process exit, or
-  hold the `DrainGuard` from `AgentBrowserAdapter::drain_guard` across
-  unwinding assertions and call `DrainGuard::drain` before survivor inspection,
-  so no owned browser tree or scratch directory outlives the process. Cleanup
-  failure quarantines the adapter; there is no queue, retry, or warm reuse.
+  preparation or byte-cap failure, never claims a completed batch. An exit
+  status observed non-zero before cancellation stops output collection is
+  retained in the cancellation failure and still yields a failed batch rather
+  than unobserved, while cancellation before any observed exit stays
+  unobserved. Cleanup still attempts `close`, verified survivor termination,
+  and directory removals within a five-second reserve; teardown already started
+  can finish after the deadline. A cancellation already requested before
+  cleanup starts caps the graceful close at one second without forwarding that
+  cancelled token, while a later cancellation still stops an in-flight close;
+  stopping at that cap is not itself a cleanup failure, and the survivor scan
+  decides whether the tree was terminated, quarantining the slot on any owned
+  or unverified survivor. Survivor verification still runs after the whole-case
+  deadline with a fresh bounded allowance. A bounded `measure` that returns
+  with cleanup pending requires callers to run `AgentBrowserAdapter::drain`
+  before process exit, or hold the `DrainGuard` from
+  `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
+  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
+  scratch directory outlives the process. Cleanup failure quarantines the
+  adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the

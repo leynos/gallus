@@ -6,7 +6,6 @@ the interruption test stays a readable sequence of steps.
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,6 +71,7 @@ except BaseException as error:
             print("SESSION=" + session, flush=True)
         else:
             print("SESSION_MISSING", flush=True)
+    raise
 if was_cancelled:
     with gallus.BrowserViewPool(
         engine="chromium",
@@ -155,17 +155,18 @@ def readiness_wrapper(
 ) -> tuple[Path, Path, Path]:
     """Writes a wrapper that blocks the first readiness wait positively.
 
-    Every other invocation is forwarded to the real CLI, and each invocation is
-    recorded in the log returned by :func:`wrapper_log`. The first `wait` batch
-    records its process, spawns a detached TERM-ignoring descendant that
-    inherits the lease environment, and then blocks until cancelled. The
-    descendant publishes its own PID only after `setsid` and the TERM trap are
-    in place, and the marker is published atomically last, so its appearance
-    proves both the readiness wait is in flight and the owned survivor exists.
-    A `close` invocation optionally waits for `close_gate` to appear, then ends
-    without forwarding because the gated tests intercept the readiness wait and
-    open no real CLI session. This holds cleanup unfinished while staying inside
-    the cancellation cap, proving that close, context exit, and drop wait for it.
+    Except for a gated close, every invocation is forwarded to the real CLI,
+    and each invocation is recorded in the log returned by
+    :func:`wrapper_log`. The first `wait` batch records its process, spawns a
+    detached TERM-ignoring descendant that inherits the lease environment, and
+    then blocks until cancelled. The descendant publishes its own PID only after
+    `setsid` and the TERM trap are in place, and the marker is published
+    atomically last, so its appearance proves both the readiness wait is in
+    flight and the owned survivor exists. A `close` invocation with
+    `close_gate` waits for the gate, then ends without forwarding because the
+    gated tests intercept the readiness wait and open no real CLI session. This
+    holds cleanup unfinished while staying inside the cancellation cap, proving
+    that close, context exit, and drop wait for it.
 
     Parameters
     ----------
@@ -214,6 +215,7 @@ data = sys.stdin.buffer.read() if "close" not in args else b""
 if "close" in args:
     started_at = time.monotonic()
     log("CLOSE_START %.6f" % started_at)
+    log("ROOT_AT_CLOSE=" + ("1" if Path.cwd().parent.is_dir() else "0"))
     marker_tmp = CLOSE_STARTED + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
         handle.write("%.6f" % started_at)
@@ -321,20 +323,6 @@ def wait_for_path(path: Path, timeout: float) -> bool:
             return True
         time.sleep(0.02)
     return path.exists()
-
-
-def kill_pid(pid: int) -> None:
-    """Kills a stray process, ignoring one that already exited.
-
-    Parameters
-    ----------
-    pid : int
-        Process identifier to signal with ``SIGKILL``.
-    """
-    try:
-        os.kill(pid, 9)
-    except ProcessLookupError:
-        return
 
 
 def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str]:
