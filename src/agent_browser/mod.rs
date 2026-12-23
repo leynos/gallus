@@ -354,24 +354,6 @@ impl AgentBrowserAdapter {
         })
     }
 
-    fn record_quarantine(&self, slot: &mut Slot, outcome: &MeasurementOutcome, generation: u64) {
-        let Some(failure) = &outcome.cleanup else {
-            return;
-        };
-        slot.quarantined = Some(failure.to_string());
-        metrics::counter!(
-            "gallus.browser.quarantine",
-            "category" => failure_category(failure)
-        )
-        .increment(1);
-        tracing::warn!(
-            adapter_id = self.id,
-            generation,
-            category = failure_category(failure),
-            "browser adapter entered quarantine"
-        );
-    }
-
     pub(super) fn record_outcome_metrics(&self, outcome: &MeasurementOutcome, started: Instant) {
         metrics::counter!(
             "gallus.browser.case.outcomes",

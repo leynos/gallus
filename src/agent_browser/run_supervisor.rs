@@ -16,15 +16,139 @@ use crate::{
         cleanup::CleanupReport,
         execute,
         rows,
+        trace::failure_category,
     },
     case::{BatchOutcome, MeasurementFailure, MeasurementOutcome},
 };
+
+/// Marks the slot quarantined for a cleanup failure without emitting telemetry,
+/// so admission and quarantine state are in place before any callback that may
+/// panic.
+fn mark_quarantined(slot: &mut Slot, outcome: &MeasurementOutcome) {
+    let Some(failure) = &outcome.cleanup else {
+        return;
+    };
+    slot.quarantined = Some(failure.to_string());
+}
+
+impl AgentBrowserAdapter {
+    /// Emits the quarantine metric and event for a cleanup failure.
+    fn emit_quarantine(&self, outcome: &MeasurementOutcome, generation: u64) {
+        let Some(failure) = &outcome.cleanup else {
+            return;
+        };
+        metrics::counter!(
+            "gallus.browser.quarantine",
+            "category" => failure_category(failure)
+        )
+        .increment(1);
+        tracing::warn!(
+            adapter_id = self.id,
+            generation,
+            category = failure_category(failure),
+            "browser adapter entered quarantine"
+        );
+    }
+
+    /// Quarantines the slot when a supervisor panic leaves lease ownership
+    /// unverified, even if the panic happened before normal quarantine
+    /// recording.
+    pub(super) fn quarantine_panicked_case(&self, detail: String) {
+        let mut slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.quarantined.is_none() {
+            slot.quarantined = Some(detail);
+        }
+    }
+}
 
 /// A slot and admission held for one case before its lease is acquired.
 struct PreparedCase<'a> {
     slot: MutexGuard<'a, Slot>,
     admission: AdmissionGuard,
     generation: u64,
+}
+
+/// Owns the slot and admission while a case may still hold a lease.
+///
+/// Dropping the guard after a lease was acquired but before cleanup was
+/// verified keeps process-wide admission withheld and quarantines the slot, so
+/// an unexpected panic cannot release a possibly live browser tree.
+struct OwnershipGuard<'a, 'r> {
+    adapter: &'a AgentBrowserAdapter,
+    run: &'r CaseRun,
+    slot: Option<MutexGuard<'a, Slot>>,
+    admission: Option<AdmissionGuard>,
+    generation: u64,
+    is_finished: bool,
+}
+
+impl<'a, 'r> OwnershipGuard<'a, 'r> {
+    fn new(adapter: &'a AgentBrowserAdapter, run: &'r CaseRun, prepared: PreparedCase<'a>) -> Self {
+        let PreparedCase {
+            slot,
+            admission,
+            generation,
+        } = prepared;
+        Self {
+            adapter,
+            run,
+            slot: Some(slot),
+            admission: Some(admission),
+            generation,
+            is_finished: false,
+        }
+    }
+
+    fn finish(mut self, outcome: &MeasurementOutcome, is_ownership_verified: bool) {
+        let should_withhold = self.run.has_lease_ownership() && !is_ownership_verified;
+        self.is_finished = true;
+        self.release(should_withhold, outcome.cleanup.is_some());
+    }
+
+    fn release(&mut self, should_withhold: bool, has_cleanup_failure: bool) {
+        self.slot = None;
+        let Some(admission) = self.admission.take() else {
+            return;
+        };
+        if !should_withhold {
+            drop(admission);
+            return;
+        }
+        admission.withhold();
+        self.log_withheld(has_cleanup_failure);
+    }
+
+    fn log_withheld(&self, has_cleanup_failure: bool) {
+        if has_cleanup_failure && !std::thread::panicking() {
+            tracing::warn!(
+                adapter_id = self.adapter.id,
+                generation = self.generation,
+                category = "unverified_cleanup",
+                "process-wide browser admission withheld after unverified cleanup"
+            );
+        }
+    }
+}
+
+impl Drop for OwnershipGuard<'_, '_> {
+    fn drop(&mut self) {
+        if self.is_finished {
+            return;
+        }
+        let is_unverified = self.run.has_lease_ownership() && !self.run.is_ownership_verified();
+        if is_unverified && let Some(case_slot) = self.slot.as_mut() {
+            mark_quarantined(
+                case_slot,
+                &rows::failure_outcome(MeasurementFailure::Cleanup(
+                    "the case supervisor panicked before cleanup was verified".to_owned(),
+                )),
+            );
+        }
+        self.release(is_unverified, is_unverified);
+    }
 }
 
 /// Runs one supervised case and returns the final outcome and whether cleanup
@@ -48,40 +172,19 @@ fn run_prepared(
     prepared: PreparedCase<'_>,
     started: Instant,
 ) -> (MeasurementOutcome, bool) {
-    let PreparedCase {
-        mut slot,
-        admission,
-        generation,
-    } = prepared;
+    let generation = prepared.generation;
+    let mut ownership = OwnershipGuard::new(adapter, run, prepared);
     let span = tracing::info_span!("agent_browser.case", adapter_id = adapter.id, generation);
     let _case_span = span.enter();
     let (outcome, is_ownership_verified) = measure_on_lease(adapter, run, generation, started);
-    adapter.record_quarantine(&mut slot, &outcome, generation);
-    adapter.record_outcome_metrics(&outcome, started);
-    let should_withhold_admission = outcome.cleanup.is_some() && !is_ownership_verified;
-    drop(slot);
-    release_admission(admission, adapter.id, generation, should_withhold_admission);
-    (outcome, is_ownership_verified)
-}
-
-/// Releases process-wide admission, withholding it after unverified cleanup.
-fn release_admission(
-    admission: AdmissionGuard,
-    adapter_id: u64,
-    generation: u64,
-    should_withhold: bool,
-) {
-    if should_withhold {
-        admission.withhold();
-        tracing::warn!(
-            adapter_id,
-            generation,
-            category = "unverified_cleanup",
-            "process-wide browser admission withheld after unverified cleanup"
-        );
-    } else {
-        drop(admission);
+    run.publish_pending_outcome(outcome.clone(), is_ownership_verified);
+    if let Some(case_slot) = ownership.slot.as_mut() {
+        mark_quarantined(case_slot, &outcome);
     }
+    ownership.finish(&outcome, is_ownership_verified);
+    adapter.emit_quarantine(&outcome, generation);
+    adapter.record_outcome_metrics(&outcome, started);
+    (outcome, is_ownership_verified)
 }
 
 /// Opens the adapter slot, takes process-wide admission, and checks for a
@@ -148,8 +251,9 @@ fn measure_on_lease(
 ) -> (MeasurementOutcome, bool) {
     let lease = match adapter.acquire_lease(generation) {
         Ok(lease) => lease,
-        Err(outcome) => return (*outcome, false),
+        Err(outcome) => return (*outcome, true),
     };
+    run.publish_lease_acquired();
     run.publish_evidence(lease.evidence(BatchOutcome::Unobserved));
     let request = run.shared.request.borrowed();
     let inputs = execute::StageInputs {
@@ -163,6 +267,9 @@ fn measure_on_lease(
         failure,
         is_ownership_verified,
     } = cleanup_guarded(adapter, &lease, started, run);
+    if is_ownership_verified {
+        run.publish_ownership_verified();
+    }
     let outcome = rows::assemble(execution.measured, failure, &lease, execution.batch);
     (outcome, is_ownership_verified)
 }
@@ -191,7 +298,7 @@ pub(super) fn run_guarded(
 }
 
 /// Extracts a readable message from a panic payload for diagnostics.
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub(super) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
         .map(|message| (*message).to_owned())

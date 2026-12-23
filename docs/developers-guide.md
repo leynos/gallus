@@ -403,9 +403,13 @@ port, while `src/agent_browser/` is the production adapter that turns process
 output into the same measurements. `run.rs` owns the `CaseRun` supervisor
 handle and snapshot state; `run_wait.rs` owns bounded pending waits and expiry
 outside the state lock; `run_supervisor.rs` owns the supervisor phase order and
-panic guards; `execute.rs` owns the staged setup, readiness and probe batches,
-publishing each failure together with its aggregate batch outcome; `process.rs`
-and `process_streams.rs` own child start/handoff and bounded streams;
+panic guards, releasing the slot and admission (withholding admission after an
+unverified lease-owned panic) before quarantine and outcome telemetry so a
+panicking callback cannot release a possibly live tree, while `RunShared`
+tracks lease ownership and verification for the outer panic handler;
+`execute.rs` owns the staged setup, readiness and probe batches, publishing
+each failure together with its aggregate batch outcome; `process.rs` and
+`process_streams.rs` own child start/handoff and bounded streams;
 `process_wait.rs` polls child waits and stream drains in cancellation-bounded
 slices; `process_outcome.rs` resolves wait and collection outcomes and carries
 the observed batch outcome with a process failure so a non-zero exit is not
@@ -415,8 +419,9 @@ rescan rather than a termination error; `drain.rs` tracks outstanding
 supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
 `drain_guard` can wait for them before process exit or during unwinding; and the
 `width_driver*.rs` test modules cover staging, prompt cancellation, admission
-retention, delayed removal and quarantine, drain-guard unwinding and oversized
-probe preparation with injected seams and a stand-in CLI.
+retention, delayed removal and quarantine, drain-guard unwinding, one-shot
+telemetry panics after unverified cleanup and before lease ownership, and
+oversized probe preparation with injected seams and a stand-in CLI.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -445,18 +450,20 @@ calls so `check()` rejects a closed pool, `close()`/`__exit__` wait for
 verified cleanup before removing an owned scratch root or raise `RunError` and
 retain the root when cleanup is unverified, and `Drop` drains outstanding runs
 and logs unverified cleanup while leaving the root in place. `pool.rs` captures
-the caller start before dispatch and registration; `check()` starts the core
-`CaseRun` supervisor, requests cancellation on a signal and returns
-`RunCancelled` with the latest partial report when evidence exists and without
-one before lease evidence; a non-`KeyboardInterrupt` signal-handler exception
-keeps its own type and message, with the partial report attached when
-available. On deadline expiry, the Python wait loop calls `expire_wait_result`
-with its measured elapsed time. Cancellation returns without joining the
-supervisor; `close()`, `__exit__`, and a destructor attached to Python wait
-with the GIL released, while a Rust-only drop with no attached interpreter
-still waits directly. The `pyo3` dependency omits the deprecated
-`extension-module` Cargo feature: maturin 1.16 sets
-`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+the caller start before dispatch and registration; `pool_panic_tests.rs` runs
+an isolated one-shot telemetry panic scenario proving that `close()` retains
+the scratch root, reports the original unverified cleanup failure, and leaves
+process-wide admission withheld; `check()` starts the core `CaseRun`
+supervisor, requests cancellation on a signal and returns `RunCancelled` with
+the latest partial report when evidence exists and without one before lease
+evidence; a non-`KeyboardInterrupt` signal-handler exception keeps its own type
+and message, with the partial report attached when available. On deadline
+expiry, the Python wait loop calls `expire_wait_result` with its measured
+elapsed time. Cancellation returns without joining the supervisor; `close()`,
+`__exit__`, and a destructor attached to Python wait with the GIL released,
+while a Rust-only drop with no attached interpreter still waits directly. The
+`pyo3` dependency omits the deprecated `extension-module` Cargo feature:
+maturin 1.16 sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
 test binary can run the scratch-root, path-resolution and pool-construction
 unit tests using fake environments and working directories.

@@ -100,6 +100,19 @@ Under the same owner instruction and direction to action all requested review
 changes, continuation is recorded with the code ceiling revised to 9,400 net
 code lines; the file, configuration and documentation ceilings are unchanged.
 
+The comparison at `3ca0e90` was under-reported by two files: the actual counts
+are 81 non-ExecPlan files, 9,587 net code lines, 168 net configuration lines
+and 300 net documentation lines, because `python/src/pool_runs.rs` and
+`python/src/pool_tests.rs` were omitted. The fourteenth repair round
+(panic-safe ownership release and regressions in
+`src/agent_browser/width_driver_panic_telemetry.rs` and
+`python/src/pool_panic_tests.rs`) brings the verified comparison to 83
+non-ExecPlan files, 10,470 net code lines, 168 net configuration lines and 342
+net documentation lines (ExecPlan excluded; untracked new files included).
+Under the same owner instruction and direction to action all requested review
+changes, the code ceiling is revised to 10,600 net code lines; the file,
+configuration and documentation ceilings remain 90, 200 and 450.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -406,6 +419,29 @@ single development-only addition, consistent with the budget escalation above.
   passed), `ruff check tests/python`, `make width-adapter` (8 passed),
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
+- [x] (2026-12-23 20:55Z) Fourteenth repair round, addressing the hosted
+  original-issue and ExecPlan assessments at `3ca0e90`: supervisor ownership is
+  now released before quarantine and outcome telemetry, so a panic in a
+  telemetry callback cannot release process-wide admission after cleanup failed
+  verification. `OwnershipGuard` quarantines the slot and withholds admission
+  before telemetry; its drop fails closed during unwinding; `RunShared` records
+  lease ownership and verification so the outer panic handler preserves the
+  pending cleanup record; a pre-lease panic releases admission without an
+  unverified cleanup record and a poisoned slot lock fails closed. Isolated
+  one-shot panic regressions cover the core adapter
+  (`width_driver_panic_telemetry.rs`) and Python pool closure after a real
+  unverified-process cleanup failure (`pool_panic_tests.rs`), asserting
+  withheld admission, the preserved cleanup record and scratch-root retention.
+  The budget record corrects the earlier omitted pool files and revises the
+  code ceiling to 10,600. Validation: `make fmt`, `make check-fmt`, `make lint`,
+  `make test` (nextest 359 passed, 24 skipped; `cargo test` fallback: lib 247
+  passed, 14 ignored, conformance 112 passed, 10 ignored, 6 doctests),
+  `make test-ui`, `make test-workflow-contracts`, `make markdownlint`,
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (26
+  passed, 1 ignored), `ruff check tests/python`, `make width-adapter` (8
+  passed), `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors) and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
@@ -757,6 +793,23 @@ single development-only addition, consistent with the budget escalation above.
   The comparison against the base is now 79 non-ExecPlan files, 9,298 net code
   lines, 168 net configuration lines and 300 net documentation lines; the code
   ceiling is revised to 9,400 net code lines under the same owner authorization.
+- D32. The fourteenth repair round makes supervisor ownership release
+  panic-safe. `OwnershipGuard` owns the slot and admission until the outcome
+  and verification flag are published; it quarantines the slot and releases
+  admission (withholding it when a lease was owned and cleanup unverified)
+  before quarantine/outcome telemetry, and its drop fails closed if unwinding
+  escapes normal release. `RunShared` records lease and verification state so
+  the outer panic handler preserves the pending cleanup record; a pre-lease
+  panic releases admission without an unverified cleanup record, while a
+  poisoned slot lock fails closed. One-shot panic regressions run in isolated
+  child processes in `width_driver_panic_telemetry.rs` and
+  `python/src/pool_panic_tests.rs`; the latter closes a real pool after a
+  telemetry panic and asserts withheld admission, the preserved cleanup record,
+  and scratch-root retention. The scope record is corrected: `3ca0e90` had 81
+  non-ExecPlan files and 9,587 net code lines (two pool files had been
+  omitted); the current comparison is 83 files, 10,470 net code lines, 168
+  configuration lines and 342 documentation lines, with the code ceiling
+  revised to 10,600 under the same owner authorization.
 
 ## Outcomes & retrospective
 
@@ -864,7 +917,11 @@ finishes.
   unverified cleanup, every cleanup failure quarantines the owning slot, other
   adapters report `Busy` while admission is withheld, and a quarantined slot
   never reports available; generated event sequences check these after every
-  step.
+  step. An unexpected supervisor panic preserves the invariant: a lease-owning
+  panic with unverified cleanup keeps admission withheld and the slot
+  quarantined, forwards the pending cleanup record, and retains the pool's
+  scratch root, while a pre-lease panic releases admission without an
+  unverified cleanup record.
 - `INV-CLEANUP-INDEPENDENT`: cleanup always attempts close, verified survivor
   termination/rescan, and removals; argument-only labels are never signalled.
   Graceful close gets the one-second cap after cancellation without the
@@ -934,17 +991,22 @@ finishes.
   Method: deterministic gate tests with injected `DirectoryOps`/runner and a
   short-budget companion plus live default-budget delayed removal; property
   test over `PoolState` operation sequences; Python lifecycle subprocess tests.
-  Artefacts: `width_driver_*` tests, `python/src/pool_state.rs`,
+  Artefacts: `width_driver_*` tests, `width_driver_panic_telemetry.rs`,
+  `python/src/pool_panic_tests.rs`, `python/src/pool_state.rs`,
   `tests/python/test_width_isolation.py`, and
   `tests/python/test_width_lifecycle.py`. Evidence: result returns within 30 s
   while delayed removal is gated; admission remains unavailable; release gate
   yields eventual removal and verified reuse; failed scan quarantines and
   withholds process-wide admission; a closed pool rejects checks; close waits
   for verified cleanup before removing the owned scratch root; Drop waits for
-  an outstanding supervisor. Non-vacuity: gate asserts the removal started and
+  an outstanding supervisor; one-shot telemetry panics after unverified cleanup
+  preserve the cleanup record, withhold admission, and retain the pool's
+  scratch root, while a pre-lease panic releases admission without an
+  unverified cleanup record. Non-vacuity: gate asserts the removal started and
   is blocked at the deadline; admission probe during hold is rejected;
   lifecycle tests assert ordering against the wrapper's recorded close end and
-  surviving-process scan.
+  surviving-process scan; panic tests assert the injected panic fired before
+  checking admission and cleanup ownership.
 - Formal verification decision: no new proof kernel or model checker is
   justified; the properties are concurrent/process lifecycle invariants
   discharged by deterministic integration tests and live lanes, not arithmetic

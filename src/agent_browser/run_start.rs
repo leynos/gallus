@@ -5,7 +5,11 @@
 //! terminal outcome without holding admission or blocking `drain`.
 
 use std::{
-    sync::{Arc, atomic::AtomicU64},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64},
+    },
     thread,
 };
 
@@ -27,6 +31,8 @@ pub(super) fn start(
         request,
         adapter_id,
         generation: AtomicU64::new(0),
+        has_lease: AtomicBool::new(false),
+        is_ownership_verified: AtomicBool::new(false),
         state: std::sync::Mutex::new(RunState::default()),
         completion: std::sync::Condvar::new(),
         cancellation,
@@ -53,11 +59,12 @@ pub(super) fn start(
             // Measurement panics are handled inside `supervise` so the
             // lease is still cleaned up; this outer guard only keeps a
             // terminal outcome for an unexpected panic elsewhere.
-            let (outcome, is_ownership_verified) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    supervisor::supervise(&adapter, &supervisor_run)
-                }))
-                .unwrap_or_else(|_| (supervisor_panic_outcome(&adapter), false));
+            let (outcome, is_ownership_verified) = catch_unwind(AssertUnwindSafe(|| {
+                supervisor::supervise(&adapter, &supervisor_run)
+            }))
+            .unwrap_or_else(|payload| {
+                supervisor_panic_outcome(&adapter, &supervisor_run, payload.as_ref())
+            });
             supervisor_run.finish(outcome, is_ownership_verified);
             drop(registration);
         });
@@ -75,12 +82,47 @@ pub(super) fn start(
     run
 }
 
-/// Builds and records the terminal outcome for a supervisor panic.
-fn supervisor_panic_outcome(adapter: &AgentBrowserAdapter) -> MeasurementOutcome {
-    let outcome = rows::failure_outcome(MeasurementFailure::Transport(
-        "the case supervisor panicked".to_owned(),
-    ));
+/// Builds the terminal outcome for a supervisor panic, preserving a completed
+/// cleanup record or the unverified ownership of a panicked lease.
+fn supervisor_panic_outcome(
+    adapter: &AgentBrowserAdapter,
+    run: &CaseRun,
+    payload: &(dyn std::any::Any + Send),
+) -> (MeasurementOutcome, bool) {
+    let (pending_outcome, is_ownership_verified) = match run.pending_outcome() {
+        Some((pending, verified)) => (pending, verified),
+        None => (
+            rows::failure_outcome(MeasurementFailure::Transport(format!(
+                "the case supervisor panicked: {}",
+                supervisor::panic_message(payload)
+            ))),
+            // A panic before lease acquisition owns no process tree to verify;
+            // after lease acquisition only a published verified cleanup lets
+            // admission be released, otherwise it stays withheld so the pool
+            // retains the scratch root.
+            !run.has_lease_ownership() || run.is_ownership_verified(),
+        ),
+    };
+    let outcome = if pending_outcome.cleanup.is_none() && !is_ownership_verified {
+        MeasurementOutcome {
+            cleanup: Some(MeasurementFailure::Cleanup(
+                "the case supervisor panicked before cleanup could be verified".to_owned(),
+            )),
+            ..pending_outcome
+        }
+    } else {
+        pending_outcome
+    };
+    if outcome.cleanup.is_some() && !is_ownership_verified {
+        let detail = outcome.cleanup.as_ref().map_or_else(
+            || "the case supervisor panicked".to_owned(),
+            ToString::to_string,
+        );
+        adapter.quarantine_panicked_case(detail);
+    }
     let started = adapter.support.clock.now();
-    adapter.record_outcome_metrics(&outcome, started);
-    outcome
+    drop(catch_unwind(AssertUnwindSafe(|| {
+        adapter.record_outcome_metrics(&outcome, started);
+    })));
+    (outcome, is_ownership_verified)
 }

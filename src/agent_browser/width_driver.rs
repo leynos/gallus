@@ -53,6 +53,8 @@ mod metrics;
 mod observability;
 #[path = "width_driver_ownership.rs"]
 mod ownership_tests;
+#[path = "width_driver_panic_telemetry.rs"]
+mod panic_telemetry;
 #[path = "width_driver_process_cancel.rs"]
 mod process_cancel_tests;
 #[path = "width_driver_process.rs"]

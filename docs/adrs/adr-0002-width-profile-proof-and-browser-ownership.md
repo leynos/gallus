@@ -176,6 +176,26 @@ failed cleanup, termination error with a clean rescan, and drain events against
 real supervisor admission and slot state. The original decisions remain
 accepted.
 
+## Amendment (2026-12-23): supervisor panics fail closed on cleanup ownership
+
+A supervisor panic after lease ownership is acquired no longer releases
+process-wide admission or loses the cleanup record. The supervisor phase owns
+the slot and admission through one guard: it records the terminal outcome and
+whether cleanup ownership was verified before any telemetry callback runs,
+marks the slot quarantined, and releases the slot and admission (withholding
+admission when ownership is unverified) before emitting quarantine and outcome
+telemetry. A panic in telemetry therefore cannot release a possibly live
+browser tree. If unwinding skips normal release, the guard's drop keeps
+admission withheld, quarantines the slot when a lease was owned, and forwards
+the pending cleanup record to the outer panic handler. A panic before lease
+ownership owns no process tree: it releases admission and records no cleanup
+failure, while a poisoned slot lock still fails closed. `CaseRun::finish`
+derives its unverified-cleanup flag from the cleanup record and verification
+result, so `BrowserViewPool.close()` retains the scratch root and reports the
+original cleanup failure after a panic. One-shot panic regressions run in
+isolated child processes for both the core adapter and the Python pool. The
+original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

@@ -28,7 +28,7 @@ use std::{
         Condvar,
         Mutex,
         MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -71,6 +71,11 @@ struct Progress {
 struct RunState {
     progress: Progress,
     outcome: Option<MeasurementOutcome>,
+    /// The completed measurement and cleanup record, published before
+    /// telemetry so an unexpected panic can retain cleanup ownership state.
+    pending_outcome: Option<MeasurementOutcome>,
+    /// Whether the pending outcome's cleanup ownership was verified.
+    pending_is_ownership_verified: bool,
     is_finished: bool,
     has_unverified_cleanup: bool,
 }
@@ -85,6 +90,8 @@ struct RunShared {
     request: OwnedCaseRequest,
     adapter_id: u64,
     generation: AtomicU64,
+    has_lease: AtomicBool,
+    is_ownership_verified: AtomicBool,
     state: Mutex<RunState>,
     completion: Condvar,
     cancellation: CancellationToken,
@@ -205,6 +212,42 @@ impl CaseRun {
         self.shared.generation.store(generation, Ordering::Relaxed);
     }
 
+    pub(super) fn publish_lease_acquired(&self) {
+        self.shared.has_lease.store(true, Ordering::Release);
+    }
+
+    pub(super) fn publish_ownership_verified(&self) {
+        self.shared
+            .is_ownership_verified
+            .store(true, Ordering::Release);
+    }
+
+    pub(super) fn has_lease_ownership(&self) -> bool {
+        self.shared.has_lease.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_ownership_verified(&self) -> bool {
+        self.shared.is_ownership_verified.load(Ordering::Acquire)
+    }
+
+    pub(super) fn publish_pending_outcome(
+        &self,
+        outcome: MeasurementOutcome,
+        is_ownership_verified: bool,
+    ) {
+        let mut state = lock_state(&self.shared);
+        state.pending_outcome = Some(outcome);
+        state.pending_is_ownership_verified = is_ownership_verified;
+    }
+
+    pub(super) fn pending_outcome(&self) -> Option<(MeasurementOutcome, bool)> {
+        let state = lock_state(&self.shared);
+        state
+            .pending_outcome
+            .clone()
+            .map(|outcome| (outcome, state.pending_is_ownership_verified))
+    }
+
     pub(crate) fn update_batch(&self, batch: BatchOutcome) {
         let mut state = lock_state(&self.shared);
         if let Some(evidence) = &mut state.progress.evidence {
@@ -248,6 +291,8 @@ impl CaseRun {
             state.progress.evidence.clone_from(&outcome.evidence);
         }
         state.outcome = Some(outcome);
+        state.pending_outcome = None;
+        state.pending_is_ownership_verified = false;
         state.has_unverified_cleanup = has_unverified_cleanup;
         state.is_finished = true;
         drop(state);

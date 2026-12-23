@@ -170,7 +170,10 @@ process-wide browser admission so other pools in the same process report a busy
 rejection until the process ends. A close, removal, or termination failure
 whose survivor rescan is clean remains ownership-verified: the owning adapter
 still reports quarantine, but another pool is not blocked by the process-wide
-gate.
+gate. An unexpected internal panic after a case acquires a lease follows the
+same fail-closed rule: the adapter is quarantined, process-wide admission stays
+withheld, and `close()` retains the scratch root and reports the cleanup
+failure rather than removing it.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result; the budget starts before dispatch

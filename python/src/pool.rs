@@ -274,3 +274,7 @@ struct SuppliedPaths {
 #[cfg(test)]
 #[path = "pool_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pool_panic_tests.rs"]
+mod panic_tests;

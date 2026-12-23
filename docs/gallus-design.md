@@ -797,11 +797,16 @@ measured elapsed wait; completion that wins the race returns the final result
 without an expiry event. A cleanup that fails verification withholds
 process-wide browser admission, so a fresh adapter cannot overlap a possibly
 live tree; a clean survivor rescan makes a close, removal, or termination
-failure ownership-verified and releases admission. Recursive directory removal
-and synchronous termination commands remain the accepted non-interruptible
-residual in [issue #25](https://github.com/leynos/gallus/issues/25); the
-caller-observed whole-case budget is bounded, but cleanup already started can
-still finish after the deadline.
+failure ownership-verified and releases admission. An unexpected supervisor
+panic fails closed the same way: a lease-owning panic keeps admission withheld
+and the slot quarantined, preserves the pending cleanup record for pool
+closure, and releases admission before telemetry runs; a panic before lease
+ownership releases admission without an unverified cleanup record. Recursive
+directory removal and synchronous termination commands remain the accepted
+non-interruptible residual in
+[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+whole-case budget is bounded, but cleanup already started can still finish
+after the deadline.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,
@@ -1174,13 +1179,20 @@ capabilities remain proposals.
   so no owned browser tree or scratch directory outlives the process. Cleanup
   failure quarantines the adapter; a cleanup that fails verification (a failed
   or truncated survivor scan, a surviving owned process, or an unverified
-  process) also withholds process-wide admission until the process ends.
-  Ownership verification comes from the survivor rescan alone: a close,
-  removal, or termination failure whose rescan is clean releases admission,
-  although the failure is still reported and the owning adapter remains
-  quarantined. The adapter's own quarantine is checked before admission, so it
-  still reports `Quarantined` while other adapters report `Busy`. There is no
-  queue, retry, or warm reuse.
+  process) also withholds process-wide admission until the process ends. An
+  unexpected supervisor panic obeys the same rule: the slot and admission guard
+  release (withholding admission when a lease was owned and cleanup was
+  unverified) before quarantine and outcome telemetry run, so a panicking
+  telemetry callback cannot release a possibly live tree; the pending outcome
+  and verification flag are published before telemetry and carried through the
+  outer panic handler, while a panic before lease ownership releases admission
+  with no cleanup failure. The slot lock held across the panic fails closed as
+  poisoned. Ownership verification comes from the survivor rescan alone: a
+  close, removal, or termination failure whose rescan is clean releases
+  admission, although the failure is still reported and the owning adapter
+  remains quarantined. The adapter's own quarantine is checked before
+  admission, so it still reports `Quarantined` while other adapters report
+  `Busy`. There is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
