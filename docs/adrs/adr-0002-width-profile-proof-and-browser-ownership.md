@@ -143,6 +143,26 @@ one exists, and raises `RunCancelled` without a report or invented session when
 interrupted before lease evidence exists. The original decisions remain
 accepted.
 
+## Amendment (2026-12-23): caller-boundary telemetry and injected timing
+
+The caller handle is kept to run state, waiting and cancellation control.
+`CaseRun::wait_until`, `wait_until_since` and `expire_wait` are read-only in
+effect: they return a `WaitOutcome` carrying the final or partial outcome and
+the observed expiry interval. A caller that records a cancellation request or a
+pending wait expiry does so through `CaseRunObserver` at its boundary;
+`CaseRun::cancel` only signals the token. Domain result rendering moved out of
+the handle into `render_case_result`, called at the Rust caller edge, in the
+Python wait loop and by tests. The Python pool and its cancellation wait loop
+share an injected monotonic `Clock` for dispatch timing, pending-expiry elapsed
+time and lifecycle logging instead of reading `Instant::now()` directly. The
+outstanding-supervisor gauge is derived from each adapter's `Outstanding` count
+under the same lock `drain` waits on, updating before idle waiters are
+notified, so the gauge and drain share one source of truth without a
+process-wide static counter. A generated operation-sequence property test
+drives cancel-before-lease, deadline expiry, verified cleanup, failed cleanup,
+termination error with a clean rescan, and drain events against real supervisor
+admission and slot state. The original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

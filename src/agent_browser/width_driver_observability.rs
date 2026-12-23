@@ -23,6 +23,7 @@ use crate::{
         CaseRun,
         admission::OpenAdmission,
         process::{ProcessOutput, ProcessRunner, ProcessSpec},
+        render_case_result,
     },
     case::{CancellationToken, CaseStatus, MeasurementFailure},
 };
@@ -65,12 +66,20 @@ fn a_pending_wait_expiry_warns_with_cleanup_pending_context() {
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached");
-    let pending = run.expire_wait_result(Duration::from_millis(4321));
+    let elapsed = Duration::from_millis(4321);
+    let wait = run.expire_wait(elapsed);
+    assert_eq!(
+        wait.expired_after(),
+        Some(elapsed),
+        "a pending expiry observation must carry the caller wait interval"
+    );
+    let pending = render_case_result(&run, &wait.into_outcome());
     assert_eq!(
         pending.reason().name(),
         "cleanup",
         "a pending deadline report must carry the cleanup-pending reason: {pending:?}"
     );
+    run.observer().pending_expiry(elapsed);
     run.cancel();
     let finished = run.wait_completed_result();
     assert_eq!(
@@ -88,6 +97,52 @@ fn a_pending_wait_expiry_warns_with_cleanup_pending_context() {
 
 #[tracing_test::traced_test]
 #[test]
+fn a_wait_or_expiry_call_does_not_emit_pending_telemetry() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(READINESS);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the readiness stage must be reached");
+    let waited = run.wait_until(Duration::ZERO);
+    assert!(
+        waited.expired_after().is_some(),
+        "a zero caller budget must report its expiry interval: {waited:?}"
+    );
+    let expired = run.expire_wait(Duration::from_millis(99));
+    assert_eq!(
+        expired.expired_after(),
+        Some(Duration::from_millis(99)),
+        "a pending polling expiry must report its interval"
+    );
+    run.cancel();
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.reason().name(),
+        "cancelled",
+        "the supervisor must still finish with the cancellation reason: {finished:?}"
+    );
+    drop(release);
+    logs_assert(|lines: &[&str]| {
+        if lines
+            .iter()
+            .any(|line| line.contains("browser case wait expired while cleanup remained pending"))
+        {
+            Err("wait and expiry observations must not emit pending telemetry".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+}
+
+#[tracing_test::traced_test]
+#[test]
 fn an_expiry_after_completion_returns_the_final_result_without_a_pending_event() {
     let root = TempDir::new().expect("the scratch root should exist");
     let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
@@ -99,7 +154,10 @@ fn an_expiry_after_completion_returns_the_final_result_without_a_pending_event()
         CaseStatus::Passed,
         "the completed case must pass before expiry is queried: {finished:?}"
     );
-    let expired = run.expire_wait_result(Duration::from_millis(1234));
+    let expired = render_case_result(
+        &run,
+        &run.expire_wait(Duration::from_millis(1234)).into_outcome(),
+    );
     assert_eq!(
         expired.status(),
         CaseStatus::Passed,
@@ -140,6 +198,7 @@ fn cancellation_at_a_stage_boundary_emits_the_stage_name() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must start before cancellation");
     run.cancel();
+    run.observer().cancellation_requested();
     release_tx
         .send(())
         .expect("the readiness run should be released after cancellation");

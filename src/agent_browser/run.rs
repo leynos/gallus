@@ -30,29 +30,33 @@ use std::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use super::{
-    AgentBrowserAdapter,
-    trace::{Clock, record_cancellation_request},
-};
+use super::{AgentBrowserAdapter, trace::Clock};
 use crate::case::{
     BatchOutcome,
     CancellationToken,
+    CaseResult,
     Measurement,
     MeasurementFailure,
     MeasurementOutcome,
     OwnedCaseRequest,
     SessionEvidence,
+    outcome_case,
 };
 
+#[path = "run_observer.rs"]
+mod observer;
 #[path = "run_start.rs"]
 mod start;
 #[path = "run_supervisor.rs"]
 mod supervisor;
 #[path = "run_wait.rs"]
 mod wait;
+
+pub use observer::CaseRunObserver;
+pub use wait::WaitOutcome;
 
 /// A structured report snapshot of one supervised run.
 #[derive(Debug, Clone, Default)]
@@ -112,11 +116,30 @@ impl CaseRun {
     /// Requests cancellation of this case.
     ///
     /// Cancellation affects only this invocation. Cleanup continues after the
-    /// request and releases ownership only once verified.
-    pub fn cancel(&self) {
-        self.shared.cancellation.cancel();
-        record_cancellation_request(self.shared.adapter_id, self.generation_value());
-    }
+    /// request and releases ownership only once verified. This method only
+    /// signals the token; call [`Self::observer`] at a caller boundary to
+    /// record the request.
+    pub fn cancel(&self) { self.shared.cancellation.cancel(); }
+
+    /// Returns a telemetry observer for caller-visible run transitions.
+    ///
+    /// Waiting and cancellation methods stay read-only in effect; callers that
+    /// record a cancellation request or pending wait expiry use this observer
+    /// at their boundary.
+    ///
+    /// # Returns
+    ///
+    /// An observer carrying this run's identity and adopted lease generation.
+    #[must_use]
+    pub fn observer(&self) -> CaseRunObserver { CaseRunObserver::new(Arc::clone(&self.shared)) }
+
+    /// Returns the current instant from this run's injected monotonic clock.
+    ///
+    /// # Returns
+    ///
+    /// The instant observed by the adapter clock shared with this run.
+    #[must_use]
+    pub fn now(&self) -> Instant { self.shared.clock.now() }
 
     /// Returns the adapter identity that owns this case run.
     ///
@@ -137,7 +160,7 @@ impl CaseRun {
         (generation != 0).then_some(generation)
     }
 
-    fn generation_value(&self) -> u64 { self.shared.generation.load(Ordering::Relaxed) }
+    fn generation_value(&self) -> u64 { self.shared.generation_value() }
 
     /// Reports whether cancellation has been requested.
     ///
@@ -226,4 +249,26 @@ fn lock_state(shared: &RunShared) -> MutexGuard<'_, RunState> {
         .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl RunShared {
+    fn generation_value(&self) -> u64 { self.generation.load(Ordering::Relaxed) }
+}
+
+/// Renders a raw measurement outcome against the run's owned case inputs.
+///
+/// Keeping result rendering at the caller boundary leaves [`CaseRun`] limited
+/// to state, waiting and cancellation control.
+///
+/// # Parameters
+///
+/// - `run`: the supervised run whose request owns the case inputs.
+/// - `outcome`: the raw measurement outcome to render.
+///
+/// # Returns
+///
+/// The evaluated case result for `outcome`.
+#[must_use]
+pub fn render_case_result(run: &CaseRun, outcome: &MeasurementOutcome) -> CaseResult {
+    outcome_case(&run.shared.request.borrowed(), outcome)
 }

@@ -914,9 +914,15 @@ check logs the dispatch-to-interrupt `elapsed_ms` and the cancellation-to-return
 `gallus.browser.{case,batch,cleanup}.duration_ms` and
 `gallus.browser.case.pending_wait_ms` histograms and the
 `gallus.browser.case.outstanding_supervisors` gauge, labelled only by the
-bounded category or phase. The library installs neither a subscriber nor a
-metrics recorder. Caller-visible phase timing in the result remains with the
-fixed-case result and lifecycle contract in 1.2.2.
+bounded category or phase. `CaseRun` waits and expiry observations are
+read-only and return a `WaitOutcome` carrying the observed expiry interval;
+callers report cancellation requests and pending expiry through
+`CaseRunObserver` and render results with `render_case_result` at the caller
+edge. The Python pool and cancellation wait share an injected monotonic clock.
+The outstanding-supervisor gauge is derived from each adapter's outstanding
+count under the same lock `drain` waits on. The library installs neither a
+subscriber nor a metrics recorder. Caller-visible phase timing in the result
+remains with the fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 

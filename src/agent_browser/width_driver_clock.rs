@@ -70,10 +70,10 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
     let waiter_run = run.clone();
     let waiter = thread::spawn(move || {
         let ticks_before = waiter_clock.ticks();
-        let pending = waiter_run.wait_until(Duration::from_millis(100));
+        let observed = waiter_run.wait_until(Duration::from_millis(100));
         let ticks_after = waiter_clock.ticks();
         observed_tx
-            .send((pending, ticks_before, ticks_after))
+            .send((observed.into_outcome(), ticks_before, ticks_after))
             .expect("the wait observation should be received");
     });
     let received = observed_rx.recv_timeout(Duration::from_secs(2));

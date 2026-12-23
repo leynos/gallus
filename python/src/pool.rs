@@ -6,10 +6,7 @@
 //! live in their own modules; this file owns the exported Python class and its
 //! resource-scope contract.
 
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    time::Instant,
-};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig, CaseRun};
 use pyo3::{prelude::*, types::PyAny};
@@ -23,6 +20,7 @@ use crate::{
     UnsupportedFeature,
     Viewport,
     cancellation::{CheckOutcome, CheckRequest, interrupted, wait_for_case},
+    clock::{Clock, SharedClock, SystemClock},
     paths::{resolve_pool_paths, which_agent_browser},
     pool_state::PoolState,
     scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
@@ -34,6 +32,8 @@ pub struct BrowserViewPool {
     adapter: Arc<AgentBrowserAdapter>,
     scratch: ScratchRoot,
     environment: Arc<dyn ScratchEnvironment>,
+    /// Monotonic clock shared by the check wait and lifecycle logging.
+    clock: SharedClock,
     /// Closed state and outstanding supervised runs, guarded together so the
     /// closed check and run registration are atomic.
     state: Mutex<PoolState>,
@@ -72,6 +72,7 @@ impl BrowserViewPool {
         };
         Self::construct(
             environment,
+            Arc::new(SystemClock),
             SuppliedPaths {
                 executable: executable_path.or(discovered),
                 chrome: chrome_path,
@@ -106,9 +107,10 @@ impl BrowserViewPool {
     /// re-adopted; ownership stays set so a caller can retry `close`.
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         let runs = lock_state(&self.state).close();
+        let clock = Arc::clone(&self.clock);
         // Wait for the supervisors with the GIL released so their cleanup can
         // proceed without deadlocking any Python thread that needs the GIL.
-        py.detach(|| wait_for_runs(runs, "close"));
+        py.detach(|| wait_for_runs(runs, "close", clock.as_ref()));
         self.scratch
             .close(self.environment.as_ref())
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
@@ -143,7 +145,7 @@ impl BrowserViewPool {
     ) -> PyResult<CaseResult> {
         // Start the caller allowance before dispatch and registration so both
         // count against the whole-case budget.
-        let started = Instant::now();
+        let started = self.clock.now();
         let run = {
             let mut state = lock_state(&self.state);
             // A closed pool must not run a case: its scratch root is gone, and
@@ -166,7 +168,7 @@ impl BrowserViewPool {
             state.register(run.clone());
             run
         };
-        match wait_for_case(py, &run, started) {
+        match wait_for_case(py, &run, started, self.clock.as_ref()) {
             CheckOutcome::Finished(result) => Ok(CaseResult { inner: result }),
             CheckOutcome::Interrupted { signal, report } => Err(interrupted(py, signal, report)),
         }
@@ -181,24 +183,25 @@ impl Drop for BrowserViewPool {
         // Python, so detach around the wait; a Rust-only drop with no attached
         // interpreter still waits directly.
         let mut pending = Some(lock_state(&self.state).drain());
+        let clock = Arc::clone(&self.clock);
         let attached = Python::try_attach(|py| {
             if let Some(runs) = pending.take() {
-                py.detach(|| wait_for_runs(runs, "drop"));
+                py.detach(|| wait_for_runs(runs, "drop", clock.as_ref()));
             }
         });
         if attached.is_none()
             && let Some(runs) = pending.take()
         {
-            wait_for_runs(runs, "drop");
+            wait_for_runs(runs, "drop", clock.as_ref());
         }
     }
 }
 
 /// Waits for every outstanding case supervisor, logging the bounded count and
 /// elapsed wait for the given lifecycle operation.
-fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str) {
+fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str, clock: &dyn Clock) {
     let outstanding = runs.len();
-    let started = Instant::now();
+    let started = clock.now();
     tracing::debug!(
         operation,
         outstanding_runs = outstanding,
@@ -207,7 +210,8 @@ fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str) {
     for run in runs {
         drop(run.wait_completed());
     }
-    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let elapsed_ms = u64::try_from(clock.now().saturating_duration_since(started).as_millis())
+        .unwrap_or(u64::MAX);
     if outstanding > 0 {
         tracing::info!(
             operation,
@@ -235,6 +239,7 @@ impl BrowserViewPool {
     /// Builds one pool from resolved paths and an injected environment.
     fn construct(
         environment: Arc<dyn ScratchEnvironment>,
+        clock: SharedClock,
         supplied: SuppliedPaths,
     ) -> Result<Self, String> {
         let paths = resolve_pool_paths(
@@ -252,6 +257,7 @@ impl BrowserViewPool {
             adapter: Arc::new(AgentBrowserAdapter::new(config)),
             scratch,
             environment,
+            clock,
             state: Mutex::new(PoolState::default()),
         })
     }
@@ -277,7 +283,7 @@ mod tests {
     };
 
     use super::{BrowserViewPool, SuppliedPaths};
-    use crate::scratch::ScratchEnvironment;
+    use crate::{clock::SystemClock, scratch::ScratchEnvironment};
 
     /// An environment whose working directory no longer exists.
     struct MissingWorkingDirectory {
@@ -316,6 +322,7 @@ mod tests {
         let environment = Arc::new(MissingWorkingDirectory::new());
         let pool = BrowserViewPool::construct(
             environment.clone(),
+            std::sync::Arc::new(SystemClock),
             SuppliedPaths {
                 executable: Some("/tools/agent-browser".to_owned()),
                 chrome: Some("/browsers/chrome".to_owned()),
@@ -339,6 +346,7 @@ mod tests {
         let environment = Arc::new(MissingWorkingDirectory::new());
         let Err(error) = BrowserViewPool::construct(
             environment.clone(),
+            std::sync::Arc::new(SystemClock),
             SuppliedPaths {
                 executable: Some("bin/agent-browser".to_owned()),
                 chrome: None,

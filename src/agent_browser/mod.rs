@@ -62,7 +62,7 @@ use lease::Lease;
 pub use ownership::{CaseOwnership, OwnershipScan, scan_owned_processes};
 use ownership::{ProcessTable, SystemProcessTable};
 use process::{ProcessRunner, SystemRunner};
-pub use run::CaseRun;
+pub use run::{CaseRun, CaseRunObserver, WaitOutcome, render_case_result};
 use trace::{Clock, SystemClock, failure_category, outcome_category};
 
 use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
@@ -246,6 +246,14 @@ impl AgentBrowserAdapter {
     pub fn drain_guard(&self) -> DrainGuard { DrainGuard::new(self.clone()) }
 
     pub(crate) fn register_supervisor(&self) -> Registration { self.outstanding.register() }
+
+    /// Returns the current instant from the adapter's injected clock.
+    ///
+    /// # Returns
+    ///
+    /// The adapter's monotonic clock reading, shared with supervised runs.
+    #[must_use]
+    pub fn now(&self) -> Instant { self.support.clock.now() }
 }
 
 impl MeasurementPort for AgentBrowserAdapter {
@@ -264,7 +272,11 @@ impl MeasurementPort for AgentBrowserAdapter {
             request.viewport,
         );
         let run = CaseRun::start(self.clone(), owned, crate::case::CancellationToken::new());
-        run.wait_until_since(started, self.config.case_budget)
+        let wait = run.wait_until_since(started, self.config.case_budget);
+        if let Some(elapsed) = wait.expired_after() {
+            run.observer().pending_expiry(elapsed);
+        }
+        wait.into_outcome()
     }
 }
 

@@ -5,6 +5,8 @@
 //! through the real parser. Raw, error, and blocking modes cover malformed,
 //! oversized, timed-out, transport, cleanup, and concurrent cases.
 
+#[path = "width_driver_admission_property.rs"]
+mod admission_property;
 #[path = "width_driver_cancel.rs"]
 mod cancel;
 #[path = "width_driver_cancel_close.rs"]

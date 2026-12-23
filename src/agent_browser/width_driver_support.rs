@@ -6,15 +6,20 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
-use super::fake::Recorded;
-use crate::agent_browser::{
-    ownership::{CaseOwnership, OwnershipScan, ProcessTable},
-    process::ProcessSpec,
-    trace::Clock,
+use super::fake::{FakeRunner, Mode, Recorded};
+use crate::{
+    agent_browser::{
+        CaseRun,
+        ownership::{CaseOwnership, OwnershipScan, ProcessTable},
+        process::{ProcessOutput, ProcessRunner, ProcessSpec},
+        render_case_result,
+        trace::Clock,
+    },
+    case::{CaseResult, MeasurementFailure},
 };
 
 /// The stage a fake invocation represents, keyed by its command shape.
@@ -69,6 +74,133 @@ impl FakeStage {
 
 /// Classifies a process spec into its bounded stage name.
 pub(super) fn stage_of(spec: &ProcessSpec) -> &'static str { FakeStage::classify(spec).name() }
+
+/// A close gate installed in the scripted runner for one event.
+pub(super) struct CloseGate {
+    pub(super) reached: mpsc::Sender<()>,
+    pub(super) release: mpsc::Receiver<()>,
+}
+
+/// A runner that delegates to a well-formed fake and can gate one close.
+pub(super) struct ScriptedRunner {
+    inner: Arc<FakeRunner>,
+    close_gate: Mutex<Option<CloseGate>>,
+}
+
+impl ScriptedRunner {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: FakeRunner::new(Mode::WellFormed(super::well_formed())),
+            close_gate: Mutex::new(None),
+        })
+    }
+
+    pub(super) fn install_close_gate(&self, gate: Option<CloseGate>) {
+        if let Ok(mut slot) = self.close_gate.lock() {
+            *slot = gate;
+        }
+    }
+}
+
+impl ScriptedRunner {
+    fn release_close_gate(&self) -> Result<(), MeasurementFailure> {
+        let gate_slot = self.close_gate.lock().ok().and_then(|mut slot| slot.take());
+        let Some(gate) = gate_slot else {
+            return Ok(());
+        };
+        let _ = gate.reached.send(()).ok();
+        match gate.release.recv_timeout(Duration::from_secs(5)) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(MeasurementFailure::Transport(
+                "the scripted close gate was not released".to_owned(),
+            )),
+        }
+    }
+}
+
+impl ProcessRunner for ScriptedRunner {
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        if stage_of(spec) == "close" {
+            self.release_close_gate()?;
+        }
+        self.inner.run(spec)
+    }
+}
+
+/// The process-table behaviour scripted for one event.
+#[derive(Default)]
+pub(super) struct TableScript {
+    pub(super) scans: VecDeque<Result<OwnershipScan, String>>,
+    pub(super) termination_error: bool,
+}
+
+impl TableScript {
+    pub(super) fn new(scans: Vec<Result<OwnershipScan, String>>, termination_error: bool) -> Self {
+        Self {
+            scans: VecDeque::from(scans),
+            termination_error,
+        }
+    }
+}
+
+/// A process table whose scans and termination result are scripted per event.
+pub(super) struct ScriptedTable {
+    script: Mutex<TableScript>,
+}
+
+impl ScriptedTable {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            script: Mutex::new(TableScript::default()),
+        })
+    }
+
+    pub(super) fn install(&self, script: TableScript) {
+        if let Ok(mut current) = self.script.lock() {
+            *current = script;
+        }
+    }
+}
+
+impl ProcessTable for ScriptedTable {
+    fn scan(&self, _ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
+        self.script
+            .lock()
+            .map_err(|_| "the scripted table lock is poisoned".to_owned())?
+            .scans
+            .pop_front()
+            .unwrap_or_else(|| Ok(OwnershipScan::default()))
+    }
+
+    fn terminate(&self, _processes: &[u32], _grace: Duration) -> Result<(), String> {
+        let script = self
+            .script
+            .lock()
+            .map_err(|_| "the scripted table lock is poisoned".to_owned())?;
+        if script.termination_error {
+            Err("termination denied".to_owned())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Releases a live close gate even when an assertion unwinds.
+pub(super) struct GateRelease(Option<mpsc::Sender<()>>);
+
+impl GateRelease {
+    pub(super) const fn new(sender: mpsc::Sender<()>) -> Self { Self(Some(sender)) }
+
+    pub(super) fn send(&mut self) {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.send(()).ok();
+        }
+    }
+}
+
+impl Drop for GateRelease {
+    fn drop(&mut self) { self.send(); }
+}
 
 pub(super) struct FakeProcessTable {
     scans: Mutex<Vec<Result<OwnershipScan, String>>>,
@@ -248,4 +380,19 @@ pub(super) fn assert_command_shape(record: &Recorded) {
 
 pub(super) fn commands(record: &Recorded) -> Vec<Vec<String>> {
     serde_json::from_slice(&record.stdin).expect("the batch request should be JSON")
+}
+
+impl CaseRun {
+    pub(crate) fn wait_until_result(&self, budget: Duration) -> CaseResult {
+        render_case_result(self, &self.wait_until(budget).into_outcome())
+    }
+
+    pub(crate) fn wait_completed_result(&self) -> CaseResult {
+        render_case_result(self, &self.wait_completed())
+    }
+
+    pub(crate) fn cancellation_report(&self) -> Option<CaseResult> {
+        self.cancellation_outcome()
+            .map(|outcome| render_case_result(self, &outcome))
+    }
 }

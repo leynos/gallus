@@ -289,6 +289,26 @@ configuration lines. Documentation remains within its 450-line ceiling.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
   allowed unmaintained warning) all pass.
+- [x] (2026-12-23 15:51Z) Ninth repair round, addressing hosted pre-merge Unit
+  Architecture and property-test findings: `CaseRun` wait and expiry methods
+  are read-only and return `WaitOutcome`; cancellation and pending-expiry
+  telemetry moved to `CaseRunObserver` at caller boundaries; result rendering
+  moved to `render_case_result`; the Python pool and cancellation wait use an
+  injected monotonic `Clock`; the outstanding-supervisor gauge is derived from
+  each adapter's `Outstanding` count under the same lock `drain` waits on,
+  replacing the process-wide static counter; and a generated operation-sequence
+  property test covers supervisor admission and slot state while the six named
+  regression scenarios remain in place. Added tests assert that wait/expiry
+  calls emit no pending telemetry and that the gauge returns to zero after
+  `drain`. Validation: `make check-fmt`, `make lint` (including Python clippy
+  and Whitaker), `make test` (353 passed, 18 skipped, 6 doctests),
+  `make test-ui` (no compile-time targets), and `make test-workflow-contracts`
+  pass; `make markdownlint` (27 files, 0 issues) and `make spelling` pass;
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors) and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -522,12 +542,15 @@ configuration lines. Documentation remains within its 450-line ceiling.
   `adapter_id=7`, `generation=1` and `elapsed_ms=` evidence cannot be satisfied
   by `adapter_id=70`, `generation=10` or a differently named elapsed field.
 - D21. Deadline paths use one injected monotonic clock: `RunShared` derives
-  its pending-wait deadline from the adapter's clock, and `SystemRunner` passes
-  its clock into child waits, stream drains and reap bounds. The Python
-  interruption event logs both wait-to-interrupt `elapsed_ms` and
-  cancellation-to-return `cancellation_return_ms`; the process-wide
-  `gallus.browser.case.outstanding_supervisors` gauge is unlabelled and updated
-  on supervisor registration and completion.
+  its pending-wait deadline from the adapter's clock, `SystemRunner` passes its
+  clock into child waits, stream drains and reap bounds, and the Python pool
+  and cancellation wait share a `Clock` injected at the Python boundary instead
+  of reading `Instant::now()` directly. The Python interruption event logs both
+  wait-to-interrupt `elapsed_ms` and cancellation-to-return
+  `cancellation_return_ms`; the `gallus.browser.case.outstanding_supervisors`
+  gauge is derived from each adapter's `Outstanding` count under the same lock
+  `drain` waits on, updated before idle waiters are notified, with no
+  process-wide static counter.
 - D22. Cleanup that fails verification withholds process-wide admission, not
   only the adapter slot. The supervisor checks the adapter's quarantine before
   asking for admission, so the quarantined adapter keeps reporting
@@ -549,9 +572,11 @@ configuration lines. Documentation remains within its 450-line ceiling.
 - D24. The caller budget starts before dispatch and process start is
   acknowledged only after stdin handoff. Rust `measure` captures `started`
   before `CaseRun::start` and waits with `wait_until_since`; Python `check`
-  captures `started` before registration and calls `expire_wait_result` with
-  its measured elapsed time. Pending expiry records the event outside the state
-  lock and returns the final result without an event when completion wins.
+  captures `started` before registration and calls `expire_wait` with its
+  measured elapsed time. Waiting and expiry observations are read-only: they
+  return a `WaitOutcome` carrying the expiry interval, and the caller reports
+  pending expiry through `CaseRunObserver` outside the state lock. Completion
+  winning the race returns the final result without an expiry event.
   `start_writer` reports a confirmed handoff through a channel; the process
   runner waits for it before emitting the stage-start event and subtracts
   handoff time from the wait budget. Python preserves a non-`KeyboardInterrupt`
@@ -584,6 +609,22 @@ configuration lines. Documentation remains within its 450-line ceiling.
   lines and 200 configuration lines rather than re-scoping the delivered
   behaviour. The Escalation record in `Tolerances` carries the counts and
   rationale.
+- D28. The supervisor handle is split from caller-boundary presentation.
+  `CaseRun` owns state, waiting and cancellation control; wait and expiry
+  methods are read-only and return a `WaitOutcome` with the expiry interval;
+  `CaseRunObserver` records cancellation requests and pending expiry at the
+  caller boundary; and `render_case_result` renders a raw outcome at the caller
+  edge instead of inside the handle. The Python boundary uses an injected
+  monotonic `Clock`. Per-adapter `Outstanding` registration is the single
+  source of truth for both `drain` and the outstanding-supervisor gauge,
+  replacing the process-wide static counter. A generated operation-sequence
+  property test in `width_driver_admission_property.rs` drives
+  cancel-before-lease, deadline expiry, verified cleanup, failed cleanup,
+  termination error with clean rescan, and drain events against real supervisor
+  admission and slot state, asserting admission withholding, quarantine,
+  cross-adapter `Busy`, and quarantined-slot unavailability after every step;
+  the six named regression scenarios remain in
+  `width_driver_cancel_ownership.rs`.
 
 ## Outcomes & retrospective
 
@@ -595,12 +636,15 @@ Entry points and owners (baseline `d2a82db`):
 
 - `python/src/pool.rs` exports `BrowserViewPool` and owns the scratch root;
   `python/src/cancellation.rs` polls signals and joins the worker;
-  `python/src/result.rs` and `python/src/errors.rs` map results and exceptions.
+  `python/src/clock.rs` supplies the shared monotonic `Clock` injected into the
+  pool and cancellation wait; `python/src/result.rs` and `python/src/errors.rs`
+  map results and exceptions.
 - `src/case/` holds the pure algebra: `CancellationToken` lives in
   `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/owned.rs`, and the
   `MeasurementFailure`/`CaseReason` variants in `measurement.rs`/`result.rs`.
   `outcome::outcome_case` maps an outcome to `CaseResult`; the adapter
-  snapshots use its `pub(crate)` helper.
+  snapshots use its `pub(crate)` helper and `render_case_result` calls it at
+  the caller edge.
 - `src/agent_browser/` owns process execution. `mod.rs` owns slot/quarantine
   and exports `drain`, `lease.rs` creates the exclusive
   session/namespace/directories, `commands.rs` builds the staged batches,
@@ -608,13 +652,19 @@ Entry points and owners (baseline `d2a82db`):
   `execute.rs` runs the stages, `process.rs` runs and bounds one subprocess,
   `process_wait.rs` polls waits and drains, `process_outcome.rs` resolves wait
   and collection outcomes, `cleanup.rs`/`close.rs`/`ownership.rs`/`fs.rs` tear
-  down, `run.rs` owns `CaseRun` snapshots and the supervisor thread, and
-  `run_supervisor.rs` owns the supervisor's phase order and panic guards.
+  down, `run.rs` owns `CaseRun` state, cancellation control and the supervisor
+  thread, `run_wait.rs` owns read-only wait and expiry observations,
+  `run_observer.rs` owns caller-boundary cancellation and pending-expiry
+  telemetry, `drain.rs` owns the per-adapter `Outstanding` count shared by
+  `drain` and the gauge, and `run_supervisor.rs` owns the supervisor's phase
+  order and panic guards.
 - `tests/python/test_width_isolation.py`, `tests/python/test_width_signals.py`
   and `tests/python/interrupt_support.py` exercise the interrupted Python child;
   `src/agent_browser/width_driver*.rs` are adapter tests with `FakeRunner` and
   `width_driver_live*.rs` form the ignored host lanes selected by
-  `make width-adapter`.
+  `make width-adapter`. `width_driver_admission_property.rs` generates
+  operation sequences over supervisor admission and slot state, while
+  `width_driver_cancel_ownership.rs` keeps the named regression scenarios.
 - Host tools now provisioned under ignored `target/`: Chrome for Testing
   `159.0.8154.6` and agent-browser `0.45.0`; `make width-tools` and
   `make width-agent-browser` provision them. The Python lane builds a local
@@ -676,7 +726,11 @@ finishes.
 - `INV-ADMISSION-OWNED`: admission and slot are held by the supervisor until
   cleanup completes; foreground return never releases them; after
   verified-clean completion the slot is reusable, after failure it is
-  quarantined and unsafe reuse blocked.
+  quarantined and unsafe reuse blocked. Admission withholding occurs only for
+  unverified cleanup, every cleanup failure quarantines the owning slot, other
+  adapters report `Busy` while admission is withheld, and a quarantined slot
+  never reports available; generated event sequences check these after every
+  step.
 - `INV-CLEANUP-INDEPENDENT`: cleanup always attempts close, verified survivor
   termination/rescan, and removals; argument-only labels are never signalled.
   Graceful close gets the one-second cap after cancellation without the
@@ -711,7 +765,11 @@ finishes.
   `width_driver_clock.rs` (dispatch time counts against the caller budget),
   `width_driver_snapshot.rs` (failure and batch snapshot stay coherent),
   `width_driver_observability.rs` and `width_driver_metrics.rs` (exact elapsed
-  samples, completion precedence, non-zero recorded metric values),
+  samples, completion precedence, wait/expiry read-only behaviour, non-zero
+  recorded metric values and gauge following `drain`),
+  `width_driver_admission_property.rs` (generated event sequences preserve
+  admission withholding only for unverified cleanup, quarantine on failed
+  verification, cross-adapter `Busy`, and quarantined-slot unavailability),
   `width_driver_delayed_cleanup.rs` (delayed removal and termination keep
   ownership), `width_driver_live_delayed.rs` (default 30-second budget with
   gated removal), `tests/python/test_width_isolation.py`,

@@ -2,17 +2,62 @@
 //!
 //! The wait methods return the final result when the supervisor finishes in
 //! time, or a coherent partial report with a cleanup-pending failure when the
-//! caller's allowance expires. Pending expiry is recorded outside the
-//! run-state lock, and a native expiry operation accepts the elapsed time
-//! measured by a polling caller such as the Python boundary.
+//! caller's allowance expires. Waiting and expiry methods are read-only in
+//! effect: they return the observed expiry interval so callers report it at
+//! their boundary.
 
 use std::time::{Duration, Instant};
 
 use super::{CaseRun, Progress, RunShared, RunState, lock_state};
-use crate::{
-    agent_browser::trace::record_pending_expiry,
-    case::{BatchOutcome, CaseResult, MeasurementFailure, MeasurementOutcome, outcome_case},
-};
+use crate::case::{BatchOutcome, MeasurementFailure, MeasurementOutcome};
+
+/// The outcome of one bounded wait and the interval when it expired.
+#[derive(Debug, Clone)]
+pub struct WaitOutcome {
+    outcome: MeasurementOutcome,
+    expired_after: Option<Duration>,
+}
+
+impl WaitOutcome {
+    const fn completed(outcome: MeasurementOutcome) -> Self {
+        Self {
+            outcome,
+            expired_after: None,
+        }
+    }
+
+    const fn expired(outcome: MeasurementOutcome, elapsed: Duration) -> Self {
+        Self {
+            outcome,
+            expired_after: Some(elapsed),
+        }
+    }
+
+    /// Returns the caller wait interval when the wait expired pending cleanup.
+    ///
+    /// # Returns
+    ///
+    /// `Some(elapsed)` when the caller's allowance expired before completion;
+    /// `None` when the supervisor finished in time.
+    #[must_use]
+    pub const fn expired_after(&self) -> Option<Duration> { self.expired_after }
+
+    /// Borrows the raw measurement outcome observed by the wait.
+    ///
+    /// # Returns
+    ///
+    /// The completed or cleanup-pending measurement outcome.
+    #[must_use]
+    pub const fn outcome(&self) -> &MeasurementOutcome { &self.outcome }
+
+    /// Consumes the observation and returns its raw measurement outcome.
+    ///
+    /// # Returns
+    ///
+    /// The completed or cleanup-pending measurement outcome.
+    #[must_use]
+    pub fn into_outcome(self) -> MeasurementOutcome { self.outcome }
+}
 
 impl CaseRun {
     /// Reports whether the supervisor has completed cleanup and published the
@@ -24,35 +69,12 @@ impl CaseRun {
     #[must_use]
     pub fn is_finished(&self) -> bool { lock_state(&self.shared).is_finished }
 
-    /// Waits up to `budget` and returns the case result.
-    ///
-    /// # Parameters
-    ///
-    /// - `budget`: the longest time that the caller waits.
-    ///
-    /// # Returns
-    ///
-    /// The evaluated result, which on a deadline expiry reports the pending
-    /// cleanup failure while the supervisor retains ownership.
-    #[must_use]
-    pub fn wait_until_result(&self, budget: Duration) -> CaseResult {
-        outcome_case(&self.shared.request.borrowed(), &self.wait_until(budget))
-    }
-
-    /// Waits for the supervisor to finish and returns the evaluated result.
-    ///
-    /// # Returns
-    ///
-    /// The evaluated result after verified cleanup completes.
-    #[must_use]
-    pub fn wait_completed_result(&self) -> CaseResult {
-        outcome_case(&self.shared.request.borrowed(), &self.wait_completed())
-    }
-
     /// Waits for the final outcome only up to `budget`.
     ///
     /// On expiry the best available report is returned with a cleanup-pending
-    /// failure; the supervisor keeps ownership until cleanup is verified.
+    /// failure; the supervisor keeps ownership until cleanup is verified. The
+    /// returned observation carries the expiry interval so a caller can record
+    /// pending-expiry telemetry at its own boundary.
     ///
     /// # Parameters
     ///
@@ -60,9 +82,9 @@ impl CaseRun {
     ///
     /// # Returns
     ///
-    /// The final outcome, or the best available partial result marked pending.
+    /// The wait outcome and optional pending-expiry interval.
     #[must_use]
-    pub fn wait_until(&self, budget: Duration) -> MeasurementOutcome {
+    pub fn wait_until(&self, budget: Duration) -> WaitOutcome {
         let started = self.shared.clock.now();
         self.wait_until_since(started, budget)
     }
@@ -79,15 +101,15 @@ impl CaseRun {
     ///
     /// # Returns
     ///
-    /// The final outcome, or the latest partial report marked cleanup-pending.
+    /// The wait outcome and optional pending-expiry interval.
     #[must_use]
-    pub fn wait_until_since(&self, started: Instant, budget: Duration) -> MeasurementOutcome {
+    pub fn wait_until_since(&self, started: Instant, budget: Duration) -> WaitOutcome {
         let clock = self.shared.clock.as_ref();
         let deadline = started.checked_add(budget);
         let mut state = lock_state(&self.shared);
         loop {
             if let Some(outcome) = state.outcome.clone() {
-                return outcome;
+                return WaitOutcome::completed(outcome);
             }
             let Some(remaining) =
                 deadline.map(|limit| limit.saturating_duration_since(clock.now()))
@@ -97,28 +119,28 @@ impl CaseRun {
             };
             if remaining.is_zero() {
                 let outcome = pending_outcome(&state.progress);
+                let elapsed = clock.now().saturating_duration_since(started);
                 drop(state);
-                self.emit_pending_expiry(clock.now().saturating_duration_since(started));
-                return outcome;
+                return WaitOutcome::expired(outcome, elapsed);
             }
             let (next, waited) = wait_for_state(&self.shared, state, remaining);
             state = next;
             if state.outcome.is_none() && waited.timed_out() {
                 let outcome = pending_outcome(&state.progress);
+                let elapsed = clock.now().saturating_duration_since(started);
                 drop(state);
-                self.emit_pending_expiry(clock.now().saturating_duration_since(started));
-                return outcome;
+                return WaitOutcome::expired(outcome, elapsed);
             }
         }
     }
 
-    /// Returns the bounded result after a polling caller's wait has elapsed.
+    /// Returns the outcome after a polling caller's wait has elapsed.
     ///
-    /// If the supervisor already finished, its final result is returned
-    /// unchanged and no pending-expiry event is recorded. Otherwise one expiry
-    /// event records `elapsed`, the caller's actual wait, and the latest
-    /// partial report is returned with cleanup pending while the supervisor
-    /// retains ownership.
+    /// If the supervisor already finished, its final outcome is returned
+    /// unchanged and `expired_after` is `None`. Otherwise the latest partial
+    /// report is returned with cleanup pending while the supervisor retains
+    /// ownership, and `expired_after` carries `elapsed` for the caller to
+    /// report through its observer.
     ///
     /// # Parameters
     ///
@@ -126,28 +148,16 @@ impl CaseRun {
     ///
     /// # Returns
     ///
-    /// The final result, or the partial report marked cleanup-pending.
+    /// The final or cleanup-pending wait outcome.
     #[must_use]
-    pub fn expire_wait_result(&self, elapsed: Duration) -> CaseResult {
-        let outcome = self.expire_wait(elapsed);
-        outcome_case(&self.shared.request.borrowed(), &outcome)
-    }
-
-    fn expire_wait(&self, elapsed: Duration) -> MeasurementOutcome {
+    pub fn expire_wait(&self, elapsed: Duration) -> WaitOutcome {
         let state = lock_state(&self.shared);
         if let Some(outcome) = state.outcome.clone() {
-            return outcome;
+            return WaitOutcome::completed(outcome);
         }
         let pending = pending_outcome(&state.progress);
-        let adapter_id = self.shared.adapter_id;
-        let generation = self.generation_value();
         drop(state);
-        record_pending_expiry(adapter_id, generation, elapsed);
-        pending
-    }
-
-    fn emit_pending_expiry(&self, elapsed: Duration) {
-        record_pending_expiry(self.shared.adapter_id, self.generation_value(), elapsed);
+        WaitOutcome::expired(pending, elapsed)
     }
 
     /// Waits for the supervisor to finish and returns the final outcome.
@@ -167,17 +177,18 @@ impl CaseRun {
             .unwrap_or_else(|| pending_outcome(&state.progress))
     }
 
-    /// Builds the partial report carrying the cancellation request.
+    /// Returns the raw partial outcome carrying the cancellation request.
     ///
     /// Returns `None` when no evidence has been accumulated yet, so a
-    /// cancellation before lease acquisition never invents a session.
+    /// cancellation before lease acquisition never invents a session. Callers
+    /// render the raw outcome at their boundary.
     ///
     /// # Returns
     ///
-    /// The latest validated report with cancellation as its primary failure,
+    /// The latest validated outcome with cancellation as its primary failure,
     /// or `None` before a lease exists.
     #[must_use]
-    pub fn cancellation_report(&self) -> Option<CaseResult> {
+    pub fn cancellation_outcome(&self) -> Option<MeasurementOutcome> {
         let state = lock_state(&self.shared);
         let progress = &state.progress;
         if progress.evidence.is_none() && progress.measurement.is_none() {
@@ -196,13 +207,12 @@ impl CaseRun {
             .outcome
             .as_ref()
             .and_then(|outcome| outcome.cleanup.clone());
-        let outcome = MeasurementOutcome {
+        Some(MeasurementOutcome {
             measurement: progress.measurement.clone(),
             failure: Some(failure),
             cleanup,
             evidence: progress.evidence.clone(),
-        };
-        Some(outcome_case(&self.shared.request.borrowed(), &outcome))
+        })
     }
 }
 

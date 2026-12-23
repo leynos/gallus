@@ -131,6 +131,17 @@ fn assert_histogram_sample(samples: &BTreeMap<String, RecordedValue>, name: &str
     );
 }
 
+/// Asserts that one named gauge currently holds `expected`.
+fn assert_gauge_value(samples: &BTreeMap<String, RecordedValue>, name: &str, expected: f64) {
+    assert!(
+        matches!(
+            samples.get(name),
+            Some(RecordedValue::Gauge(value)) if value.total_cmp(&expected).is_eq()
+        ),
+        "the gauge {name} must equal {expected}: {samples:?}"
+    );
+}
+
 /// Asserts that a pre-lease cancellation records its terminal outcome.
 fn assert_early_cancellation_is_counted(snapshotter: &Snapshotter, adapter: AgentBrowserAdapter) {
     let cancelled_token = CancellationToken::new();
@@ -175,14 +186,17 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         &active_samples,
         &["gallus.browser.case.outstanding_supervisors"],
     );
-    let pending =
-        pending_run.expire_wait_result(Duration::from_millis(u64::from(PENDING_ELAPSED_MS)));
+    let elapsed = Duration::from_millis(u64::from(PENDING_ELAPSED_MS));
+    let wait = pending_run.expire_wait(elapsed);
+    pending_run.observer().pending_expiry(elapsed);
+    let pending = crate::agent_browser::render_case_result(&pending_run, &wait.into_outcome());
     assert_eq!(
         pending.reason().name(),
         "cleanup",
         "a pending wait must report cleanup as primary: {pending:?}"
     );
     pending_run.cancel();
+    pending_run.observer().cancellation_requested();
     let pending_result = pending_run.wait_completed_result();
     assert_eq!(
         pending_result.reason().name(),
@@ -204,6 +218,7 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         "gallus.browser.case.pending_wait_ms",
         f64::from(PENDING_ELAPSED_MS),
     );
+    assert_gauge_value(&samples, "gallus.browser.case.outstanding_supervisors", 0.0);
 }
 
 /// A passing case records non-zero counter and histogram samples on every

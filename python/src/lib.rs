@@ -8,6 +8,7 @@
 use pyo3::{exceptions::PyException, prelude::*};
 
 mod cancellation;
+mod clock;
 mod contract;
 mod inputs;
 mod paths;

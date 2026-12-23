@@ -336,14 +336,23 @@ owned-process warnings. It also emits the counters
 `gallus.browser.case.pending_wait_ms` histograms and the
 `gallus.browser.case.outstanding_supervisors` gauge. Labels are limited to
 bounded categories and phases; event fields add the adapter identity,
-generation and elapsed milliseconds. The Python pool logs `operation`,
+generation and elapsed milliseconds. `CaseRun` waits and expiry observations
+are read-only in effect: they return a `WaitOutcome` carrying the observed
+expiry interval, and a caller reports cancellation requests and pending expiry
+through `CaseRunObserver` at its boundary. `CaseRun::cancel` only signals the
+token, and `render_case_result` renders the domain result at the caller edge.
+The Python pool and cancellation wait share an injected monotonic `Clock`
+instead of reading `Instant::now()` directly. The outstanding-supervisor gauge
+is derived from each adapter's `Outstanding` count under the same lock that
+`drain` waits on, so the wait and the gauge have one source of truth rather
+than a process-wide static counter. The Python pool logs `operation`,
 `outstanding_runs`, and `elapsed_ms` while waiting for outstanding cases on
 close or drop, raising completion to info when runs were outstanding, and logs
 closed-pool check rejections with `operation = "check"` and
 `category = "pool_closed"`. An interrupted Python check logs `elapsed_ms` from
 before dispatch to the interrupt and `cancellation_return_ms` for the request
-to return. Pending expiry is recorded outside the run-state lock and records
-the caller's measured elapsed wait; if completion wins the race, the final
+to return. Pending expiry is reported by the caller outside the run-state lock
+with the caller's measured elapsed wait; if completion wins the race, the final
 result is returned without an expiry event. The library uses only the tracing
 and metrics facades and installs neither a subscriber nor a recorder. The
 process runner bounds every phase by one absolute deadline. A subprocess is

@@ -14,7 +14,7 @@ use std::{
 };
 
 use gallus_core::{
-    agent_browser::{AgentBrowserAdapter, CaseRun},
+    agent_browser::{AgentBrowserAdapter, CaseRun, render_case_result},
     case::{
         CancellationToken,
         CaseResult as NativeResult,
@@ -26,7 +26,7 @@ use gallus_core::{
 };
 use pyo3::prelude::*;
 
-use crate::{CaseResult, RunCancelled};
+use crate::{CaseResult, RunCancelled, clock::Clock};
 
 /// The interval between pending-signal polls while a case is outstanding.
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -68,17 +68,26 @@ pub(crate) enum CheckOutcome {
 /// pool's close path waits for it. If the whole-case deadline passes first,
 /// the actual elapsed wait is recorded and the best available result is
 /// returned while the supervisor retains ownership until cleanup is verified.
-pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun, started: Instant) -> CheckOutcome {
+pub(crate) fn wait_for_case(
+    py: Python<'_>,
+    run: &CaseRun,
+    started: Instant,
+    clock: &dyn Clock,
+) -> CheckOutcome {
     let budget = run.case_budget();
     loop {
         if let Err(signal) = py.check_signals() {
             let adapter_id = run.adapter_id();
             let generation = run.generation().unwrap_or(0);
-            let elapsed_ms = duration_millis(started.elapsed());
-            let cancelled_at = Instant::now();
+            let elapsed_ms = duration_millis(clock.now().saturating_duration_since(started));
+            let cancelled_at = clock.now();
             run.cancel();
-            let report = run.cancellation_report();
-            let cancellation_return_ms = duration_millis(cancelled_at.elapsed());
+            run.observer().cancellation_requested();
+            let report = run
+                .cancellation_outcome()
+                .map(|outcome| render_case_result(run, &outcome));
+            let cancellation_return_ms =
+                duration_millis(clock.now().saturating_duration_since(cancelled_at));
             tracing::info!(
                 adapter_id,
                 generation,
@@ -90,11 +99,15 @@ pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun, started: Instant) -> 
             return CheckOutcome::Interrupted { signal, report };
         }
         if run.is_finished() {
-            return CheckOutcome::Finished(run.wait_completed_result());
+            return CheckOutcome::Finished(render_case_result(run, &run.wait_completed()));
         }
-        let elapsed = started.elapsed();
+        let elapsed = clock.now().saturating_duration_since(started);
         if elapsed >= budget {
-            return CheckOutcome::Finished(run.expire_wait_result(elapsed));
+            let wait = run.expire_wait(elapsed);
+            if let Some(expired_after) = wait.expired_after() {
+                run.observer().pending_expiry(expired_after);
+            }
+            return CheckOutcome::Finished(render_case_result(run, wait.outcome()));
         }
         let slice = budget.saturating_sub(elapsed).min(POLL_INTERVAL);
         // Releasing the GIL lets other Python threads run (including a
