@@ -141,6 +141,9 @@ impl BrowserViewPool {
         contract: PyRef<'_, Contract>,
         viewport: PyRef<'_, Viewport>,
     ) -> PyResult<CaseResult> {
+        // Start the caller allowance before dispatch and registration so both
+        // count against the whole-case budget.
+        let started = Instant::now();
         let run = {
             let mut state = lock_state(&self.state);
             // A closed pool must not run a case: its scratch root is gone, and
@@ -163,7 +166,7 @@ impl BrowserViewPool {
             state.register(run.clone());
             run
         };
-        match wait_for_case(py, &run) {
+        match wait_for_case(py, &run, started) {
             CheckOutcome::Finished(result) => Ok(CaseResult { inner: result }),
             CheckOutcome::Interrupted { signal, report } => Err(interrupted(py, signal, report)),
         }

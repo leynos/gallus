@@ -30,29 +30,29 @@ use std::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use super::{
     AgentBrowserAdapter,
-    trace::{Clock, record_cancellation_request, record_pending_expiry},
+    trace::{Clock, record_cancellation_request},
 };
 use crate::case::{
     BatchOutcome,
     CancellationToken,
-    CaseResult,
     Measurement,
     MeasurementFailure,
     MeasurementOutcome,
     OwnedCaseRequest,
     SessionEvidence,
-    outcome_case,
 };
 
 #[path = "run_start.rs"]
 mod start;
 #[path = "run_supervisor.rs"]
 mod supervisor;
+#[path = "run_wait.rs"]
+mod wait;
 
 /// A structured report snapshot of one supervised run.
 #[derive(Debug, Clone, Default)]
@@ -155,141 +155,6 @@ impl CaseRun {
     #[must_use]
     pub(crate) fn token(&self) -> CancellationToken { self.shared.cancellation.clone() }
 
-    /// Reports whether the supervisor has completed cleanup and published the
-    /// final outcome.
-    ///
-    /// # Returns
-    ///
-    /// `true` after the final outcome is available.
-    #[must_use]
-    pub fn is_finished(&self) -> bool { lock_state(&self.shared).is_finished }
-
-    /// Waits up to `budget` and returns the case result.
-    ///
-    /// # Parameters
-    ///
-    /// - `budget`: the longest time that the caller waits.
-    ///
-    /// # Returns
-    ///
-    /// The evaluated result, which on a deadline expiry reports the pending
-    /// cleanup failure while the supervisor retains ownership.
-    #[must_use]
-    pub fn wait_until_result(&self, budget: Duration) -> CaseResult {
-        outcome_case(&self.shared.request.borrowed(), &self.wait_until(budget))
-    }
-
-    /// Waits for the supervisor to finish and returns the evaluated result.
-    ///
-    /// # Returns
-    ///
-    /// The evaluated result after verified cleanup completes.
-    #[must_use]
-    pub fn wait_completed_result(&self) -> CaseResult {
-        outcome_case(&self.shared.request.borrowed(), &self.wait_completed())
-    }
-
-    /// Waits for the final outcome only up to `budget`.
-    ///
-    /// On expiry the best available report is returned with a cleanup-pending
-    /// failure; the supervisor keeps ownership until cleanup is verified.
-    ///
-    /// # Parameters
-    ///
-    /// - `budget`: the whole-case allowance for the caller's wait.
-    ///
-    /// # Returns
-    ///
-    /// The final outcome, or the best available partial result marked pending.
-    #[must_use]
-    pub fn wait_until(&self, budget: Duration) -> MeasurementOutcome {
-        let clock = self.shared.clock.as_ref();
-        let started = clock.now();
-        let deadline = started.checked_add(budget);
-        let mut state = lock_state(&self.shared);
-        loop {
-            if let Some(outcome) = state.outcome.clone() {
-                return outcome;
-            }
-            let Some(remaining) =
-                deadline.map(|limit| limit.saturating_duration_since(clock.now()))
-            else {
-                state = wait_state(&self.shared, state);
-                continue;
-            };
-            if remaining.is_zero() {
-                self.emit_pending_expiry(started, clock);
-                return pending_outcome(&state.progress);
-            }
-            let (next, waited) = wait_for_state(&self.shared, state, remaining);
-            state = next;
-            if state.outcome.is_none() && waited.timed_out() {
-                self.emit_pending_expiry(started, clock);
-                return pending_outcome(&state.progress);
-            }
-        }
-    }
-
-    fn emit_pending_expiry(&self, started: Instant, clock: &dyn Clock) {
-        let elapsed = clock.now().saturating_duration_since(started);
-        record_pending_expiry(self.shared.adapter_id, self.generation_value(), elapsed);
-    }
-
-    /// Waits for the supervisor to finish and returns the final outcome.
-    ///
-    /// # Returns
-    ///
-    /// The completed measurement outcome after verified cleanup.
-    #[must_use]
-    pub fn wait_completed(&self) -> MeasurementOutcome {
-        let mut state = lock_state(&self.shared);
-        while state.outcome.is_none() {
-            state = wait_state(&self.shared, state);
-        }
-        state
-            .outcome
-            .clone()
-            .unwrap_or_else(|| pending_outcome(&state.progress))
-    }
-
-    /// Builds the partial report carrying the cancellation request.
-    ///
-    /// Returns `None` when no evidence has been accumulated yet, so a
-    /// cancellation before lease acquisition never invents a session.
-    ///
-    /// # Returns
-    ///
-    /// The latest validated report with cancellation as its primary failure,
-    /// or `None` before a lease exists.
-    #[must_use]
-    pub fn cancellation_report(&self) -> Option<CaseResult> {
-        let state = lock_state(&self.shared);
-        let progress = &state.progress;
-        if progress.evidence.is_none() && progress.measurement.is_none() {
-            return None;
-        }
-        // A confirmed protocol or transport failure outranks the cancellation
-        // in the report, while a missing failure becomes cancellation. The
-        // latest validated evidence is retained either way.
-        let failure = progress
-            .failure
-            .clone()
-            .unwrap_or(MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Unobserved,
-            });
-        let cleanup = state
-            .outcome
-            .as_ref()
-            .and_then(|outcome| outcome.cleanup.clone());
-        let outcome = MeasurementOutcome {
-            measurement: progress.measurement.clone(),
-            failure: Some(failure),
-            cleanup,
-            evidence: progress.evidence.clone(),
-        };
-        Some(outcome_case(&self.shared.request.borrowed(), &outcome))
-    }
-
     /// Returns the adapter's configured whole-case budget.
     ///
     /// # Returns
@@ -321,8 +186,20 @@ impl CaseRun {
         state.progress.measurement = Some(measurement.clone());
     }
 
-    pub(crate) fn publish_failure(&self, failure: &MeasurementFailure) {
+    /// Publishes one stage failure together with the aggregate batch outcome.
+    ///
+    /// A concurrent snapshot therefore never observes a failure paired with a
+    /// stale batch (for example `Cancelled` after a non-zero exit still showing
+    /// `Unobserved`). One lock update keeps the two fields coherent.
+    pub(crate) fn publish_failure_with_batch(
+        &self,
+        batch: BatchOutcome,
+        failure: &MeasurementFailure,
+    ) {
         let mut state = lock_state(&self.shared);
+        if let Some(evidence) = &mut state.progress.evidence {
+            evidence.batch = batch;
+        }
         state.progress.failure = Some(failure.clone());
     }
 
@@ -349,36 +226,4 @@ fn lock_state(shared: &RunShared) -> MutexGuard<'_, RunState> {
         .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn wait_state<'a>(
-    shared: &'a RunShared,
-    state: MutexGuard<'a, RunState>,
-) -> MutexGuard<'a, RunState> {
-    shared
-        .completion
-        .wait(state)
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn wait_for_state<'a>(
-    shared: &'a RunShared,
-    state: MutexGuard<'a, RunState>,
-    timeout: Duration,
-) -> (MutexGuard<'a, RunState>, std::sync::WaitTimeoutResult) {
-    shared
-        .completion
-        .wait_timeout(state, timeout)
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn pending_outcome(progress: &Progress) -> MeasurementOutcome {
-    MeasurementOutcome {
-        measurement: progress.measurement.clone(),
-        failure: progress.failure.clone(),
-        cleanup: Some(MeasurementFailure::Cleanup(
-            "cleanup is still pending after the whole-case deadline".to_owned(),
-        )),
-        evidence: progress.evidence.clone(),
-    }
 }

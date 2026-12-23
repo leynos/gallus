@@ -21,6 +21,7 @@ mod lease;
 mod ownership;
 mod process;
 mod process_outcome;
+mod process_streams;
 mod process_wait;
 mod protocol;
 mod rows;
@@ -249,17 +250,20 @@ impl AgentBrowserAdapter {
 impl MeasurementPort for AgentBrowserAdapter {
     /// Measures one case through a supervised run.
     ///
-    /// The caller waits only until the whole-case deadline. A cancellation or
-    /// cleanup that outlasts the caller is retained by the supervisor, which
-    /// keeps admission and the slot until cleanup is verified.
+    /// The caller deadline starts before the supervisor is dispatched, so
+    /// dispatch and registration time count against the whole-case budget. A
+    /// cancellation or cleanup that outlasts the caller is retained by the
+    /// supervisor, which keeps admission and the slot until cleanup is
+    /// verified.
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
+        let started = self.support.clock.now();
         let owned = crate::case::OwnedCaseRequest::new(
             request.contract.clone(),
             request.scenario.clone(),
             request.viewport,
         );
-        CaseRun::start(self.clone(), owned, crate::case::CancellationToken::new())
-            .wait_until(self.config.case_budget)
+        let run = CaseRun::start(self.clone(), owned, crate::case::CancellationToken::new());
+        run.wait_until_since(started, self.config.case_budget)
     }
 }
 

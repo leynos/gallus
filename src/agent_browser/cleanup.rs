@@ -23,6 +23,15 @@ const CLEANUP_TAIL: Duration = Duration::from_millis(500);
 /// survivor scan and directory removals keep their allowance.
 const CANCELLED_CLOSE_GRACE: Duration = Duration::from_secs(1);
 
+/// The result of one cleanup pass, retaining whether process ownership was
+/// verified independently of whether every cleanup operation succeeded.
+pub(super) struct CleanupReport {
+    /// The first cleanup failure, or `None` when every step succeeded.
+    pub(super) failure: Option<MeasurementFailure>,
+    /// Whether the survivor scan verified that no owned processes remain.
+    pub(super) is_ownership_verified: bool,
+}
+
 struct CleanupEvent {
     failed: bool,
     category: &'static str,
@@ -224,7 +233,7 @@ impl AgentBrowserAdapter {
         lease: &Lease,
         case_started: Instant,
         cancellation: Option<&CancellationToken>,
-    ) -> Option<MeasurementFailure> {
+    ) -> CleanupReport {
         let started = self.support.clock.now();
         let span = tracing::info_span!(
             "agent_browser.cleanup",
@@ -232,10 +241,10 @@ impl AgentBrowserAdapter {
             generation = lease.generation
         );
         let _cleanup_span = span.enter();
-        let failure = self.compose_cleanup(lease, case_started, cancellation);
+        let report = self.compose_cleanup(lease, case_started, cancellation);
         let elapsed = self.support.clock.now().saturating_duration_since(started);
-        emit_cleanup(self.id, lease.generation, failure.as_ref(), elapsed);
-        failure
+        emit_cleanup(self.id, lease.generation, report.failure.as_ref(), elapsed);
+        report
     }
 
     fn compose_cleanup(
@@ -243,7 +252,7 @@ impl AgentBrowserAdapter {
         lease: &Lease,
         case_started: Instant,
         cancellation: Option<&CancellationToken>,
-    ) -> Option<MeasurementFailure> {
+    ) -> CleanupReport {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories. The close is given
         // a budget with a small trailing slice reserved for the survivor scan
@@ -270,10 +279,14 @@ impl AgentBrowserAdapter {
             lease.generation,
             verification_deadline,
         );
+        let is_ownership_verified = survivors.is_none();
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
-        close.or(survivors).or(scratch).or(browser).or(runtime)
+        CleanupReport {
+            failure: close.or(survivors).or(scratch).or(browser).or(runtime),
+            is_ownership_verified,
+        }
     }
 
     /// Returns the deadline for verified survivor inspection.

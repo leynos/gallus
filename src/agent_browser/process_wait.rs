@@ -48,6 +48,33 @@ pub(super) fn wait_for_child(
     }
 }
 
+/// Waits for the standard-input writer to report whether it handed the whole
+/// input to the child, bounded by `budget` and cancellation.
+pub(super) fn wait_for_handoff(
+    receiver: &mpsc::Receiver<bool>,
+    budget: Duration,
+    cancellation: Option<&CancellationToken>,
+    clock: &dyn Clock,
+) -> bool {
+    let deadline = clock.now().checked_add(budget);
+    loop {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return false;
+        }
+        let remaining = deadline.map_or(Duration::MAX, |limit| {
+            limit.saturating_duration_since(clock.now())
+        });
+        if remaining.is_zero() {
+            return false;
+        }
+        match receiver.recv_timeout(remaining.min(CANCEL_POLL)) {
+            Ok(handed) => return handed,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
 /// Receives one stream result in bounded slices until the deadline or a
 /// cancellation request.
 pub(super) fn receive_stream(

@@ -37,8 +37,11 @@ use crate::{
 enum RecordedValue {
     Counter(u64),
     Gauge(f64),
-    Histogram(usize),
+    Histogram(Vec<f64>),
 }
+
+/// The elapsed interval passed to the Python-equivalent expiry operation.
+const PENDING_ELAPSED_MS: u32 = 4321;
 
 /// Returns the values recorded for each metric name since the previous snapshot.
 ///
@@ -52,7 +55,7 @@ fn snapshot_values(snapshotter: &Snapshotter) -> BTreeMap<String, RecordedValue>
             DebugValue::Counter(count) if count > 0 => RecordedValue::Counter(count),
             DebugValue::Gauge(gauge) => RecordedValue::Gauge(gauge.into_inner()),
             DebugValue::Histogram(samples) if !samples.is_empty() => {
-                RecordedValue::Histogram(samples.len())
+                RecordedValue::Histogram(samples.into_iter().map(f64::from).collect())
             }
             _ => continue,
         };
@@ -88,7 +91,7 @@ fn assert_nonzero(samples: &BTreeMap<String, RecordedValue>, expected: &[&str]) 
             samples.get(*name).is_some_and(|recorded| match recorded {
                 RecordedValue::Counter(count) => *count >= 1,
                 RecordedValue::Gauge(gauge) => *gauge > 0.0,
-                RecordedValue::Histogram(count) => *count >= 1,
+                RecordedValue::Histogram(values) => !values.is_empty(),
             }),
             "the adapter must record a non-zero value for {name}; samples={samples:?}"
         );
@@ -111,9 +114,20 @@ fn assert_histogram(samples: &BTreeMap<String, RecordedValue>, name: &str) {
     assert!(
         matches!(
             samples.get(name),
-            Some(RecordedValue::Histogram(count)) if *count >= 1
+            Some(RecordedValue::Histogram(values)) if !values.is_empty()
         ),
         "the adapter must record the histogram {name}: {samples:?}"
+    );
+}
+
+/// Asserts that one named histogram recorded a sample equal to `expected`.
+fn assert_histogram_sample(samples: &BTreeMap<String, RecordedValue>, name: &str, expected: f64) {
+    let Some(RecordedValue::Histogram(values)) = samples.get(name) else {
+        panic!("the adapter must record the histogram {name}: {samples:?}");
+    };
+    assert!(
+        values.contains(&expected),
+        "the histogram {name} must record the real elapsed sample {expected}: {samples:?}"
     );
 }
 
@@ -161,7 +175,8 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         &active_samples,
         &["gallus.browser.case.outstanding_supervisors"],
     );
-    let pending = pending_run.wait_until_result(Duration::ZERO);
+    let pending =
+        pending_run.expire_wait_result(Duration::from_millis(u64::from(PENDING_ELAPSED_MS)));
     assert_eq!(
         pending.reason().name(),
         "cleanup",
@@ -183,6 +198,11 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
             "gallus.browser.case.pending_wait_ms",
             "gallus.browser.case.cancellation_requests",
         ],
+    );
+    assert_histogram_sample(
+        &samples,
+        "gallus.browser.case.pending_wait_ms",
+        f64::from(PENDING_ELAPSED_MS),
     );
 }
 

@@ -789,10 +789,15 @@ The following bounds are targets. An interrupted Python check now cancels the
 in-flight native case promptly and attaches the latest validated partial
 `CaseResult` to `RunCancelled`; the readiness wait and probe process groups are
 terminated through a per-invocation cancellation token, while cleanup continues
-in the native supervisor and holds admission until verified. A deadline expiry
-returns pending cleanup with the supervisor still owning the slot. Recursive
-directory removal and synchronous termination commands remain the accepted
-non-interruptible residual in
+in the native supervisor and holds admission until verified. The caller's
+deadline starts before dispatch or registration, so dispatch and registration
+time count against the whole-case budget. A deadline expiry returns pending
+cleanup with the supervisor still owning the slot and records the caller's
+measured elapsed wait; completion that wins the race returns the final result
+without an expiry event. A cleanup that fails verification withholds
+process-wide browser admission, so a fresh adapter cannot overlap a possibly
+live tree. Recursive directory removal and synchronous termination commands
+remain the accepted non-interruptible residual in
 [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.
@@ -884,23 +889,26 @@ surface. Spans cover each case, staged batch, probe and cleanup, and bounded
 events record lease acquisition and failure, stage start and outcome, batch and
 cleanup outcome, busy rejection, quarantine entry, survivor-scan failures,
 cancellation requests, stage-boundary cancellations, pending wait expiry,
-capped close timeouts, and supervisor spawn failures. Cancellation and
+capped close timeouts, unverified-cleanup admission withholding, and supervisor
+spawn failures. Batch start events are emitted only after confirmed stdin
+handoff, so a failed handoff cannot report a started batch. Cancellation and
 stage-boundary events carry the bounded `phase` when applicable and
 `category = "cancelled"`; pending expiry carries `category = "cleanup_pending"`
-and `elapsed_ms`; spawn failure carries `category = "spawn"`. Survivor warnings
-carry the adapter identity and lease generation, including scan failures and
-surviving owned processes. Each event carries the adapter identity and lease
-generation where one exists; command arguments, page content and free-form
-error text stay out of the fields. Python pool close and drop wait events log
-`operation`, `outstanding_runs`, and `elapsed_ms` without case content, with
-completion logged at info when runs were outstanding; closed-pool check
-rejections log `operation = "check"` and `category = "pool_closed"`. An
-interrupted Python check logs the wait-to-interrupt `elapsed_ms` and the
-cancellation-to-return `cancellation_return_ms`. Metrics are
-`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
-`gallus.browser.busy`, `gallus.browser.survivor_scan.failures`,
-`gallus.browser.case.pending_expired` (category `cleanup_pending`),
-`gallus.browser.case.cancellation_requests`, and
+and the caller's measured `elapsed_ms`; spawn failure carries
+`category = "spawn"`; unverified cleanup carries
+`category = "unverified_cleanup"`. Survivor warnings carry the adapter identity
+and lease generation, including scan failures and surviving owned processes.
+Each event carries the adapter identity and lease generation where one exists;
+command arguments, page content and free-form error text stay out of the
+fields. Python pool close and drop wait events log `operation`,
+`outstanding_runs`, and `elapsed_ms` without case content, with completion
+logged at info when runs were outstanding; closed-pool check rejections log
+`operation = "check"` and `category = "pool_closed"`. An interrupted Python
+check logs the dispatch-to-interrupt `elapsed_ms` and the cancellation-to-return
+`cancellation_return_ms`. Metrics are `gallus.browser.case.outcomes`,
+`gallus.browser.quarantine`, `gallus.browser.busy`,
+`gallus.browser.survivor_scan.failures`, `gallus.browser.case.pending_expired`
+(category `cleanup_pending`), `gallus.browser.case.cancellation_requests`, and
 `gallus.browser.case.start_failures` (category `spawn`), plus the
 `gallus.browser.{case,batch,cleanup}.duration_ms` and
 `gallus.browser.case.pending_wait_ms` histograms and the
@@ -1115,28 +1123,40 @@ capabilities remain proposals.
   flags. A per-invocation cancellation token stops a waiting or draining
   process group promptly, and the supervisor thread owns the slot and admission
   until cleanup is verified; `CaseRun` exposes the latest validated snapshot
-  and a bounded completion wait. Aggregate batch evidence stays `unobserved`
-  until the probe stage has completed and its measurement rows have validated,
-  so a partial report taken during readiness or probe, or after a probe batch
-  preparation or byte-cap failure, never claims a completed batch. A non-zero
-  exit status observed before cancellation stops output collection is
-  classified at the adapter boundary into a failed batch on the cancellation
-  failure, while cancellation before any observed exit stays unobserved; raw
-  exit codes remain adapter telemetry. Cleanup still attempts `close`, verified
-  survivor termination, and directory removals within a five-second reserve;
-  teardown already started can finish after the deadline. A cancellation
-  already requested before cleanup starts caps the graceful close at one second
-  without forwarding that cancelled token, while a later cancellation still
-  stops an in-flight close; stopping at that cap is not itself a cleanup
-  failure, and the survivor scan decides whether the tree was terminated,
-  quarantining the slot on any owned or unverified survivor. Survivor
-  verification still runs after the whole-case deadline with a fresh bounded
-  allowance. A bounded `measure` that returns with cleanup pending requires
-  callers to run `AgentBrowserAdapter::drain` before process exit, or hold the
-  `DrainGuard` from `AgentBrowserAdapter::drain_guard` across unwinding
-  assertions and call `DrainGuard::drain` before survivor inspection, so no
-  owned browser tree or scratch directory outlives the process. Cleanup failure
-  quarantines the adapter; there is no queue, retry, or warm reuse.
+  and a bounded completion wait. The whole-case deadline starts before the
+  supervisor is dispatched, pending expiry records the caller's measured
+  elapsed wait outside the state lock, and a completion that wins the race
+  returns the final result without an expiry event. Each batch start event is
+  emitted only after the child confirms stdin handoff, whose elapsed time is
+  subtracted from the wait budget. Failures are published atomically with the
+  aggregate batch outcome, so a snapshot cannot pair a failure with a stale
+  batch outcome. Aggregate batch evidence stays `unobserved` until the probe
+  stage has completed and its measurement rows have validated, so a partial
+  report taken during readiness or probe, or after a probe batch preparation or
+  byte-cap failure, never claims a completed batch. A non-zero exit status
+  observed before cancellation stops output collection is classified at the
+  adapter boundary into a failed batch on the cancellation failure, while
+  cancellation before any observed exit stays unobserved; raw exit codes remain
+  adapter telemetry. Cleanup still attempts `close`, verified survivor
+  termination, and directory removals within a five-second reserve; teardown
+  already started can finish after the deadline. A cancellation already
+  requested before cleanup starts caps the graceful close at one second without
+  forwarding that cancelled token, while a later cancellation still stops an
+  in-flight close; stopping at that cap is not itself a cleanup failure, and
+  the survivor scan decides whether the tree was terminated, quarantining the
+  slot on any owned or unverified survivor. Survivor verification still runs
+  after the whole-case deadline with a fresh bounded allowance. A bounded
+  `measure` that returns with cleanup pending requires callers to run
+  `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
+  from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
+  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
+  scratch directory outlives the process. Cleanup failure quarantines the
+  adapter; a cleanup that fails verification (close, survivor scan,
+  termination, or an unverified process) also withholds process-wide admission
+  until the process ends, while a clean survivor scan makes a close or removal
+  failure ownership-verified and does not withhold admission. The adapter's own
+  quarantine is checked before admission, so it still reports `Quarantined`
+  while other adapters report `Busy`. There is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1156,10 +1176,14 @@ capabilities remain proposals.
 - **Python boundary.** A separate `python/` extension crate built by maturin
   exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
   `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a
-  partial result. `check()` starts a native `CaseRun`, polls pending signals
-  with the GIL released, requests cancellation on a signal, and raises
-  `RunCancelled` without joining the supervisor; `close()` and `__exit__` wait
-  for outstanding supervisors with the GIL released before removing an owned
+  partial result. `check()` captures the caller deadline before dispatch,
+  starts a native `CaseRun`, polls pending signals with the GIL released,
+  requests cancellation on a signal, and raises `RunCancelled` with a partial
+  report when evidence exists and without one before lease evidence is
+  published; a signal handler that raises another exception keeps its own type
+  and message, with the partial report attached when available. Cancellation
+  returns without joining the supervisor; `close()` and `__exit__` wait for
+  outstanding supervisors with the GIL released before removing an owned
   scratch root, `Drop` drains outstanding runs, and a closed pool rejects
   further checks. The core library does not depend on PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler

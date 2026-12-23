@@ -13,11 +13,9 @@
 
 use std::{
     ffi::OsString,
-    io::{Read, Write as _},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, mpsc},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -25,7 +23,8 @@ use wait_timeout::ChildExt;
 
 use super::{
     process_outcome::{Collection, resolve, termination_failure},
-    process_wait::{receive_stream, wait_for_child},
+    process_streams::{start_reader, start_writer},
+    process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
 };
 use crate::case::{CancellationToken, MeasurementFailure};
@@ -57,12 +56,14 @@ pub(crate) struct ProcessSpec {
     /// set, so teardown is never cut short by that cancellation. A later
     /// cancellation still stops an in-flight close.
     pub(crate) cancellation: Option<CancellationToken>,
-    /// An optional event emitted once the child has started and its pipes are
-    /// draining, used to signal an observable readiness wait start.
+    /// An optional event emitted once the child has started, its standard
+    /// input has been handed off, and its pipes are draining, used to signal
+    /// an observable readiness wait start.
     pub(crate) started_event: Option<StartedEvent>,
 }
 
-/// A structured event emitted after a child has started and its pipes drain.
+/// A structured event emitted after a child has started and its standard
+/// input has been handed off.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StartedEvent {
     /// The adapter identity for correlation.
@@ -146,22 +147,39 @@ impl ProcessRunner for SystemRunner {
         let (sender, receiver) = mpsc::channel();
         // A worker that cannot be spawned leaves the already-started child
         // without its pipes drained, so it must be terminated and reaped here.
-        let setup = start_writer(&mut child, spec.stdin.clone())
-            .and_then(|()| start_reader(&mut child, false, sender.clone()))
-            .and_then(|()| start_reader(&mut child, true, sender));
-        if let Err(failure) = setup {
-            // The child has started, so it must be terminated and reaped even
-            // though its pipes are incomplete; a teardown failure is retained
-            // alongside the setup failure rather than silently discarded.
-            return Err(match terminate(&mut child, deadline, clock) {
-                Ok(()) => failure,
-                Err(cleanup) => {
-                    MeasurementFailure::Transport(format!("{failure}; teardown failed: {cleanup}"))
-                }
-            });
+        let setup = start_writer(&mut child, spec.stdin.clone()).and_then(|handoff| {
+            start_reader(&mut child, false, sender.clone())
+                .and_then(|()| start_reader(&mut child, true, sender))
+                .map(|()| handoff)
+        });
+        let handoff = match setup {
+            Ok(handoff) => handoff,
+            Err(failure) => {
+                // The child has started, so it must be terminated and reaped
+                // even though its pipes are incomplete; a teardown failure is
+                // retained alongside the setup failure rather than silently
+                // discarded.
+                return Err(match terminate(&mut child, deadline, clock) {
+                    Ok(()) => failure,
+                    Err(cleanup) => MeasurementFailure::Transport(format!(
+                        "{failure}; teardown failed: {cleanup}"
+                    )),
+                });
+            }
+        };
+        let handoff_started = clock.now();
+        let handed_off = wait_for_handoff(&handoff, wait_budget, spec.cancellation.as_ref(), clock);
+        if handed_off {
+            emit_started(spec.started_event);
         }
-        emit_started(spec.started_event);
-        let wait = wait_for_child(&mut child, wait_budget, spec.cancellation.as_ref(), clock);
+        let handoff_elapsed = clock.now().saturating_duration_since(handoff_started);
+        let remaining_wait = wait_budget.saturating_sub(handoff_elapsed);
+        let wait = wait_for_child(
+            &mut child,
+            remaining_wait,
+            spec.cancellation.as_ref(),
+            clock,
+        );
         if wait.is_unsettled()
             && let Err(cleanup) = terminate(&mut child, deadline, clock)
         {
@@ -183,7 +201,8 @@ impl ProcessRunner for SystemRunner {
     }
 }
 
-/// Emits the structured start event after the child and its pipes are live.
+/// Emits the structured start event after the child, its pipes, and its input
+/// handoff are all live.
 fn emit_started(maybe_event: Option<StartedEvent>) {
     let Some(event) = maybe_event else {
         return;
@@ -219,76 +238,6 @@ fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailu
         MeasurementFailure::Unavailable(format!("cannot start {}: {error}", spec.program.display()))
     } else {
         MeasurementFailure::Transport(format!("cannot start {}: {error}", spec.program.display()))
-    }
-}
-
-/// Spawns a detached worker, reporting an operating-system refusal.
-fn spawn_worker(
-    task: impl FnOnce() + Send + 'static,
-    stream: &str,
-) -> Result<(), MeasurementFailure> {
-    thread::Builder::new()
-        .spawn(task)
-        .map(drop)
-        .map_err(|error| {
-            MeasurementFailure::Transport(format!("cannot start the {stream} worker: {error}"))
-        })
-}
-
-fn start_writer(child: &mut Child, input: Vec<u8>) -> Result<(), MeasurementFailure> {
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| MeasurementFailure::Transport("standard input is unavailable".to_owned()))?;
-    // The writer is detached: the child's exit closes the read end, so a
-    // blocked write fails rather than trapping the adapter in a join.
-    spawn_worker(
-        move || {
-            drop(stdin.write_all(&input));
-        },
-        "standard input",
-    )
-}
-
-fn start_reader(
-    child: &mut Child,
-    is_stderr: bool,
-    sender: mpsc::Sender<(bool, Vec<u8>, bool)>,
-) -> Result<(), MeasurementFailure> {
-    let (stream, reader) = if is_stderr {
-        let reader = child.stderr.take().ok_or_else(|| {
-            MeasurementFailure::Transport("standard error is unavailable".to_owned())
-        })?;
-        ("standard error", ChildStream::Stderr(reader))
-    } else {
-        let reader = child.stdout.take().ok_or_else(|| {
-            MeasurementFailure::Transport("standard output is unavailable".to_owned())
-        })?;
-        ("standard output", ChildStream::Stdout(reader))
-    };
-    spawn_worker(
-        move || {
-            let (bytes, truncated) = read_limited(reader);
-            drop(sender.send((is_stderr, bytes, truncated)));
-        },
-        stream,
-    )
-}
-
-/// One owned child pipe, so both readers share one worker-spawn path.
-enum ChildStream {
-    /// Standard output.
-    Stdout(std::process::ChildStdout),
-    /// Standard error.
-    Stderr(std::process::ChildStderr),
-}
-
-impl Read for ChildStream {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Stdout(reader) => reader.read(buffer),
-            Self::Stderr(reader) => reader.read(buffer),
-        }
     }
 }
 
@@ -337,20 +286,6 @@ fn collect(
         stdout: stdout_bytes,
         is_truncated: stdout_truncated || stderr_truncated,
     }
-}
-
-fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
-    let mut bytes = Vec::new();
-    let limit = u64::try_from(STREAM_LIMIT).unwrap_or(u64::MAX);
-    let mut bounded = reader.by_ref().take(limit.saturating_add(1));
-    if bounded.read_to_end(&mut bytes).is_err() {
-        return (bytes, true);
-    }
-    if bytes.len() > STREAM_LIMIT {
-        bytes.truncate(STREAM_LIMIT);
-        return (bytes, true);
-    }
-    (bytes, false)
 }
 
 /// Terminates the child and its group, returning any teardown failure.

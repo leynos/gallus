@@ -17,12 +17,16 @@ mod cancel_probe;
 mod cancel_support;
 #[path = "width_driver_clock.rs"]
 mod clock_tests;
+#[path = "width_driver_delayed_cleanup.rs"]
+mod delayed_cleanup;
 #[path = "width_driver_directories.rs"]
 mod directory_tests;
 #[path = "width_driver_drain_guard.rs"]
 mod drain_guard;
 #[path = "width_driver_errors.rs"]
 mod errors;
+#[path = "width_driver_event_fields.rs"]
+mod event_fields;
 #[path = "width_driver_fake.rs"]
 mod fake;
 #[path = "width_driver_fixture.rs"]
@@ -37,6 +41,8 @@ mod live;
 mod live_cancel;
 #[path = "width_driver_live_cli.rs"]
 mod live_cli;
+#[path = "width_driver_live_delayed.rs"]
+mod live_delayed;
 #[path = "width_driver_metrics.rs"]
 mod metrics;
 #[path = "width_driver_observability.rs"]
@@ -47,6 +53,8 @@ mod ownership_tests;
 mod process_cancel_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
+#[path = "width_driver_snapshot.rs"]
+mod snapshot_tests;
 #[path = "width_driver_support.rs"]
 mod support;
 #[path = "width_driver_table.rs"]

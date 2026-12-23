@@ -99,14 +99,13 @@ impl<'a> StageContext<'a> {
         let budget = self.adapter.measurement_remaining_at(self.started);
         let result = self.run_probe_stage(request, budget, mobile);
         let batch = self.progress.outcome();
-        self.publish_batch(batch);
         match result {
             Ok(measurement) => Execution {
                 batch,
                 measured: Ok(measurement),
             },
             Err(failure) => {
-                self.run.publish_failure(&failure);
+                self.run.publish_failure_with_batch(batch, &failure);
                 Execution {
                     batch,
                     measured: Err(failure),
@@ -152,7 +151,6 @@ impl<'a> StageContext<'a> {
             Ok(output) => output,
             Err(failure) => {
                 self.progress.record_failure(&failure);
-                self.run.publish_failure(&failure);
                 return Err(failure);
             }
         };
@@ -179,7 +177,6 @@ impl<'a> StageContext<'a> {
             batch: BatchOutcome::Unobserved,
         };
         record_stage_cancellation(self.adapter.id, self.lease.generation, stage.name());
-        self.run.publish_failure(&failure);
         Err(failure)
     }
 
@@ -259,13 +256,12 @@ impl<'a> StageContext<'a> {
         );
     }
 
-    fn check_result<T>(
+    const fn check_result<T>(
         &mut self,
         result: Result<T, MeasurementFailure>,
     ) -> Result<T, MeasurementFailure> {
         if let Err(failure) = &result {
             self.progress.record_failure(failure);
-            self.run.publish_failure(failure);
         }
         result
     }
@@ -307,10 +303,10 @@ impl AgentBrowserAdapter {
     }
 }
 
-/// Publishes a stage failure on the run and shapes an early execution result.
+/// Publishes a stage failure and its aggregate batch together, then shapes the
+/// early execution result.
 fn early(batch: BatchOutcome, failure: MeasurementFailure, run: &CaseRun) -> Execution {
-    run.update_batch(batch);
-    run.publish_failure(&failure);
+    run.publish_failure_with_batch(batch, &failure);
     Execution {
         batch,
         measured: Err(failure),

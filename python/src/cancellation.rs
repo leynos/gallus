@@ -61,13 +61,14 @@ pub(crate) enum CheckOutcome {
 /// Waits for one supervised case while polling for a pending Python signal.
 ///
 /// The supervisor owns the browser tree, admission and cleanup for the whole
-/// case. On a signal this returns immediately with the latest validated partial
-/// report after requesting cancellation; cleanup continues in native code and
-/// the pool's close path waits for it. If the whole-case deadline passes first,
-/// the best available result is returned while the supervisor retains
-/// ownership until cleanup is verified.
-pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
-    let started = Instant::now();
+/// case. The caller's `started` instant is captured before dispatch, so
+/// dispatch and registration time count against the whole-case budget. On a
+/// signal this returns immediately with the latest validated partial report
+/// after requesting cancellation; cleanup continues in native code and the
+/// pool's close path waits for it. If the whole-case deadline passes first,
+/// the actual elapsed wait is recorded and the best available result is
+/// returned while the supervisor retains ownership until cleanup is verified.
+pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun, started: Instant) -> CheckOutcome {
     let budget = run.case_budget();
     loop {
         if let Err(signal) = py.check_signals() {
@@ -93,7 +94,7 @@ pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
         }
         let elapsed = started.elapsed();
         if elapsed >= budget {
-            return CheckOutcome::Finished(run.wait_until_result(Duration::ZERO));
+            return CheckOutcome::Finished(run.expire_wait_result(elapsed));
         }
         let slice = budget.saturating_sub(elapsed).min(POLL_INTERVAL);
         // Releasing the GIL lets other Python threads run (including a

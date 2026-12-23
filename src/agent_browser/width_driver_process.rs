@@ -9,7 +9,13 @@ use std::{
 #[cfg(target_os = "linux")]
 use super::guard::ChildGuard;
 use crate::{
-    agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
+    agent_browser::process::{
+        ProcessRunner,
+        ProcessSpec,
+        STREAM_LIMIT,
+        StartedEvent,
+        SystemRunner,
+    },
     case::MeasurementFailure,
 };
 
@@ -263,5 +269,32 @@ fn a_cancelled_drain_reports_cancellation() {
         matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
         "a cancelled collection must not turn a completed child into a transport error: \
          {outcome:?}"
+    );
+}
+
+#[tracing_test::traced_test]
+#[test]
+fn a_start_event_requires_confirmed_input_handoff() {
+    let mut spec = process_spec("/bin/sh", &["-c", "exit 0"], Duration::from_secs(5));
+    // The child exits without reading a request larger than a pipe buffer, so
+    // the writer cannot confirm handoff; the event must not claim the stage
+    // started.
+    spec.stdin = vec![b'x'; STREAM_LIMIT.saturating_mul(32)];
+    spec.started_event = Some(StartedEvent {
+        adapter_id: 7,
+        generation: 1,
+        stage: "readiness",
+    });
+    let outcome = SystemRunner::default()
+        .run(&spec)
+        .expect("the quickly exiting child should still be collected");
+    assert_eq!(
+        outcome.status,
+        Some(0),
+        "the child exit must be observed independently of the failed write"
+    );
+    assert!(
+        !logs_contain("browser batch started"),
+        "a start event must not be emitted before confirmed input handoff"
     );
 }

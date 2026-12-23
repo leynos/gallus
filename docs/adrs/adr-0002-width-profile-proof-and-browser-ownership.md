@@ -115,6 +115,30 @@ and injects its monotonic clock into the supervised caller wait and system
 runner so deadline paths share one clock. The original decisions remain
 accepted.
 
+## Amendment (2026-12-23): admission withdrawal and caller accounting
+
+A cleanup that fails verification withholds process-wide browser admission as
+well as quarantining the adapter: the adapter reports `Quarantined`, while
+another adapter in the same process reports `Busy` until the process ends. This
+prevents a fresh adapter from overlapping a possibly live browser tree after a
+failed close, survivor scan, termination or unverified process. A close or
+removal failure whose survivor scan is clean is ownership-verified and does not
+withhold admission.
+
+Caller deadline accounting begins before dispatch: both the Rust `measure` path
+and the Python `check` path capture their start instant before starting or
+registering the supervised run. Pending expiry records the caller's measured
+elapsed wait outside the state lock, and returns the completed result without
+an expiry event when completion wins the race. A batch start event is emitted
+only after the child confirms stdin handoff, whose time is subtracted from the
+wait budget. Stage failures are published together with the aggregate batch
+outcome in one state update so a snapshot cannot pair a failure with a stale
+batch outcome. The Python boundary preserves a non-`KeyboardInterrupt`
+signal-handler exception's type and message, attaches the partial report when
+one exists, and raises `RunCancelled` without a report or invented session when
+interrupted before lease evidence exists. The original decisions remain
+accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

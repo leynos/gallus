@@ -7,22 +7,24 @@
 //! supervisor ownership until it finishes.
 
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
 
-use super::cancel_support::{
-    CLOSE,
-    Gate,
-    GatedDirectories,
-    GatedRunner,
-    READINESS,
-    gated_adapter,
-    measure_on,
-    owned_request,
-    short_config,
+use super::{
+    cancel_support::{
+        CLOSE,
+        Gate,
+        GatedRunner,
+        READINESS,
+        gated_adapter,
+        measure_on,
+        owned_request,
+        short_config,
+    },
+    support::FakeProcessTable,
 };
 use crate::{
     agent_browser::{
@@ -30,7 +32,7 @@ use crate::{
         CaseRun,
         Support,
         admission::{Admission, OpenAdmission, SharedAdmission},
-        ownership::SystemProcessTable,
+        fs::SystemDirectoryOps,
         process::ProcessRunner,
         trace::SystemClock,
         width_driver::fake::{FakeRunner, Mode},
@@ -285,48 +287,52 @@ fn drain_waits_for_an_outstanding_supervisor_to_finish_cleanup() {
 }
 
 #[test]
-fn a_delayed_removal_is_held_by_the_supervisor_after_the_deadline() {
+fn unverified_cleanup_withholds_process_wide_admission() {
     let root = TempDir::new().expect("the scratch root should exist");
-    let (reached_tx, reached_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let directories = Arc::new(GatedDirectories {
-        reached: reached_tx,
-        release: Mutex::new(release_rx),
-        released: std::sync::atomic::AtomicBool::new(false),
-    });
-    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
-    let config = short_config(&root);
+    let admission = Arc::new(SharedAdmission::default());
+    let table = Arc::new(FakeProcessTable::new(vec![
+        Ok(FakeProcessTable::owned(vec![42])),
+        Ok(FakeProcessTable::owned(vec![42])),
+    ]));
+    let runner: Arc<dyn ProcessRunner> = FakeRunner::new(Mode::WellFormed(super::well_formed()));
     let adapter = AgentBrowserAdapter::with_support(
-        config,
+        short_config(&root),
         Support {
-            runner: inner,
-            processes: Arc::new(SystemProcessTable),
-            directories,
+            runner,
+            processes: table,
+            directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),
-            admission: Arc::new(OpenAdmission),
+            admission: Arc::clone(&admission) as Arc<dyn Admission>,
         },
     );
-    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
-    reached_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the directory removal must start");
-    let pending = run.wait_until_result(Duration::from_millis(400));
+    let failed = measure_on(&adapter);
     assert_eq!(
-        pending.reason().name(),
+        failed.reason().name(),
         "cleanup",
-        "a delayed removal must report pending cleanup: {pending:?}"
+        "a surviving owned process must be a cleanup failure: {failed:?}"
     );
     assert!(
-        !run.is_finished(),
-        "the supervisor must still own the pending removal"
+        failed
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("survived close")),
+        "the surviving process must be reported as unverified cleanup: {failed:?}"
     );
-    release_tx
-        .send(())
-        .expect("the removal gate should release");
-    let finished = run.wait_completed_result();
+    let quarantined = measure_on(&adapter);
     assert_eq!(
-        finished.status(),
-        CaseStatus::Passed,
-        "the delayed removal must eventually verify clean: {finished:?}"
+        quarantined.reason().name(),
+        "quarantined",
+        "the same adapter must report quarantine rather than busy: {quarantined:?}"
+    );
+    let contender = gated_adapter(
+        FakeRunner::new(Mode::WellFormed(super::well_formed())) as Arc<dyn ProcessRunner>,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let busy = measure_on(&contender);
+    assert_eq!(
+        busy.reason().name(),
+        "busy",
+        "unverified cleanup must keep process-wide admission withheld: {busy:?}"
     );
 }

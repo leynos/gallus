@@ -29,7 +29,12 @@ from interrupt_support import (
     surviving_processes,
     wait_for_path,
 )
-from process_handles import kill_process, open_process
+from process_handles import (
+    kill_process,
+    open_process,
+    process_exited,
+    wait_for_process_exit,
+)
 
 COLLISION_CHILD = """\
 import os
@@ -256,8 +261,19 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         )
         wrapper_pid = int(marker.read_text(encoding="utf-8").strip())
         wrapper_handle = open_process(wrapper_pid)
-        survivor_handle = open_process(
-            int(survivor_file.read_text(encoding="utf-8").strip())
+        assert wrapper_handle is not None, (
+            f"the readiness wrapper process {wrapper_pid} must be alive before SIGINT"
+        )
+        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
+        survivor_handle = open_process(survivor_pid)
+        assert survivor_handle is not None, (
+            f"the owned survivor process {survivor_pid} must be alive before SIGINT"
+        )
+        assert not process_exited(wrapper_handle), (
+            "the readiness wrapper must be alive immediately before SIGINT"
+        )
+        assert not process_exited(survivor_handle), (
+            "the owned survivor must be alive immediately before SIGINT"
         )
         session = process_session(str(wrapper_pid))
         assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
@@ -270,6 +286,12 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=90)
+        assert wait_for_process_exit(wrapper_handle, 10), (
+            "the readiness wrapper pidfd must report exit before fallback cleanup"
+        )
+        assert wait_for_process_exit(survivor_handle, 10), (
+            "the owned survivor pidfd must report exit before fallback cleanup"
+        )
         survivors_after = surviving_processes(session)
     finally:
         if process.poll() is None:
@@ -303,6 +325,10 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
     assert sessions, f"RunCancelled must carry a partial report with a session: {stdout!r}"
     assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", sessions[0]), (
         f"the partial report must carry a real session identifier, got {sessions[0]!r}"
+    )
+    assert sessions[0] == session, (
+        "the partial report must carry the interrupted invocation's session:"
+        f" expected {session!r}, got {sessions[0]!r}"
     )
     assert survivors_after is not None, "the survivor check must have run"
     assert not survivors_after, (

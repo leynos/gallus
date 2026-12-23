@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import select
 import signal
+import time
 
 
 def open_process(pid: int) -> int | None:
@@ -56,6 +57,31 @@ def process_exited(pidfd: int | None) -> bool:
         return True
     readable, _, _ = select.select([pidfd], [], [], 0)
     return bool(readable)
+
+
+def wait_for_process_exit(pidfd: int | None, timeout: float) -> bool:
+    """Waits up to ``timeout`` seconds for a process handle to report exit.
+
+    Parameters
+    ----------
+    pidfd : int | None
+        Process-handle descriptor from :func:`open_process`, or ``None`` when
+        the process was already gone.
+    timeout : float
+        Maximum seconds to wait for the process to exit.
+
+    Returns
+    -------
+    bool
+        ``True`` when the process bound to the handle has exited before the
+        timeout, or no handle was needed.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process_exited(pidfd):
+            return True
+        time.sleep(0.01)
+    return process_exited(pidfd)
 
 
 def kill_process(pidfd: int | None) -> None:

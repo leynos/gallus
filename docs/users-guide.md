@@ -153,22 +153,26 @@ the check. The interrupt cancels the in-flight native case: the readiness wait
 or probe process group is terminated promptly, and `check()` raises
 `RunCancelled` within a second or two with a partial `CaseResult` naming the
 owned session, or with no report when the interrupt arrived before a session
-was leased. Cleanup continues in the native supervisor after `RunCancelled` is
-raised, and `BrowserViewPool.close()` (or leaving the `with` block) waits for
-that verified cleanup before removing an owned scratch root. Dropping a pool
-with an outstanding run waits for the supervisor's cleanup but does not remove
-an owned scratch root; close the pool or leave its scope for root removal. A
-closed pool rejects further `check()` calls with `RunError`. A follow-up case
-is admitted only after verified-clean completion; failed verification
-quarantines the adapter and rejects further checks.
+was leased. A signal handler that raises an exception other than
+`KeyboardInterrupt` keeps its own exception type and message, with the partial
+report attached when one is available. Cleanup continues in the native
+supervisor after `RunCancelled` is raised, and `BrowserViewPool.close()` (or
+leaving the `with` block) waits for that verified cleanup before removing an
+owned scratch root. Dropping a pool with an outstanding run waits for the
+supervisor's cleanup but does not remove an owned scratch root; close the pool
+or leave its scope for root removal. A closed pool rejects further `check()`
+calls with `RunError`. A follow-up case is admitted only after verified-clean
+completion; failed verification quarantines the adapter and rejects further
+checks, and withholds process-wide browser admission so other pools in the same
+process report a busy rejection until the process ends.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
-long `check()` waits for an ordinary result. If the budget expires first, the
-returned result reports pending cleanup while the supervisor keeps ownership;
-an interrupted or overdue cleanup that later fails quarantines the adapter and
-blocks reuse. Recursive directory removal and synchronous termination commands
-still have no interruptible form, so a cleanup already started can finish after
-the deadline.
+long `check()` waits for an ordinary result; the budget starts before dispatch
+and registration. If the budget expires first, the returned result reports
+pending cleanup while the supervisor keeps ownership; an interrupted or overdue
+cleanup that later fails quarantines the adapter and blocks reuse. Recursive
+directory removal and synchronous termination commands still have no
+interruptible form, so a cleanup already started can finish after the deadline.
 
 Compilation and configuration fail before a result exists:
 

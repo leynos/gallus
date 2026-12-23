@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 use super::{
     cancel_support::{Gate, GatedRunner, READINESS, gated_adapter, owned_request, short_config},
+    event_fields::field_matches,
     fake::{FakeRunner, Mode},
     fixture::measure,
     table_tests::{FakeProcessTable, adapter_with_table},
@@ -23,7 +24,7 @@ use crate::{
         admission::OpenAdmission,
         process::{ProcessOutput, ProcessRunner, ProcessSpec},
     },
-    case::{CancellationToken, MeasurementFailure},
+    case::{CancellationToken, CaseStatus, MeasurementFailure},
 };
 
 /// A runner that lets the test cancel after readiness completes but before the
@@ -64,7 +65,7 @@ fn a_pending_wait_expiry_warns_with_cleanup_pending_context() {
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached");
-    let pending = run.wait_until_result(Duration::ZERO);
+    let pending = run.expire_wait_result(Duration::from_millis(4321));
     assert_eq!(
         pending.reason().name(),
         "cleanup",
@@ -82,7 +83,43 @@ fn a_pending_wait_expiry_warns_with_cleanup_pending_context() {
         .generation()
         .expect("the leased run must publish a generation");
     drop(release);
-    logs_assert(|lines: &[&str]| validate_pending_event(lines, adapter_id, generation));
+    logs_assert(|lines: &[&str]| validate_pending_event(lines, adapter_id, generation, 4321));
+}
+
+#[tracing_test::traced_test]
+#[test]
+fn an_expiry_after_completion_returns_the_final_result_without_a_pending_event() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let adapter = gated_adapter(inner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "the completed case must pass before expiry is queried: {finished:?}"
+    );
+    let expired = run.expire_wait_result(Duration::from_millis(1234));
+    assert_eq!(
+        expired.status(),
+        CaseStatus::Passed,
+        "an expiry raced after completion must return the final result: {expired:?}"
+    );
+    assert_eq!(
+        expired.measured(),
+        Some(720),
+        "the final completed measurement must be preserved: {expired:?}"
+    );
+    logs_assert(|lines: &[&str]| {
+        if lines
+            .iter()
+            .any(|line| line.contains("browser case wait expired while cleanup remained pending"))
+        {
+            Err("a completed case must not emit a pending expiry event".to_owned())
+        } else {
+            Ok(())
+        }
+    });
 }
 
 #[tracing_test::traced_test]
@@ -194,7 +231,12 @@ fn survivor_scan_failures_carry_adapter_and_generation() {
     });
 }
 
-fn validate_pending_event(lines: &[&str], adapter_id: u64, generation: u64) -> Result<(), String> {
+fn validate_pending_event(
+    lines: &[&str],
+    adapter_id: u64,
+    generation: u64,
+    expected_elapsed_ms: u64,
+) -> Result<(), String> {
     let line = lines
         .iter()
         .find(|line| line.contains("browser case wait expired while cleanup remained pending"))
@@ -203,7 +245,7 @@ fn validate_pending_event(lines: &[&str], adapter_id: u64, generation: u64) -> R
         line,
         &[
             "category=\"cleanup_pending\"".to_owned(),
-            "elapsed_ms=".to_owned(),
+            format!("elapsed_ms={expected_elapsed_ms}"),
             format!("adapter_id={adapter_id}"),
             format!("generation={generation}"),
         ],
@@ -277,89 +319,4 @@ fn require_fields(line: &str, fields: &[String]) -> Result<(), String> {
             Err(format!("event record is missing {field}: {line}"))
         }
     })
-}
-
-/// Matches a field with its complete value, allowing bounded separators around
-/// it. Fields ending in `=` require a complete non-empty numeric value.
-fn field_matches(line: &str, field: &str) -> bool {
-    if !field.ends_with('=') {
-        return contains_bounded(line, field);
-    }
-    line.match_indices(field).any(|(index, _)| {
-        let before_ok = boundary_before(line, index);
-        let after_prefix = line.get(index + field.len()..).unwrap_or("");
-        let without_digits =
-            after_prefix.trim_start_matches(|character: char| character.is_ascii_digit());
-        let has_digits = without_digits.len() < after_prefix.len();
-        let after_ok = without_digits.chars().next().is_none_or(is_field_boundary);
-        before_ok && has_digits && after_ok
-    })
-}
-
-fn contains_bounded(line: &str, field: &str) -> bool {
-    line.match_indices(field).any(|(index, _)| {
-        let before_ok = boundary_before(line, index);
-        let after_ok = line
-            .get(index + field.len()..)
-            .and_then(|rest| rest.chars().next())
-            .is_none_or(is_field_boundary);
-        before_ok && after_ok
-    })
-}
-
-fn boundary_before(line: &str, index: usize) -> bool {
-    line.get(..index)
-        .and_then(|prefix| prefix.chars().next_back())
-        .is_none_or(is_field_boundary)
-}
-
-fn is_field_boundary(character: char) -> bool {
-    character.is_whitespace() || matches!(character, '{' | '}' | ':' | ',')
-}
-
-#[cfg(test)]
-mod field_tests {
-    //! Boundary tests for complete event-field value matching.
-
-    use super::field_matches;
-
-    #[test]
-    fn numeric_fields_require_the_complete_value() {
-        assert!(
-            field_matches("adapter_id=7 generation=1", "adapter_id=7"),
-            "an exact adapter field must match"
-        );
-        assert!(
-            field_matches("adapter_id=7 generation=1", "generation=1"),
-            "an exact generation field must match"
-        );
-        assert!(
-            !field_matches("adapter_id=70 generation=1", "adapter_id=7"),
-            "a longer adapter identifier must not match its numeric prefix"
-        );
-        assert!(
-            !field_matches("adapter_id=7 generation=10", "generation=1"),
-            "a longer generation must not match its numeric prefix"
-        );
-    }
-
-    #[test]
-    fn prefixed_elapsed_fields_require_digits_and_boundaries() {
-        assert!(
-            field_matches("elapsed_ms=12 category=\"cleanup_pending\"", "elapsed_ms="),
-            "a numeric elapsed field must match"
-        );
-        assert!(
-            !field_matches("elapsed_ms= category=\"cleanup_pending\"", "elapsed_ms="),
-            "an empty elapsed field must not match"
-        );
-        assert!(
-            !field_matches("other_elapsed_ms=12", "elapsed_ms="),
-            "a longer field name must not match its elapsed prefix"
-        );
-        assert!(
-            !field_matches("elapsed_ms=12ms", "elapsed_ms="),
-            "a non-numeric suffix must not count as a complete numeric value"
-        );
-    }
 }

@@ -199,6 +199,27 @@ means prose guides and ADRs excluding ExecPlans.
   skipped, 6 doctests), `make test-ui`, `make test-workflow-contracts`,
   `make markdownlint`, `make spelling`, `make test-scripts` (54 passed), and
   Python crate tests (20 passed).
+- [x] (2026-12-23 13:30Z) Fifth local and hosted acceptance repair:
+  unverified cleanup now withholds process-wide admission
+  (`AdmissionGuard::withhold`) while the adapter's own quarantine is checked
+  before admission; stage failures publish the failure and aggregate batch in
+  one state update (`publish_failure_with_batch`); the caller deadline starts
+  before dispatch in both Rust `measure` and Python `check`; the batch start
+  event is emitted only after confirmed stdin handoff and handoff time counts
+  against the wait budget; pending expiry records the caller's measured elapsed
+  time outside the state lock and returns the final result without an event
+  when completion wins the race. Python preserves non-`KeyboardInterrupt`
+  handler exceptions and adds deterministic pre-lease and custom-handler tests
+  (`test_width_signals.py`), plus delayed-removal/termination, live
+  default-budget delayed-removal, snapshot-batch and event-field tests. Full
+  validation: `make check-fmt`, `make lint` (including Whitaker), `make test`
+  (342 passed, 18 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (including spelling),
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (25 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
+  allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -438,6 +459,34 @@ means prose guides and ADRs excluding ExecPlans.
   cancellation-to-return `cancellation_return_ms`; the process-wide
   `gallus.browser.case.outstanding_supervisors` gauge is unlabelled and updated
   on supervisor registration and completion.
+- D22. Cleanup that fails verification withholds process-wide admission, not
+  only the adapter slot. The supervisor checks the adapter's quarantine before
+  asking for admission, so the quarantined adapter keeps reporting
+  `Quarantined` while another adapter sharing the admission gate reports
+  `Busy`. A close or removal failure whose survivor scan is clean is
+  ownership-verified and releases admission; a scan failure, unverified
+  process, surviving owned process, or failed termination withholds it
+  permanently for this process and logs `category = "unverified_cleanup"`.
+  Rationale: a quarantined slot plus a fresh adapter in the same process could
+  otherwise overlap a still-live browser tree.
+- D23. Stage failures are published atomically with their aggregate
+  `BatchOutcome` in one state update (`publish_failure_with_batch`), and a
+  panicking execution publishes `Unobserved`. Stage helpers only record local
+  progress until the atomic publication. Rationale: a cancellation snapshot
+  must never pair a failed or cancelled reason with a stale batch outcome such
+  as `Unobserved` after a non-zero exit.
+- D24. The caller budget starts before dispatch and process start is
+  acknowledged only after stdin handoff. Rust `measure` captures `started`
+  before `CaseRun::start` and waits with `wait_until_since`; Python `check`
+  captures `started` before registration and calls `expire_wait_result` with
+  its measured elapsed time. Pending expiry records the event outside the state
+  lock and returns the final result without an event when completion wins.
+  `start_writer` reports a confirmed handoff through a channel; the process
+  runner waits for it before emitting the stage-start event and subtracts
+  handoff time from the wait budget. Python preserves a non-`KeyboardInterrupt`
+  signal-handler exception's type and message and attaches the partial report
+  when one exists; a pre-lease interrupt raises `RunCancelled` with no report
+  and no invented session.
 
 ## Outcomes & retrospective
 
@@ -464,10 +513,11 @@ Entry points and owners (baseline `d2a82db`):
   and collection outcomes, `cleanup.rs`/`close.rs`/`ownership.rs`/`fs.rs` tear
   down, `run.rs` owns `CaseRun` snapshots and the supervisor thread, and
   `run_supervisor.rs` owns the supervisor's phase order and panic guards.
-- `tests/python/test_width_isolation.py` and `tests/python/interrupt_support.py`
-  exercise the interrupted Python child; `src/agent_browser/width_driver*.rs`
-  are adapter tests with `FakeRunner` and `width_driver_live.rs` is the ignored
-  host lane selected by `make width-adapter`.
+- `tests/python/test_width_isolation.py`, `tests/python/test_width_signals.py`
+  and `tests/python/interrupt_support.py` exercise the interrupted Python child;
+  `src/agent_browser/width_driver*.rs` are adapter tests with `FakeRunner` and
+  `width_driver_live*.rs` form the ignored host lanes selected by
+  `make width-adapter`.
 - Host tools now provisioned under ignored `target/`: Chrome for Testing
   `159.0.8154.6` and agent-browser `0.45.0`; `make width-tools` and
   `make width-agent-browser` provision them. The Python lane builds a local
@@ -496,8 +546,10 @@ and live tests, with a small contingency.
   `docs/complexity-antipatterns-and-refactoring-strategies.md`.
 
 Trace: `ISSUE25-CANCEL -> EP-M1 -> width_driver tests + process tests`;
-`ISSUE25-CLEANUP -> EP-M2 -> width_driver live/fake tests + python tests`;
-`ISSUE25-READINESS-SIGNAL -> EP-M3 -> tests/python/test_width_isolation.py`.
+`ISSUE25-CLEANUP -> EP-M2 -> width_driver live/fake delayed tests + python
+tests`;
+`ISSUE25-READINESS-SIGNAL -> EP-M3 ->
+tests/python/test_width_isolation.py + tests/python/test_width_signals.py`.
 
 ## Verification plan
 
@@ -559,15 +611,21 @@ finishes.
   (blocked readiness with recorded handoff; cancellation leaves no survivor),
   `width_driver_cancel_ownership.rs` (already-cancelled close receives no
   token; in-flight close observes later cancellation; drain waits),
-  `width_driver_metrics.rs` (non-zero recorded metric values),
-  `tests/python/test_width_isolation.py`, and
-  `tests/python/test_width_lifecycle.py`. Evidence: cancellation returns under
-  two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
-  no owned survivor remains, close waits for cleanup before scratch-root
-  removal, Drop waits, and metrics record non-zero samples. Non-vacuity:
-  handoffs prove the child or survivor is running and TERM-armed before cancel;
-  an uncancelled control completes; removing polling, teardown assertions or
-  the close wait makes the relevant test fail.
+  `width_driver_clock.rs` (dispatch time counts against the caller budget),
+  `width_driver_snapshot.rs` (failure and batch snapshot stay coherent),
+  `width_driver_observability.rs` and `width_driver_metrics.rs` (exact elapsed
+  samples, completion precedence, non-zero recorded metric values),
+  `width_driver_delayed_cleanup.rs` (delayed removal and termination keep
+  ownership), `width_driver_live_delayed.rs` (default 30-second budget with
+  gated removal), `tests/python/test_width_isolation.py`,
+  `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
+  handler), and `tests/python/test_width_lifecycle.py`. Evidence: cancellation
+  returns under two seconds (Python) and prompt (adapter), cleanup runs after
+  cancellation, no owned survivor remains, close waits for cleanup before
+  scratch-root removal, Drop waits, and metrics record non-zero samples.
+  Non-vacuity: handoffs prove the child or survivor is running and TERM-armed
+  before cancel; an uncancelled control completes; removing polling, teardown
+  assertions or the close wait makes the relevant test fail.
 - Obligation: `INV-STAGE-ISOLATION`.
   Method: existing `FakeRunner` and stand-in CLI extended per stage with
   targeted fault modes; table tests. Artefacts: `width_driver.rs`,
@@ -589,12 +647,13 @@ finishes.
   `tests/python/test_width_isolation.py`, and
   `tests/python/test_width_lifecycle.py`. Evidence: result returns within 30 s
   while delayed removal is gated; admission remains unavailable; release gate
-  yields eventual removal and verified reuse; failed scan quarantines; a closed
-  pool rejects checks; close waits for verified cleanup before removing the
-  owned scratch root; Drop waits for an outstanding supervisor. Non-vacuity:
-  gate asserts the removal started and is blocked at the deadline; admission
-  probe during hold is rejected; lifecycle tests assert ordering against the
-  wrapper's recorded close end and surviving-process scan.
+  yields eventual removal and verified reuse; failed scan quarantines and
+  withholds process-wide admission; a closed pool rejects checks; close waits
+  for verified cleanup before removing the owned scratch root; Drop waits for
+  an outstanding supervisor. Non-vacuity: gate asserts the removal started and
+  is blocked at the deadline; admission probe during hold is rejected;
+  lifecycle tests assert ordering against the wrapper's recorded close end and
+  surviving-process scan.
 - Formal verification decision: no new proof kernel or model checker is
   justified; the properties are concurrent/process lifecycle invariants
   discharged by deterministic integration tests and live lanes, not arithmetic
