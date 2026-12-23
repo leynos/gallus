@@ -41,7 +41,9 @@ native supervisor, and admission stays held until that cleanup is verified.
   `RunCancelled.report` continues to carry a `CaseResult` when available.
 - Keep `MakeMeasurementPort` (`MeasurementPort::measure`) and `case::check`
   working for ordinary Rust callers; new cancellation APIs are additive.
-- Keep PyO3 out of the core crate. Python dependency manifest gains no crate.
+- Keep PyO3 out of the core crate. The Python runtime dependency manifest
+  gains no crate; `proptest` is added only as a development dependency for the
+  `PoolState` property tests, recorded as a dependency escalation below.
 - Keep the 30-second whole-case default and 5-second measurement reserve.
 - Never abandon a live browser tree: admission is not released and a
   replacement case is not admitted while cleanup may still own processes or its
@@ -85,6 +87,16 @@ acceptance criteria and fail-closed cleanup invariants. The escalation is
 recorded here with the owner's decision to continue rather than re-scope, and
 the ceilings are revised to 90 files, 9,000 net code lines and 200 net
 configuration lines. Documentation remains within its 450-line ceiling.
+
+### Dependency escalation (recorded 2026-12-23)
+
+The dependency escalation trigger fired when `proptest` `1.12.0` was added to
+`[dev-dependencies]` in `python/Cargo.toml` for the generated `PoolState`
+operation-sequence tests required by the review rounds. It matches the root
+crate's existing development dependency and is not linked into the extension;
+no runtime dependency was added. The owner's implementation instruction of
+2026-12-22 and direction to action all requested review changes authorized this
+single development-only addition, consistent with the budget escalation above.
 
 ## Risks
 
@@ -300,7 +312,9 @@ configuration lines. Documentation remains within its 450-line ceiling.
   property test covers supervisor admission and slot state while the six named
   regression scenarios remain in place. Added tests assert that wait/expiry
   calls emit no pending telemetry and that the gauge returns to zero after
-  `drain`. Validation: `make check-fmt`, `make lint` (including Python clippy
+  `drain`. The Python `proptest` development dependency is reconciled with the
+  plan's dependency escalation trigger and recorded as a development-only
+  exception. Validation: `make check-fmt`, `make lint` (including Python clippy
   and Whitaker), `make test` (353 passed, 18 skipped, 6 doctests),
   `make test-ui` (no compile-time targets), and `make test-workflow-contracts`
   pass; `make markdownlint` (27 files, 0 issues) and `make spelling` pass;
@@ -492,7 +506,10 @@ configuration lines. Documentation remains within its 450-line ceiling.
   process and lifecycle sequencing, including Python checks after close,
   `close()` waiting for verified cleanup before scratch-root removal, and
   `Drop` waiting for an outstanding supervisor. The `python/` manifest adds
-  `proptest` only as a development dependency, matching the root crate.
+  `proptest` only as a development dependency, matching the root crate; this
+  triggered the dependency escalation trigger in `Tolerances`, and the
+  exception and authorization are recorded in the dependency escalation
+  subsection there.
 - D15. A graceful `close` that reaches the cancellation-capped deadline is a
   bounded outcome, not a close failure: cleanup records the request as
   cancellation-capped and lets verified survivor inspection decide whether the
