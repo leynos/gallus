@@ -785,13 +785,17 @@ assertion set as a successful run.
 
 ### 11.1. Bounded work and scripting
 
-The following bounds are targets. Today an interrupted Python check waits for
-the native worker and attaches its `CaseResult` to `RunCancelled`. Even a
-passing measurement cannot establish successful completion of the interrupted
-operation. Test that distinction through Python. Resolve the teardown limit in
-[issue #25](https://github.com/leynos/gallus/issues/25) before relying on a
-hard deadline. If it remains best-effort, revise the contract and acceptance
-criteria explicitly before composing cases.
+The following bounds are targets. An interrupted Python check now cancels the
+in-flight native case promptly and attaches the latest validated partial
+`CaseResult` to `RunCancelled`; the readiness wait and probe process groups are
+terminated through a per-invocation cancellation token, while cleanup continues
+in the native supervisor and holds admission until verified. A deadline expiry
+returns pending cleanup with the supervisor still owning the slot. Recursive
+directory removal and synchronous termination commands remain the accepted
+non-interruptible residual in
+[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+whole-case budget is bounded, but cleanup already started can still finish
+after the deadline.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,
@@ -876,14 +880,14 @@ quarantine/cleanup events. Libraries emit bounded structured telemetry without
 installing a global subscriber or exporting data on the caller's behalf.
 
 The 1.1.2 browser adapter implements the tracing and metrics parts of that
-surface. Spans cover each case, batch probe and cleanup, and bounded events
-record lease acquisition and failure, batch and cleanup outcome, busy
-rejection, quarantine entry and survivor-scan failures. Each event carries the
-adapter identity, the lease generation, a stable category and elapsed
-milliseconds; command arguments, page content and free-form error text stay out
-of the fields. Metrics are `gallus.browser.case.outcomes`,
-`gallus.browser.quarantine`, `gallus.browser.busy`,
-`gallus.browser.survivor_scan.failures`, and the
+surface. Spans cover each case, staged batch, probe and cleanup, and bounded
+events record lease acquisition and failure, stage start and outcome, batch and
+cleanup outcome, busy rejection, quarantine entry and survivor-scan failures.
+Each event carries the adapter identity, the lease generation, a stable
+category and elapsed milliseconds; command arguments, page content and
+free-form error text stay out of the fields. Metrics are
+`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
+`gallus.browser.busy`, `gallus.browser.survivor_scan.failures`, and the
 `gallus.browser.{case,batch,cleanup}.duration_ms` histograms, labelled only by
 the bounded category or phase. The library installs neither a subscriber nor a
 metrics recorder. Caller-visible phase timing in the result remains with the
@@ -1088,14 +1092,17 @@ capabilities remain proposals.
   here as that profile rule.
 - **Adapter protocol.** The `agent_browser` adapter owns one unique session,
   namespace, short socket directory, home, daemon, and browser tree per case.
-  It sends one `batch --json --bail` request whose commands carry URLs and
-  selectors as arguments and whose scripts are fixed, verifies every echoed
-  command and success flag, performs one read-only probe pass, waits for two
-  stable frames, and attempts to close within a five-second cleanup budget
-  reserved from the whole-case 30-second budget. Teardown already started is
-  best-effort and may finish after the deadline; the accepted residual and the
-  strict bound are tracked in issue #25. Cleanup failure quarantines the
-  adapter; there is no queue, retry, or warm reuse.
+  It runs three `batch --json --bail` stages on that one lease: setup (`open`,
+  `set viewport`, `navigate`), a single readiness `wait` capped by the
+  remaining measurement allowance, and a read-only probe pass that waits for
+  two stable frames. Each stage validates its own echoed commands and success
+  flags. A per-invocation cancellation token stops a waiting or draining
+  process group promptly, and the supervisor thread owns the slot and admission
+  until cleanup is verified; `CaseRun` exposes the latest validated snapshot
+  and a bounded completion wait. Cleanup still attempts `close`, verified
+  survivor termination, and directory removals within a five-second reserve;
+  teardown already started can finish after the deadline. Cleanup failure
+  quarantines the adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1115,7 +1122,12 @@ capabilities remain proposals.
 - **Python boundary.** A separate `python/` extension crate built by maturin
   exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
   `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a
-  partial result. The core library does not depend on PyO3.
+  partial result. `check()` starts a native `CaseRun`, polls pending signals
+  with the GIL released, requests cancellation on a signal, and raises
+  `RunCancelled` without joining the supervisor; `close()` and `__exit__` wait
+  for outstanding supervisors with the GIL released before removing an owned
+  scratch root, and `Drop` drains them. The core library does not depend on
+  PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,

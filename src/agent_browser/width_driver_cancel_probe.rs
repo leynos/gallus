@@ -1,0 +1,128 @@
+//! Probe-stage cancellation and runner start-event coverage.
+//!
+//! These tests complete the cancellation matrix for the later stages: a
+//! blocked probe returns promptly without inventing a measurement, and the
+//! runner emits the structured start event that marks a stage as in flight.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use tempfile::TempDir;
+
+use super::cancel::{
+    Gate,
+    GatedRunner,
+    PROBE,
+    gated_adapter,
+    owned_request,
+    session_of,
+    short_config,
+};
+use crate::{
+    agent_browser::{
+        CaseRun,
+        admission::OpenAdmission,
+        process::{ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
+        width_driver::fake::{FakeRunner, Mode},
+    },
+    case::CancellationToken,
+};
+
+/// The runner announces a stage's start once the child and its pipes are live,
+/// so a caller can distinguish an in-flight readiness wait from a stuck setup.
+#[tracing_test::traced_test]
+#[test]
+fn the_runner_emits_a_start_event_with_its_stage_name() {
+    let spec = ProcessSpec {
+        program: std::path::PathBuf::from("/bin/sh"),
+        arguments: vec![
+            std::ffi::OsString::from("-c"),
+            std::ffi::OsString::from("true"),
+        ],
+        environment: vec![(
+            std::ffi::OsString::from("PATH"),
+            std::ffi::OsString::from("/usr/bin:/bin"),
+        )],
+        working_directory: None,
+        stdin: Vec::new(),
+        deadline: Duration::from_secs(2),
+        cancellation: None,
+        started_event: Some(StartedEvent {
+            adapter_id: 0,
+            generation: 1,
+            stage: "readiness",
+        }),
+    };
+    let output = SystemRunner
+        .run(&spec)
+        .expect("the short shell command should succeed");
+    assert_eq!(
+        output.status,
+        Some(0),
+        "the start event probe must complete cleanly"
+    );
+    assert!(
+        logs_contain("browser batch started") && logs_contain("phase=\"readiness\""),
+        "the readiness stage start must be observable in the tracing output"
+    );
+}
+
+/// Cancellation while the read-only probe batch is blocked stops before any
+/// measurement is published and still closes and removes the scratch root.
+#[test]
+fn cancelling_a_blocked_probe_returns_promptly_without_a_measurement() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, _release) = Gate::new(PROBE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let token = CancellationToken::new();
+    let run = CaseRun::start(adapter, owned_request(), token.clone());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the probe stage must be reached");
+    let cancelled_at = Instant::now();
+    token.cancel();
+    let partial = run.wait_until_result(Duration::from_secs(2));
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(1),
+        "probe cancellation must return promptly, took {:?}",
+        cancelled_at.elapsed()
+    );
+    assert_eq!(
+        partial.reason().name(),
+        "cancelled",
+        "the probe cancellation must be the primary reason: {partial:?}"
+    );
+    assert!(
+        session_of(&partial).is_some_and(|session| session.starts_with("gallus-")),
+        "the partial report must retain the lease session: {partial:?}"
+    );
+    assert_eq!(
+        partial.measured(),
+        None,
+        "a cancelled probe must not invent a measurement: {partial:?}"
+    );
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.reason().name(),
+        "cancelled",
+        "verified cleanup must keep the cancellation reason: {finished:?}"
+    );
+    let records = inner.records();
+    assert_eq!(
+        records.len(),
+        3,
+        "setup, readiness, and close may run, but no probe: {}",
+        records.len()
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the cancelled probe must still remove its scratch directory"
+    );
+}

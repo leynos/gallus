@@ -149,10 +149,22 @@ These exceptions carry the result in their `result` attribute.
 
 `BrowserViewPool.check()` itself raises `RunCancelled`, a `KeyboardInterrupt`
 subclass carrying a partial result in `report`, when a pending interrupt stops
-the check. The interrupt does not cancel the in-flight native case: the worker
-finishes its bounded run (including cleanup) and `check()` then raises
-`RunCancelled` with the partial report. Callers should therefore not expect the
-browser work to stop immediately.
+the check. The interrupt cancels the in-flight native case: the readiness wait
+or probe process group is terminated promptly, and `check()` raises
+`RunCancelled` within a second or two with a partial `CaseResult` naming the
+owned session, or with no report when the interrupt arrived before a session
+was leased. Cleanup continues in the native supervisor after `RunCancelled` is
+raised, and `BrowserViewPool.close()` (or leaving the `with` block) waits for
+that verified cleanup before removing an owned scratch root. A follow-up case
+is admitted only after the slot is verified clean or the pool is quarantined.
+
+A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
+long `check()` waits for an ordinary result. If the budget expires first, the
+returned result reports pending cleanup while the supervisor keeps ownership;
+an interrupted or overdue cleanup that later fails quarantines the adapter and
+blocks reuse. Recursive directory removal and synchronous termination commands
+still have no interruptible form, so a cleanup already started can finish after
+the deadline.
 
 Compilation and configuration fail before a result exists:
 

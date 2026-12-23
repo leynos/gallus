@@ -89,6 +89,27 @@ cleanup budget and the 30-second whole-case budget. Issue #25 tracks the strict
 bound with asynchronous teardown. The original decision and runtime ownership
 design remain accepted.
 
+## Amendment (2026-12-23): staged execution, prompt cancellation, and strict caller budget
+
+Issue #25 closes the strict-deadline question left open by the 2026-12-18
+amendment for the caller-visible bound, and changes item 3 from one batch to
+three staged invocations on the same lease: setup, a single readiness `wait`
+command, and the read-only probe pass. Staging makes the readiness wait an
+observable process that a per-invocation cancellation token can terminate
+promptly. A Python SIGINT cancels the in-flight case and raises `RunCancelled`
+with the latest validated partial `CaseResult`; cleanup continues in the native
+supervisor, which keeps admission and the slot until the close, verified
+survivor scan and removals finish. A deadline expiry returns a pending-cleanup
+failure while the supervisor retains ownership; a later failed verification
+quarantines the adapter. After a cancellation the graceful `close` gets at most
+a one-second cap so the verification and removal steps retain their allowance.
+Recursive directory removal and synchronous termination commands still have no
+interruptible form and remain the accepted residual: cleanup already started
+can finish after the 30-second budget. The SteppingClock contract changes
+accordingly - once the deadline has passed, verified survivor inspection still
+runs with one fresh bounded cleanup allowance instead of being skipped. The
+original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

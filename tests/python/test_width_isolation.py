@@ -21,7 +21,15 @@ from pathlib import Path
 import pytest
 from conftest import AGENT_BROWSER, CHROME, SOURCE
 from gallus import BrowserViewPool, ConfigurationError, RunError
-from interrupt_support import CHILD, hanging_server, surviving_processes
+from interrupt_support import (
+    CHILD,
+    hanging_server,
+    kill_pid,
+    process_session,
+    readiness_wrapper,
+    surviving_processes,
+    wait_for_path,
+)
 
 COLLISION_CHILD = """\
 import os
@@ -219,53 +227,66 @@ def test_an_empty_scratch_root_is_rejected_before_startup() -> None:
 def test_an_interrupted_readiness_wait_raises_run_cancelled(
     tmp_path: Path,
 ) -> None:
-    """SIGINT during native readiness work produces RunCancelled and cleanup."""
+    """SIGINT during the readiness wait returns RunCancelled promptly."""
     child = tmp_path / "interrupt_child.py"
     child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
+    wrapper, marker, survivor_file = readiness_wrapper(tmp_path, AGENT_BROWSER)
     requested = threading.Event()
     server, url = hanging_server(requested)
+    control_url = url.replace("/never.html", "/control.html")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    started = time.monotonic()
+    environment = os.environ.copy()
+    environment["GALLUS_AGENT_BROWSER"] = str(wrapper)
     process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]"],
+        [sys.executable, str(child), url, "[data-test-never]", control_url],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ.copy(),
+        env=environment,
     )
+    survivor_pid: int | None = None
     try:
-        # The page has loaded (its `/loaded` beacon fired) and its readiness
-        # marker never appears. The batch runs navigate and then the readiness
-        # wait with no other work between them, so once the page has loaded the
-        # only step that can still be outstanding is that blocking wait: the
-        # interruption is confirmed-readiness, not one that lands before the
-        # native case starts. Startup (agent-browser and Chrome cold start) can
-        # take tens of seconds under load, so the beacon gets a generous window.
-        requested_ready = requested.wait(timeout=90)
-        assert requested_ready, (
-            "the page must load and confirm the readiness wait is in progress"
+        assert wait_for_path(marker, 90), (
+            "the readiness wait must be positively recorded as in flight"
             " before SIGINT"
         )
+        wrapper_pid = marker.read_text(encoding="utf-8").strip()
+        session = process_session(wrapper_pid)
+        assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
+            f"the readiness process must carry a real session, got {session!r}"
+        )
+        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
+        assert surviving_processes(session), (
+            "the owned survivor from the blocked readiness wait must exist"
+            " before SIGINT"
+        )
+        signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=90)
     finally:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
+        if survivor_pid is not None:
+            kill_pid(survivor_pid)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    # The signal lands while the native readiness wait is the only work
-    # outstanding, so the call must be cancelled with the module's typed error
-    # and a partial report that names the owned session.
-    elapsed = time.monotonic() - started
-    assert elapsed < 120, (
-        f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
-    )
     assert "RunCancelled" in stdout, (
         "a confirmed-readiness interrupt must raise RunCancelled, not return or"
         f" surface a raw interrupt: {stdout!r} {stderr!r}"
+    )
+    cancelled_lines = [
+        line for line in stdout.splitlines() if line.startswith("CANCELLED_AT=")
+    ]
+    assert cancelled_lines, (
+        f"the child must record when RunCancelled was raised: {stdout!r}"
+    )
+    cancelled_at = float(cancelled_lines[0].split("=", 1)[1])
+    elapsed = cancelled_at - signalled_at
+    assert elapsed < 2.0, (
+        f"RunCancelled must reach Python promptly after SIGINT, took {elapsed:.3f}s"
     )
     sessions = [
         line.split("=", 1)[1]
@@ -278,4 +299,8 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
     )
     assert not surviving_processes(sessions[0]), (
         f"the cancelled case must leave no surviving owned process: {sessions[0]}"
+    )
+    assert "FOLLOWUP=passed" in stdout, (
+        "a clean follow-up case must pass after the verified cleanup:"
+        f" {stdout!r} {stderr!r}"
     )

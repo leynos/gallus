@@ -339,13 +339,21 @@ non-zero exit.
 `src/case/` owns the browser-independent boundary between compilation and
 measurement. `MeasurementPort` is the only port: `check` sends one
 `CaseRequest<'_>` and receives a `MeasurementOutcome`. `input.rs` validates
-URLs, selectors, DPRs, viewports and scenario identities; `measurement.rs`
-holds the typed viewport, rectangle, object and session evidence; `evaluate.rs`
-applies viewport, selection, presentation and width rules; and `result.rs`
-defines the status, reason and diagnostic surface. `width_case.rs` and its
-support module exercise the algebra with an injected port, while
-`src/agent_browser/` is the production adapter that turns process output into
-the same measurements.
+URLs, selectors, DPRs, viewports and scenario identities; `owned.rs` holds the
+owned request that outlives a caller borrow for a supervised run;
+`cancellation.rs` provides the per-invocation `CancellationToken`;
+`measurement.rs` holds the typed viewport, rectangle, object and session
+evidence, including the cancelled failure; `evaluate.rs` applies viewport,
+selection, presentation and width rules; and `result.rs` defines the status,
+reason and diagnostic surface, including the `cancelled` reason.
+`width_case.rs` and its support module exercise the algebra with an injected
+port, while `src/agent_browser/` is the production adapter that turns process
+output into the same measurements. `run.rs` owns the `CaseRun` supervisor and
+snapshot state; `execute.rs` owns the staged setup, readiness and probe batches;
+`process_wait.rs` polls child waits and stream drains in cancellation-bounded
+slices; and the `width_driver*.rs` test modules cover staging, prompt
+cancellation, admission retention, delayed removal and quarantine with injected
+seams and a stand-in CLI.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -366,9 +374,14 @@ browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 `scratch.rs` owns scratch-root ownership through the injectable
 `ScratchEnvironment` seam, `paths.rs` resolves executable, Chrome and
 scratch-root paths, consulting the working directory only for relative values,
-and `cancellation.rs` owns worker polling and exception mapping. The `pyo3`
-dependency omits the deprecated `extension-module` Cargo feature: maturin 1.16
-sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+`cancellation.rs` owns pending-signal polling and exception mapping, and
+`pool_state.rs` records the closed flag and outstanding supervised runs so
+`close()` and `Drop` can drain them before an owned scratch root is removed.
+`check()` starts the core `CaseRun` supervisor, requests cancellation on a
+signal and returns `RunCancelled` with the latest partial report without
+joining; `close()` waits with the GIL released. The `pyo3` dependency omits the
+deprecated `extension-module` Cargo feature: maturin 1.16 sets
+`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
 test binary can run the scratch-root, path-resolution and pool-construction
 unit tests using fake environments and working directories.

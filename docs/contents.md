@@ -33,6 +33,8 @@ documentation set.
   records the delivery of the pinned `galen-core-v1` harness and seed corpus.
 - [Width check execution plan](execplans/1-1-2-python-native-real-page-width-check.md)
   records the approved implementation of the first Python width slice.
+- [Issue #25 cancellation execution plan](execplans/issue-25-cancel-an-in-flight-width-case-promptly-with-a-partial-report.md)
+  records the prompt cancellation, staged execution and verified cleanup work.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.

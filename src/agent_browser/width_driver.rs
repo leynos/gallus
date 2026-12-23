@@ -9,6 +9,8 @@
 mod cancel;
 #[path = "width_driver_cancel_ownership.rs"]
 mod cancel_ownership;
+#[path = "width_driver_cancel_probe.rs"]
+mod cancel_probe;
 #[path = "width_driver_directories.rs"]
 mod directory_tests;
 #[path = "width_driver_errors.rs"]

@@ -6,6 +6,7 @@ the interruption test stays a readable sequence of steps.
 
 from __future__ import annotations
 
+import os
 import select
 import threading
 import time
@@ -15,14 +16,16 @@ from pathlib import Path
 CHILD = """\
 import os
 import sys
+import time
 import gallus
 
 source = {source!r}
-url, ready = sys.argv[1], sys.argv[2]
+url, ready, follow_up = sys.argv[1], sys.argv[2], sys.argv[3]
 contract = gallus.Contract.from_galen(source)
 scenario = gallus.Scenario(
     url=url, ready_selector=ready, fixture_id="interrupt", app_revision="width-v1"
 )
+was_cancelled = False
 try:
     with gallus.BrowserViewPool(
         engine="chromium",
@@ -41,6 +44,9 @@ try:
     # status distinguishes a completed case from a cancellation.
     print("RETURNED=" + result.status, flush=True)
 except BaseException as error:
+    was_cancelled = isinstance(error, gallus.RunCancelled)
+    if was_cancelled:
+        print("CANCELLED_AT=%.6f" % time.monotonic(), flush=True)
     print(type(error).__name__, flush=True)
     report = getattr(error, "report", None)
     if report is not None:
@@ -50,29 +56,125 @@ except BaseException as error:
             print("SESSION=" + session, flush=True)
         else:
             print("SESSION_MISSING", flush=True)
+if was_cancelled:
+    with gallus.BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
+        chrome_path=os.environ["GALLUS_CHROME"],
+        scratch_root=os.environ["GALLUS_SCRATCH"],
+    ) as pool:
+        follow_scenario = gallus.Scenario(
+            url=follow_up,
+            ready_selector="[data-test-ready]",
+            fixture_id="follow-up",
+            app_revision="width-v1",
+        )
+        follow = pool.check(
+            scenario=follow_scenario,
+            contract=contract,
+            viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
+        )
+    print("FOLLOWUP=" + follow.status, flush=True)
 """
 
 
-def read_until(stream, markers: set[str], timeout: float) -> str:
-    """Reads lines until one matches a marker, returning that line or ""."""
+def readiness_wrapper(root: Path, real_agent_browser: str) -> tuple[Path, Path, Path]:
+    """Writes a wrapper that blocks the first readiness wait positively.
+
+    Every other invocation is forwarded to the real CLI. The first `wait`
+    batch records its process, spawns a detached TERM-ignoring descendant that
+    inherits the lease environment, and then blocks until cancelled. The marker
+    is written last, so its appearance proves both the readiness wait is in
+    flight and the owned survivor exists.
+    """
+    marker = root / "readiness.marker"
+    survivor = root / "readiness.survivor"
+    script = root / "readiness-wrapper"
+    script.write_text(
+        f"""#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import time
+
+REAL = {real_agent_browser!r}
+MARKER = {str(marker)!r}
+SURVIVOR = {str(survivor)!r}
+
+args = sys.argv[1:]
+data = sys.stdin.buffer.read() if "close" not in args else b""
+commands = []
+if data:
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        parsed = []
+    if isinstance(parsed, list):
+        commands = parsed
+is_readiness = (
+    bool(commands)
+    and isinstance(commands[0], list)
+    and bool(commands[0])
+    and commands[0][0] == "wait"
+)
+if is_readiness and not os.path.exists(MARKER):
+    child = subprocess.Popen(
+        ["/usr/bin/setsid", "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with open(SURVIVOR, "w", encoding="utf-8") as handle:
+        handle.write(str(child.pid))
+    with open(MARKER, "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
+    time.sleep(120)
+    sys.exit(0)
+completed = subprocess.run([REAL, *args], input=data if data else None)
+sys.exit(completed.returncode)
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script, marker, survivor
+
+
+def process_session(pid: str) -> str:
+    """Returns the `--session` value from a process's command line."""
+    command_line = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    arguments = [part.decode() for part in command_line if part]
+    if "--session" not in arguments:
+        return ""
+    index = arguments.index("--session")
+    return arguments[index + 1] if index + 1 < len(arguments) else ""
+
+
+def wait_for_path(path: Path, timeout: float) -> bool:
+    """Waits for a file to appear, bounded so a stuck wrapper fails."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        readable, _, _ = select.select(
-            [stream], [], [], max(0.0, deadline - time.monotonic())
-        )
-        if not readable:
-            break
-        line = stream.readline()
-        if not line:
-            break
-        text = line.strip()
-        if text in markers:
-            return text
-    return ""
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
+
+def kill_pid(pid: int) -> None:
+    """Kills a stray process, ignoring one that already exited."""
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        return
 
 
 def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str]:
-    """Serves bytes for a page whose readiness marker never appears."""
+    """Serves a never-ready page and the control fixture on one server."""
+
+    control = (
+        Path(__file__).resolve().parents[2] / "tests/fixtures/width/control.html"
+    ).read_bytes()
 
     class NeverReadyHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -81,9 +183,12 @@ def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str
                 self.send_response(204)
                 self.end_headers()
                 return
-            body = b'<!doctype html><html><body><div id="checkout"></div>'
-            body += b"<script>window.addEventListener('load',"
-            body += b" () => fetch('/loaded'));</script></body></html>"
+            if self.path == "/control.html":
+                body = control
+            else:
+                body = b'<!doctype html><html><body><div id="checkout"></div>'
+                body += b"<script>window.addEventListener('load',"
+                body += b" () => fetch('/loaded'));</script></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

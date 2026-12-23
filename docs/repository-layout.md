@@ -143,8 +143,9 @@ compact and omits build output such as `target/`.
 - `src/case/`: The browser-independent case algebra: validated inputs, typed
   measurement evidence, the result precedence rules, and the pure evaluator.
 - `src/agent_browser/`: The process adapter that owns one fresh agent-browser
-  session per case, validates its batch protocol, and quarantines after cleanup
-  failure.
+  session per case, runs staged setup, readiness and probe batches, cancels
+  through a per-invocation token, retains verified cleanup ownership in a
+  supervisor, and quarantines after cleanup failure.
 - `python/`: The separate PyO3 extension crate and its maturin build. It depends
   on the core library but is not part of the core library's dependency graph.
 - `verification/`: The Verus interval specification and lemmas used by

@@ -291,3 +291,37 @@ fn a_cancelled_drain_reports_cancellation() {
          {outcome:?}"
     );
 }
+
+#[test]
+fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
+    let token = crate::case::CancellationToken::new();
+    let cancel_token = token.clone();
+    // The direct child exits at once, but a descendant keeps the output pipes
+    // open for thirty seconds. Without cancellation this would wait for the
+    // collection grace; cancellation must end the drain promptly and terminate
+    // the process group.
+    let mut spec = process_spec(
+        "/bin/sh",
+        &["-c", "(sleep 30) & exit 0"],
+        Duration::from_secs(20),
+    );
+    spec.cancellation = Some(token);
+    let canceller = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        cancel_token.cancel();
+    });
+    let started = Instant::now();
+    let outcome = SystemRunner.run(&spec);
+    canceller
+        .join()
+        .expect("the canceller thread should finish");
+    assert!(
+        matches!(outcome, Err(MeasurementFailure::Cancelled)),
+        "a cancelled drain must report cancellation, not wait out its grace: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancellation must stop drain collection promptly, took {:?}",
+        started.elapsed()
+    );
+}
