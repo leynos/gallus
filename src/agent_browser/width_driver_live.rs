@@ -84,10 +84,29 @@ impl Drop for KillGuard {
 }
 
 pub(super) fn is_alive(pid: u32) -> bool {
-    Dir::open_ambient_dir("/proc", ambient_authority())
-        .ok()
-        .and_then(|proc_dir| proc_dir.open_dir(pid.to_string()).ok())
-        .is_some()
+    let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
+        return false;
+    };
+    let Ok(directory) = proc_dir.open_dir(pid.to_string()) else {
+        return false;
+    };
+    let Ok(stat) = directory.read("stat") else {
+        return false;
+    };
+    let Ok(text) = String::from_utf8(stat) else {
+        return false;
+    };
+    // `/proc/<pid>/stat` puts the state after the parenthesised command name,
+    // which may itself contain spaces or parentheses. A zombie or dead entry
+    // remains visible in `/proc` until reaped but no longer runs code, so tests
+    // waiting for termination must treat it as dead.
+    let Some(tail) = text
+        .rfind(')')
+        .and_then(|end| text.get(end.saturating_add(1)..))
+    else {
+        return true;
+    };
+    !matches!(tail.split_whitespace().next(), Some("Z" | "X" | "x"))
 }
 
 /// Polls `predicate` for up to `limit`, so a signal's effect is not raced.

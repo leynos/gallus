@@ -54,6 +54,7 @@ struct BatchProgress {
     saw_stage: bool,
     observed_nonzero: Option<i32>,
     all_succeeded: bool,
+    probe_validated: bool,
 }
 
 impl BatchProgress {
@@ -62,6 +63,7 @@ impl BatchProgress {
             saw_stage: false,
             observed_nonzero: None,
             all_succeeded: true,
+            probe_validated: false,
         }
     }
 
@@ -80,7 +82,11 @@ impl BatchProgress {
     const fn mark_failed(&mut self) {
         self.saw_stage = true;
         self.all_succeeded = false;
+        self.probe_validated = false;
     }
+
+    /// Records that the probe rows formed a validated measurement.
+    const fn mark_probe_validated(&mut self) { self.probe_validated = true; }
 
     /// Returns the outcome that may be published before the probe stage has
     /// finished. Only an observed non-zero exit is final at this point; a
@@ -97,11 +103,16 @@ impl BatchProgress {
     const fn outcome(&self) -> BatchOutcome {
         if self.observed_nonzero.is_some() {
             BatchOutcome::Failed
-        } else if self.saw_stage && self.all_succeeded {
+        } else if self.is_complete() {
             BatchOutcome::Completed
         } else {
             BatchOutcome::Unobserved
         }
+    }
+
+    /// Reports whether every stage succeeded and the probe validated.
+    const fn is_complete(&self) -> bool {
+        self.probe_validated && self.saw_stage && self.all_succeeded
     }
 }
 
@@ -131,7 +142,7 @@ impl<'a> StageContext<'a> {
     }
 
     fn setup(&mut self, request: &CaseRequest<'_>) -> Result<bool, MeasurementFailure> {
-        let commands = commands::setup(request)?;
+        let commands = self.check_result(commands::setup(request))?;
         let budget = self.adapter.measurement_remaining_at(self.started);
         let rows = self.run_stage(&commands, Stage::Setup, budget)?;
         let mobile = self.check_result(rows::setup_mobile(&rows))?;
@@ -142,7 +153,7 @@ impl<'a> StageContext<'a> {
     fn readiness(&mut self, request: &CaseRequest<'_>) -> Result<(), MeasurementFailure> {
         let remaining = self.adapter.measurement_remaining_at(self.started);
         let timeout = remaining.min(self.adapter.config.readiness_budget);
-        let commands = commands::readiness(request, timeout)?;
+        let commands = self.check_result(commands::readiness(request, timeout))?;
         let rows = self.run_stage(&commands, Stage::Readiness, remaining)?;
         self.check_result(rows::readiness_ok(&rows))?;
         self.publish_batch(self.progress.interim_outcome());
@@ -175,11 +186,13 @@ impl<'a> StageContext<'a> {
         budget: Duration,
         mobile: bool,
     ) -> Result<Measurement, MeasurementFailure> {
-        let commands = commands::probe(request)?;
+        let commands = self.check_result(commands::probe(request))?;
         let rows = self.run_stage(&commands, Stage::Probe, budget)?;
-        let evidence = self.lease.evidence(self.progress.outcome());
-        let measurement =
-            self.check_result(rows::measurement_from_probe(&rows, mobile, evidence))?;
+        let provisional = self.lease.evidence(self.progress.interim_outcome());
+        let mut measurement =
+            self.check_result(rows::measurement_from_probe(&rows, mobile, provisional))?;
+        self.progress.mark_probe_validated();
+        measurement.evidence = self.lease.evidence(self.progress.outcome());
         self.run.publish_measurement(&measurement);
         Ok(measurement)
     }
@@ -196,7 +209,7 @@ impl<'a> StageContext<'a> {
             self.run.publish_failure(&failure);
             return Err(failure);
         }
-        let input = batch_input(commands)?;
+        let input = self.check_result(batch_input(commands))?;
         let spec = self.process_spec(input, budget, stage);
         let span = tracing::info_span!(
             "agent_browser.batch",
@@ -307,7 +320,7 @@ impl<'a> StageContext<'a> {
         result: Result<T, MeasurementFailure>,
     ) -> Result<T, MeasurementFailure> {
         if let Err(failure) = &result {
-            self.progress.all_succeeded = false;
+            self.progress.mark_failed();
             self.run.publish_failure(failure);
         }
         result

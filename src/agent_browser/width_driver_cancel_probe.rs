@@ -1,8 +1,9 @@
-//! Probe-stage cancellation and runner start-event coverage.
+//! Probe-stage cancellation, batch-preparation, and runner start-event coverage.
 //!
 //! These tests complete the cancellation matrix for the later stages: a
-//! blocked probe returns promptly without inventing a measurement, and the
-//! runner emits the structured start event that marks a stage as in flight.
+//! blocked probe returns promptly without inventing a measurement, an
+//! oversized probe batch fails before it starts, and the runner emits the
+//! structured start event that marks a stage as in flight.
 
 use std::{
     sync::Arc,
@@ -30,9 +31,17 @@ use crate::{
         fs::DirectoryOps,
         process::{ProcessOutput, ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
         trace::SystemClock,
-        width_driver::fake::{FakeRunner, Mode},
+        width_driver::fake::{FakeRunner, Mode, scenario, viewport},
     },
-    case::{BatchOutcome, CancellationToken, MeasurementFailure},
+    case::{
+        BatchOutcome,
+        CancellationToken,
+        CaseResult,
+        CaseStatus,
+        MeasurementFailure,
+        OwnedCaseRequest,
+    },
+    contract::Contract,
 };
 
 /// The runner announces a stage's start once the child and its pipes are live,
@@ -251,5 +260,113 @@ fn a_cleanup_panic_quarantines_the_slot_and_is_reported_as_cleanup() {
             .detail()
             .is_some_and(|detail| detail.contains("directory removal panicked")),
         "the quarantine reason must name the cleanup panic, not a poisoned lock: {second:?}"
+    );
+}
+
+const OVERSIZED_SELECTOR_CHARS: usize = 14_000;
+
+/// Builds a request whose accepted contract selector is long enough that the
+/// repeated probe commands exceed the batch byte cap.
+fn request_with_oversized_probe_selector() -> OwnedCaseRequest {
+    let selector = format!("#{}", "a".repeat(OVERSIZED_SELECTOR_CHARS));
+    let source = format!(
+        "@objects\n    checkout css {selector}\n\n= Checkout =\n    checkout:\n        width 240 \
+         to 720 px\n"
+    );
+    let contract = Contract::from_galen(&source, "galen-core-v1")
+        .expect("the long-selector contract should be accepted");
+    OwnedCaseRequest::new(contract, scenario(), viewport())
+}
+
+/// Asserts that an oversized probe failure kept the evidence unobserved.
+fn assert_oversized_probe_outcome(finished: &CaseResult, cancelled: &CaseResult) {
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Error,
+        "an oversized probe batch is an execution error: {finished:?}"
+    );
+    assert_eq!(
+        finished.reason().name(),
+        "protocol",
+        "the byte-cap failure must be reported as protocol: {finished:?}"
+    );
+    assert!(
+        finished
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("exceeds its byte cap")),
+        "the protocol failure must retain the byte-cap detail: {finished:?}"
+    );
+    assert_eq!(
+        finished.measured(),
+        None,
+        "a probe that did not start must not produce a measurement: {finished:?}"
+    );
+    for (label, report) in [("final", finished), ("cancellation", cancelled)] {
+        assert_eq!(
+            report.evidence().map(|evidence| evidence.batch),
+            Some(BatchOutcome::Unobserved),
+            "the {label} evidence must remain unobserved: {report:?}"
+        );
+        assert_eq!(
+            report.reason().name(),
+            "protocol",
+            "the {label} report must retain the protocol failure: {report:?}"
+        );
+    }
+}
+
+/// Asserts that only setup and readiness batches started.
+fn assert_only_setup_and_readiness_started(records: &[super::fake::Recorded]) {
+    assert_eq!(
+        records.len(),
+        3,
+        "setup, readiness, and close may run, but the probe must not start: {records:?}"
+    );
+    let batches: Vec<_> = records
+        .iter()
+        .filter(|record| !record.arguments.iter().any(|argument| argument == "close"))
+        .map(super::support::commands)
+        .collect();
+    assert_eq!(
+        batches.len(),
+        2,
+        "only the setup and readiness batches may start: {batches:?}"
+    );
+    for (index, expected) in ["open", "wait"].into_iter().enumerate() {
+        assert_eq!(
+            batches
+                .get(index)
+                .and_then(|commands| commands.first())
+                .and_then(|command| command.first())
+                .map(String::as_str),
+            Some(expected),
+            "batch {index} must be {expected}: {batches:?}"
+        );
+    }
+}
+
+/// A probe batch that exceeds the byte cap fails before the probe launches and
+/// leaves both final and cancellation evidence unobserved.
+#[test]
+fn an_oversized_probe_batch_does_not_start_or_complete() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let runner: Arc<dyn ProcessRunner> = Arc::clone(&inner) as Arc<dyn ProcessRunner>;
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(
+        adapter,
+        request_with_oversized_probe_selector(),
+        CancellationToken::new(),
+    );
+    let finished = run.wait_completed_result();
+    let cancelled = run
+        .cancellation_report()
+        .expect("a leased run must expose its latest evidence");
+    assert_oversized_probe_outcome(&finished, &cancelled);
+    assert_only_setup_and_readiness_started(&inner.records());
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the failed case must still remove its scratch directory"
     );
 }

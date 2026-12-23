@@ -363,9 +363,11 @@ and panic guards; `execute.rs` owns the staged setup, readiness and probe
 batches; `process_wait.rs` polls child waits and stream drains in
 cancellation-bounded slices; `process_outcome.rs` resolves wait and collection
 outcomes; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
-`drain` can wait for them before process exit; and the `width_driver*.rs` test
-modules cover staging, prompt cancellation, admission retention, delayed
-removal and quarantine with injected seams and a stand-in CLI.
+`drain` and the `DrainGuard` returned by `drain_guard` can wait for them before
+process exit or during unwinding; and the `width_driver*.rs` test modules cover
+staging, prompt cancellation, admission retention, delayed removal and
+quarantine, drain-guard unwinding and oversized probe preparation with injected
+seams and a stand-in CLI.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured

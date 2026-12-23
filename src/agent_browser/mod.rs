@@ -49,6 +49,7 @@ use std::{
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 
 use admission::{Admission, GlobalAdmission};
+pub use drain::DrainGuard;
 use drain::{Outstanding, Registration};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
@@ -214,7 +215,33 @@ impl AgentBrowserAdapter {
     /// A bounded `measure` can return before its supervisor finishes cleanup;
     /// callers that are about to exit the process should call `drain` first,
     /// so no owned browser tree or scratch directory outlives the process.
+    /// Prefer [`Self::drain_guard`] for a scope that may unwind.
     pub fn drain(&self) { self.outstanding.wait_idle(); }
+
+    /// Returns a guard that drains this adapter's supervisors when dropped.
+    ///
+    /// Hold the guard across assertions that may unwind after a bounded case
+    /// returns with pending cleanup. Call [`DrainGuard::drain`] before
+    /// inspecting process survivors; dropping the guard also waits during
+    /// unwinding.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    ///
+    /// use gallus::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
+    ///
+    /// let adapter = AgentBrowserAdapter::new(AgentBrowserConfig::new(
+    ///     PathBuf::from("/usr/bin/agent-browser"),
+    ///     PathBuf::from("/tmp/gallus-drain-example"),
+    /// ));
+    /// let guard = adapter.drain_guard();
+    /// guard.drain();
+    /// drop(guard);
+    /// ```
+    #[must_use]
+    pub fn drain_guard(&self) -> DrainGuard { DrainGuard::new(self.clone()) }
 
     pub(crate) fn register_supervisor(&self) -> Registration { self.outstanding.register() }
 }

@@ -165,6 +165,18 @@ means prose guides and ADRs excluding ExecPlans.
   channel instead of a sleep, and the Python readiness wrapper kills and reaps
   a survivor whose PID handoff times out before publishing readiness. All
   deterministic gates and `make width-python` (23 passed) pass.
+- [x] (2026-12-23 06:05Z) CodeRabbit follow-up findings addressed: aggregate
+  batch evidence now requires a validated probe in addition to successful
+  stages, with an oversized-selector probe batch-cap regression test;
+  `AgentBrowserAdapter::drain_guard` returns a public `DrainGuard` whose drop
+  drains on unwind and is used by the live width-browser lane before survivor
+  inspection, backed by a gated-cleanup unwind test; and the live liveness
+  helper treats unreaped zombie `/proc` entries as dead. All local gates pass:
+  `make check-fmt`, `make lint`, `make test` (319 passed, 17 skipped),
+  `make test-ui`, `make test-workflow-contracts`, `make markdownlint`,
+  `make spelling`, `make width-adapter` (7 passed), `make width-browser` (1
+  passed), `make width-python` (23 passed), `make verify-width` (14 verified),
+  Python crate tests (20 passed), and `make test-scripts` (54 passed).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 
 ## Surprises & discoveries
@@ -250,10 +262,14 @@ means prose guides and ADRs excluding ExecPlans.
   `width_driver_fixture.rs` and `width_driver_support.rs`.
 - D10. A stage that fails or is cancelled without an observed exit status
   marks the aggregate batch outcome `unobserved`
-  (`BatchProgress::mark_failed`), and intermediate stage publications use
+  (`BatchProgress::mark_failed`), intermediate stage publications use
   `BatchProgress::interim_outcome` (only an observed non-zero exit is final
-  before the probe finishes) so a partial report taken during readiness or
-  probe never claims a completed batch.
+  before the probe finishes), and `BatchOutcome::Completed` additionally
+  requires `BatchProgress::mark_probe_validated` after probe rows validate, so
+  a partial report taken during readiness or probe, or after probe command
+  construction or batch-byte-cap failure, never claims a completed batch. A
+  probe's published measurement takes its final `SessionEvidence` batch only
+  after that validation.
 - D12. Measurement and cleanup panics are caught inside the supervisor
   (`run_supervisor.rs`) so a held lease is still cleaned up, quarantined on
   failure and published to completion; an outer guard remains as a backstop.
@@ -264,9 +280,11 @@ means prose guides and ADRs excluding ExecPlans.
   release its slot and admission, using a registration guard owned by the
   supervisor thread rather than locking the slot (which would race a supervisor
   that has not yet acquired it). Callers that let a bounded `measure` return
-  with pending cleanup must call `drain` before process exit. The Python pool
-  uses its own `CaseRun` handles for close and Drop and therefore does not need
-  a separate adapter drain.
+  with pending cleanup must call `drain` before process exit, or hold the public
+  `DrainGuard` from `AgentBrowserAdapter::drain_guard` across assertions that
+  may unwind; explicit `DrainGuard::drain` before survivor inspection and the
+  guard's drop both wait. The Python pool uses its own `CaseRun` handles for
+  close and Drop and therefore does not need a separate adapter drain.
 - D14. Property tests cover the pure combinatorial invariants: `BatchProgress`
   stage aggregation, `PoolState` register/close/drain operation sequences over
   an injected `TrackedRun` test double, and survivor-scan deadline selection

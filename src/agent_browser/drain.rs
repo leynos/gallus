@@ -2,10 +2,51 @@
 //!
 //! A bounded `MeasurementPort::measure` call may return while its detached
 //! supervisor still owns cleanup. Callers that are about to leave the process
-//! call [`AgentBrowserAdapter::drain`](super::AgentBrowserAdapter::drain) to
-//! wait for every supervisor the adapter started before exiting.
+//! call [`AgentBrowserAdapter::drain`](super::AgentBrowserAdapter::drain), or
+//! hold the [`DrainGuard`] returned by
+//! [`AgentBrowserAdapter::drain_guard`](super::AgentBrowserAdapter::drain_guard)
+//! so an unwinding scope still waits for every supervisor to finish cleanup.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use super::AgentBrowserAdapter;
+
+/// A guard that waits for an adapter's outstanding supervisors when dropped.
+///
+/// Hold this guard across assertions that may unwind after a bounded case
+/// returns with cleanup pending. Call [`DrainGuard::drain`] explicitly before
+/// inspecting process survivors; dropping the guard repeats the wait during
+/// unwinding.
+pub struct DrainGuard {
+    adapter: AgentBrowserAdapter,
+}
+
+impl DrainGuard {
+    pub(super) const fn new(adapter: AgentBrowserAdapter) -> Self { Self { adapter } }
+
+    /// Blocks until every supervisor registered by the adapter has finished
+    /// cleanup and released its slot and admission.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    ///
+    /// use gallus::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
+    ///
+    /// let adapter = AgentBrowserAdapter::new(AgentBrowserConfig::new(
+    ///     PathBuf::from("/usr/bin/agent-browser"),
+    ///     PathBuf::from("/tmp/gallus-drain-example"),
+    /// ));
+    /// let guard = adapter.drain_guard();
+    /// guard.drain();
+    /// ```
+    pub fn drain(&self) { self.adapter.drain(); }
+}
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) { self.adapter.drain(); }
+}
 
 /// The shared count of supervisors that have not finished.
 #[derive(Default)]

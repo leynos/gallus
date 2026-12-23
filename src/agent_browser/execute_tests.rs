@@ -5,24 +5,30 @@ use proptest::prelude::*;
 use super::BatchProgress;
 use crate::case::BatchOutcome;
 
-/// Builds a progress value from an arbitrary sequence of stage observations.
-fn observe_all(stages: &[(Option<i32>, bool)]) -> BatchProgress {
+/// Builds a progress value from arbitrary stage observations and optional
+/// probe validation.
+fn observe_all(stages: &[(Option<i32>, bool)], probe_validated: bool) -> BatchProgress {
     let mut progress = BatchProgress::new();
     for (status, succeeded) in stages {
         progress.observe(*status, *succeeded);
+    }
+    if probe_validated {
+        progress.mark_probe_validated();
     }
     progress
 }
 
 proptest! {
-    /// Across arbitrary stage sequences, `Completed` requires at least one
-    /// stage and every stage succeeding with exit code zero; any non-zero
-    /// exit is `Failed`; every other sequence is `Unobserved`.
+    /// Across arbitrary stage sequences, `Completed` requires a validated
+    /// probe, at least one stage, and every stage succeeding with exit code
+    /// zero; any non-zero exit is `Failed`; every other sequence is
+    /// `Unobserved`.
     #[test]
     fn batch_progress_aggregates_arbitrary_stage_sequences(
         stages in prop::collection::vec((prop::option::of(-2i32..=2i32), any::<bool>()), 0..8),
+        probe_validated in any::<bool>(),
     ) {
-        let progress = observe_all(&stages);
+        let progress = observe_all(&stages, probe_validated);
         let saw_nonzero = stages
             .iter()
             .any(|(status, _)| matches!(status, Some(code) if *code != 0));
@@ -32,7 +38,7 @@ proptest! {
                 .all(|(status, succeeded)| *succeeded && *status == Some(0));
         let expected = if saw_nonzero {
             BatchOutcome::Failed
-        } else if all_succeeded {
+        } else if probe_validated && all_succeeded {
             BatchOutcome::Completed
         } else {
             BatchOutcome::Unobserved
@@ -57,20 +63,32 @@ proptest! {
     }
 }
 
-/// A stage that did not complete never yields `Completed`, and a prior
-/// non-zero exit still keeps the aggregate and interim outcomes `Failed`.
+/// A successful stage without probe validation stays `Unobserved`; a later
+/// failed stage or non-zero exit never yields `Completed`.
 #[test]
-fn mark_failed_keeps_completion_impossible() {
+fn completion_requires_a_validated_probe_and_successful_stages() {
     let mut progress = BatchProgress::new();
     progress.observe(Some(0), true);
+    assert_eq!(
+        progress.outcome(),
+        BatchOutcome::Unobserved,
+        "a successful stage without a validated probe must not complete the batch"
+    );
+    progress.mark_probe_validated();
+    assert_eq!(
+        progress.outcome(),
+        BatchOutcome::Completed,
+        "a validated probe with every stage successful completes the batch"
+    );
     progress.mark_failed();
     assert_eq!(
         progress.outcome(),
         BatchOutcome::Unobserved,
-        "a failed stage without an exit code must not complete the batch"
+        "a failed stage after probe validation must not complete the batch"
     );
     let mut observed = BatchProgress::new();
     observed.observe(Some(7), false);
+    observed.mark_probe_validated();
     observed.mark_failed();
     assert_eq!(
         observed.outcome(),

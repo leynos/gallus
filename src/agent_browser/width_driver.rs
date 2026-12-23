@@ -15,6 +15,8 @@ mod cancel_probe;
 mod cancel_support;
 #[path = "width_driver_directories.rs"]
 mod directory_tests;
+#[path = "width_driver_drain_guard.rs"]
+mod drain_guard;
 #[path = "width_driver_errors.rs"]
 mod errors;
 #[path = "width_driver_fake.rs"]
