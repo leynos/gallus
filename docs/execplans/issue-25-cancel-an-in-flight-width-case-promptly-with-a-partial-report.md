@@ -342,6 +342,27 @@ single development-only addition, consistent with the budget escalation above.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
+- [x] (2026-12-23 16:26Z) Eleventh repair round, addressing the hosted ExecPlan
+  assessment's metrics-recorder concerns: registration now captures the gauge
+  handle once on the registering thread and stores it in the registration
+  guard, so the matching decrement reaches the same recorder even when the
+  supervisor drops on another thread; a recorder installed after registration
+  sees neither update, and a thread-local recorder on the registering thread
+  receives both. Gauge scenarios cover drain to zero, aggregation across two
+  adapters, thread-local pairing across a spawned drop thread, and late
+  installation. Metrics and gauge scenarios run as ignored child tests in fresh
+  processes spawned with `--ignored --exact`, so the global debugging recorder
+  is isolated under both nextest and the `cargo test` fallback without reading
+  an environment variable. Validation: `make check-fmt`, `make lint` (including
+  Python clippy and Whitaker), `make test` (354 passed, 23 skipped, 6 doctests),
+  `make test TEST_CMD=test` (lib 242 passed and 13 ignored; conformance 112
+  passed and 10 ignored; 6 doctests), `make test-ui` (no compile-time targets),
+  `make test-workflow-contracts`, `make markdownlint` (27 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (20
+  passed), `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -584,10 +605,12 @@ single development-only addition, consistent with the budget escalation above.
   of reading `Instant::now()` directly. The Python interruption event logs both
   wait-to-interrupt `elapsed_ms` and cancellation-to-return
   `cancellation_return_ms`; the `gallus.browser.case.outstanding_supervisors`
-  gauge is updated by +1 and -1 on the same registration and drop paths that
-  maintain each adapter's `Outstanding` count under the lock `drain` waits on,
-  updated before idle waiters are notified, so every adapter contributes to one
-  aggregate with no process-wide static counter.
+  gauge handle is resolved once at registration and reused for the matching
+  decrement on drop, and the gauge is updated by +1 and -1 on the same
+  registration and drop paths that maintain each adapter's `Outstanding` count
+  under the lock `drain` waits on, updated before idle waiters are notified, so
+  every adapter contributes to one aggregate with no process-wide static
+  counter.
 - D22. Cleanup that fails verification withholds process-wide admission, not
   only the adapter slot. The supervisor checks the adapter's quarantine before
   asking for admission, so the quarantined adapter keeps reporting
@@ -655,15 +678,23 @@ single development-only addition, consistent with the budget escalation above.
   monotonic `Clock`. Registration and drop update the aggregate
   outstanding-supervisor gauge by +1 and -1 on the same paths that maintain
   each adapter's `Outstanding` count for `drain`, so every adapter contributes
-  to one total without a process-wide static counter; the metrics test checks
-  the gauge returns to zero after drain and stays non-zero across a second
-  adapter's rejected run. A generated operation-sequence property test in
-  `width_driver_admission_property.rs` drives cancel-before-lease, deadline
-  expiry, verified cleanup, failed cleanup, termination error with clean
-  rescan, and drain events against real supervisor admission and slot state,
-  asserting admission withholding, quarantine, cross-adapter `Busy`, and
-  quarantined-slot unavailability after every step; the six named regression
-  scenarios remain in `width_driver_cancel_ownership.rs`.
+  to one total without a process-wide static counter; the metrics tests check
+  drain-to-zero, cross-adapter aggregation, recorder pairing, and defined
+  late-recorder behaviour in isolated child processes. A generated
+  operation-sequence property test in `width_driver_admission_property.rs`
+  drives cancel-before-lease, deadline expiry, verified cleanup, failed
+  cleanup, termination error with clean rescan, and drain events against real
+  supervisor admission and slot state, asserting admission withholding,
+  quarantine, cross-adapter `Busy`, and quarantined-slot unavailability after
+  every step; the six named regression scenarios remain in
+  `width_driver_cancel_ownership.rs`.
+- D29. Gauge recorder identity is captured when a supervisor registers and
+  reused for its matching drop on the supervisor thread. A thread-local
+  recorder on the registering thread receives both updates. A global recorder
+  installed after registration observes neither update, so a late installation
+  cannot create a negative gauge. Metrics scenarios run as ignored child tests
+  spawned by their parent test, giving each a fresh process with exclusive
+  global recorder ownership under both nextest and the `cargo test` fallback.
 
 ## Outcomes & retrospective
 
@@ -702,7 +733,9 @@ Entry points and owners (baseline `d2a82db`):
   `src/agent_browser/width_driver*.rs` are adapter tests with `FakeRunner` and
   `width_driver_live*.rs` form the ignored host lanes selected by
   `make width-adapter`. `width_driver_admission_property.rs` generates
-  operation sequences over supervisor admission and slot state, while
+  operation sequences over supervisor admission and slot state,
+  `width_driver_metrics.rs` and `width_driver_gauge.rs` run isolated child
+  scenarios for metrics and gauge recorder behaviour, and
   `width_driver_cancel_ownership.rs` keeps the named regression scenarios.
 - Host tools now provisioned under ignored `target/`: Chrome for Testing
   `159.0.8154.6` and agent-browser `0.45.0`; `make width-tools` and
@@ -803,11 +836,13 @@ finishes.
   token; in-flight close observes later cancellation; drain waits),
   `width_driver_clock.rs` (dispatch time counts against the caller budget),
   `width_driver_snapshot.rs` (failure and batch snapshot stay coherent),
-  `width_driver_observability.rs` and `width_driver_metrics.rs` (exact elapsed
-  samples, completion precedence, wait/expiry read-only behaviour, non-zero
-  recorded metric values, the gauge returning to zero after `drain` and
-  aggregating across adapters), `width_driver_admission_property.rs` (generated
-  event sequences preserve admission withholding only for unverified cleanup,
+  `width_driver_observability.rs`, `width_driver_metrics.rs` and
+  `width_driver_gauge.rs` (exact elapsed samples, completion precedence,
+  wait/expiry read-only behaviour, non-zero recorded metric values, drain-to-
+  zero, cross-adapter gauge aggregation, paired thread-local recorder identity,
+  defined late-recorder behaviour, with scenarios isolated in child processes
+  for both test runners), `width_driver_admission_property.rs` (generated event
+  sequences preserve admission withholding only for unverified cleanup,
   quarantine on failed verification, cross-adapter `Busy`, and quarantined-slot
   unavailability), `width_driver_delayed_cleanup.rs` (delayed removal and
   termination keep ownership), `width_driver_live_delayed.rs` (default

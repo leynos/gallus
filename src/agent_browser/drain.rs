@@ -60,16 +60,19 @@ impl Outstanding {
     ///
     /// The count is owned by the returned guard, which decrements it on drop,
     /// so a panic or a failed thread spawn still releases it. The aggregate
-    /// gauge is incremented on the same registration path and decremented on
-    /// the same drop path under the lock that `drain` waits on, so every
-    /// adapter's supervisors contribute to one process-wide total without a
-    /// separate static counter.
+    /// gauge handle is resolved once here, on the registering thread, and
+    /// stored in the guard so its matching decrement always reaches the same
+    /// recorder even though registration and drop run on different threads.
+    /// A recorder installed after registration therefore never observes a lone
+    /// decrement from this registration.
     pub(crate) fn register(self: &Arc<Self>) -> Registration {
         let mut active = lock(&self.active);
         *active = active.saturating_add(1);
-        record_supervisor_started();
+        let gauge = metrics::gauge!("gallus.browser.case.outstanding_supervisors");
+        gauge.increment(1.0);
         Registration {
             outstanding: Arc::clone(self),
+            gauge,
         }
     }
 
@@ -88,32 +91,18 @@ impl Outstanding {
 /// One outstanding supervisor's registration; dropping it notifies waiters.
 pub(crate) struct Registration {
     outstanding: Arc<Outstanding>,
+    gauge: metrics::Gauge,
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
         let mut active = lock(&self.outstanding.active);
         *active = active.saturating_sub(1);
-        record_supervisor_finished();
+        self.gauge.decrement(1.0);
         if *active == 0 {
             self.outstanding.idle.notify_all();
         }
     }
-}
-
-/// Adds one supervisor to the aggregate gauge.
-///
-/// Using the gauge's own additive operation lets every adapter contribute to
-/// one total without introducing another process-wide counter.
-fn record_supervisor_started() {
-    metrics::gauge!("gallus.browser.case.outstanding_supervisors").increment(1.0);
-}
-
-/// Removes one supervisor from the aggregate gauge.
-///
-/// The matching registration guard owns exactly one decrement on drop.
-fn record_supervisor_finished() {
-    metrics::gauge!("gallus.browser.case.outstanding_supervisors").decrement(1.0);
 }
 
 fn lock(active: &Mutex<usize>) -> MutexGuard<'_, usize> {

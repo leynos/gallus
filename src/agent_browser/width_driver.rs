@@ -33,6 +33,8 @@ mod event_fields;
 mod fake;
 #[path = "width_driver_fixture.rs"]
 mod fixture;
+#[path = "width_driver_gauge.rs"]
+mod gauge;
 #[path = "width_driver_guard.rs"]
 mod guard;
 #[path = "width_driver_lease.rs"]

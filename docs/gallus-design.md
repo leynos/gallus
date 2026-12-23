@@ -919,12 +919,14 @@ read-only and return a `WaitOutcome` carrying the observed expiry interval;
 callers report cancellation requests and pending expiry through
 `CaseRunObserver` and render results with `render_case_result` at the caller
 edge. The Python pool and cancellation wait share an injected monotonic clock.
-The outstanding-supervisor gauge is updated by +1 and -1 on the same
-registration and drop paths that own each adapter's outstanding count under the
-lock `drain` waits on, so every adapter contributes to one aggregate. The
-library installs neither a subscriber nor a metrics recorder. Caller-visible
-phase timing in the result remains with the fixed-case result and lifecycle
-contract in 1.2.2.
+The outstanding-supervisor gauge handle is resolved once at registration and
+reused for the matching decrement on drop, so registration and drop reach the
+same recorder across threads and a later-installed recorder cannot observe an
+unmatched decrement. The gauge is updated by +1 and -1 on the same registration
+and drop paths that own each adapter's outstanding count under the lock `drain`
+waits on, so every adapter contributes to one aggregate. The library installs
+neither a subscriber nor a metrics recorder. Caller-visible phase timing in the
+result remains with the fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 

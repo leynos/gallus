@@ -343,33 +343,38 @@ through `CaseRunObserver` at its boundary. `CaseRun::cancel` only signals the
 token, and `render_case_result` renders the domain result at the caller edge.
 The Python pool and cancellation wait share an injected monotonic `Clock`
 instead of reading `Instant::now()` directly. The outstanding-supervisor gauge
-is updated by +1 and -1 on the same registration and drop paths that own each
-adapter's `Outstanding` count under the lock `drain` waits on, so every adapter
-contributes to one aggregate without a separate process-wide static counter.
-The Python pool logs `operation`, `outstanding_runs`, and `elapsed_ms` while
-waiting for outstanding cases on close or drop, raising completion to info when
-runs were outstanding, and logs closed-pool check rejections with
-`operation = "check"` and `category = "pool_closed"`. An interrupted Python
-check logs `elapsed_ms` from before dispatch to the interrupt and
-`cancellation_return_ms` for the request to return. Pending expiry is reported
-by the caller outside the run-state lock with the caller's measured elapsed
-wait; if completion wins the race, the final result is returned without an
-expiry event. The library uses only the tracing and metrics facades and
-installs neither a subscriber nor a recorder. The process runner bounds every
-phase by one absolute deadline. A subprocess is waited for until the budget
-less a reserved teardown, and the reap and the post-exit drain are both capped
-by the same deadline, so a `close` that times out returns inside the whole-case
-budget rather than adding its own graces on top. A killed child keeps a small
-drain floor so a timeout is still reported as a timeout. Cleanup after a
-cancellation caps the graceful close at one second (`CANCELLED_CLOSE_GRACE`)
-while passing no cancellation token when the cancellation was already
-requested; a cancellation that arrives while the close is running still stops
-it promptly. A close that reaches that capped deadline is not recorded as a
-cleanup failure: the survivor scan decides whether the tree was terminated,
-quarantining the slot on any owned or unverified survivor. Survivor
-verification runs even after the whole-case deadline, with one fresh bounded
-allowance of the cleanup budget so a delayed cleanup cannot skip the scan. See
-[design §11](gallus-design.md#11-budgets-failures-and-artefacts).
+handle is resolved once at registration and reused for the matching decrement
+on drop, so registration and drop reach the same recorder even on different
+threads and a recorder installed later cannot observe an unmatched decrement.
+The gauge is updated by +1 and -1 on the same registration and drop paths that
+own each adapter's `Outstanding` count under the lock `drain` waits on, so
+every adapter contributes to one aggregate without a separate process-wide
+static counter. The metrics tests run their scenarios in isolated child test
+processes so the global debugging recorder is safe under both nextest and the
+`cargo test` fallback. The Python pool logs `operation`, `outstanding_runs`, and
+`elapsed_ms` while waiting for outstanding cases on close or drop, raising
+completion to info when runs were outstanding, and logs closed-pool check
+rejections with `operation = "check"` and `category = "pool_closed"`. An
+interrupted Python check logs `elapsed_ms` from before dispatch to the
+interrupt and `cancellation_return_ms` for the request to return. Pending
+expiry is reported by the caller outside the run-state lock with the caller's
+measured elapsed wait; if completion wins the race, the final result is
+returned without an expiry event. The library uses only the tracing and metrics
+facades and installs neither a subscriber nor a recorder. The process runner
+bounds every phase by one absolute deadline. A subprocess is waited for until
+the budget less a reserved teardown, and the reap and the post-exit drain are
+both capped by the same deadline, so a `close` that times out returns inside
+the whole-case budget rather than adding its own graces on top. A killed child
+keeps a small drain floor so a timeout is still reported as a timeout. Cleanup
+after a cancellation caps the graceful close at one second
+(`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when the
+cancellation was already requested; a cancellation that arrives while the close
+is running still stops it promptly. A close that reaches that capped deadline
+is not recorded as a cleanup failure: the survivor scan decides whether the
+tree was terminated, quarantining the slot on any owned or unverified survivor.
+Survivor verification runs even after the whole-case deadline, with one fresh
+bounded allowance of the cleanup budget so a delayed cleanup cannot skip the
+scan. See [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one

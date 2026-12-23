@@ -1,9 +1,10 @@
 //! Metrics-recording tests for the browser adapter.
 //!
-//! `metrics::Key` names alone prove only that a metric was registered. This
-//! test inspects the recorded values through a global debugging recorder, and
-//! accounts for `metrics-util` snapshots draining counters, histograms and
-//! gauges while keeping their keys registered.
+//! `metrics::Key` names alone prove only that a metric was registered. These
+//! tests inspect recorded values through a debugging recorder and run each
+//! scenario in an isolated child test process so the global recorder is never
+//! shared with parallel tests or another scenario. Snapshots drain counters,
+//! histograms and gauges while keeping their keys registered.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -11,15 +12,7 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use tempfile::TempDir;
 
 use super::{
-    cancel_support::{
-        Gate,
-        GatedRunner,
-        READINESS,
-        gated_adapter,
-        measure_on,
-        owned_request,
-        short_config,
-    },
+    cancel_support::{Gate, GatedRunner, READINESS, gated_adapter, owned_request, short_config},
     directory_tests::FakeDirectoryOps,
     fake::{FakeRunner, Mode},
     fixture::measure,
@@ -32,7 +25,7 @@ use crate::{
         AgentBrowserConfig,
         CaseRun,
         Support,
-        admission::{Admission, OpenAdmission, SharedAdmission},
+        admission::OpenAdmission,
         fs::DirectoryOps,
         process::ProcessRunner,
         trace::SystemClock,
@@ -42,7 +35,7 @@ use crate::{
 
 /// Raw recorded value associated with one metric key.
 #[derive(Debug, Clone, PartialEq)]
-enum RecordedValue {
+pub(super) enum RecordedValue {
     Counter(u64),
     Gauge(f64),
     Histogram(Vec<f64>),
@@ -53,10 +46,10 @@ const PENDING_ELAPSED_MS: u32 = 4321;
 
 /// Returns the values recorded for each metric name since the previous snapshot.
 ///
-/// `metrics-util` drains counters to zero and clears histograms on snapshot,
-/// so each returned value belongs to this case alone; registered keys with no
-/// recorded data are absent from the map.
-fn snapshot_values(snapshotter: &Snapshotter) -> BTreeMap<String, RecordedValue> {
+/// `metrics-util` drains counters to zero and clears histograms and gauges on
+/// snapshot, so each returned value belongs to the interval since the previous
+/// snapshot; registered keys with no recorded data are absent from the map.
+pub(super) fn snapshot_values(snapshotter: &Snapshotter) -> BTreeMap<String, RecordedValue> {
     let mut values = BTreeMap::new();
     for (key, _, _, metric) in snapshotter.snapshot().into_vec() {
         let recorded = match metric {
@@ -139,17 +132,6 @@ fn assert_histogram_sample(samples: &BTreeMap<String, RecordedValue>, name: &str
     );
 }
 
-/// Asserts that one named gauge currently holds `expected`.
-fn assert_gauge_value(samples: &BTreeMap<String, RecordedValue>, name: &str, expected: f64) {
-    assert!(
-        matches!(
-            samples.get(name),
-            Some(RecordedValue::Gauge(value)) if value.total_cmp(&expected).is_eq()
-        ),
-        "the gauge {name} must equal {expected}: {samples:?}"
-    );
-}
-
 /// Asserts that a pre-lease cancellation records its terminal outcome.
 fn assert_early_cancellation_is_counted(snapshotter: &Snapshotter, adapter: AgentBrowserAdapter) {
     let cancelled_token = CancellationToken::new();
@@ -223,93 +205,11 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
     );
 }
 
-/// Asserts the gauge returns to zero after the only outstanding supervisor
-/// drains, without an intermediate snapshot resetting the debugging gauge.
-fn assert_gauge_returns_to_zero_after_drain(snapshotter: &Snapshotter) {
-    let root = TempDir::new().expect("the drain scratch root should exist");
-    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let (gate, reached, release) = Gate::new(READINESS);
-    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner { inner, gate });
-    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
-    let drain_guard = adapter.drain_guard();
-    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
-    reached
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the drain readiness stage must be reached");
-    drop(release);
-    let finished = run.wait_completed_result();
-    assert_eq!(
-        finished.status(),
-        CaseStatus::Passed,
-        "the drain sample must pass after its gate is released: {finished:?}"
-    );
-    drain_guard.drain();
-    let after_drain = snapshot_values(snapshotter);
-    assert_gauge_value(
-        &after_drain,
-        "gallus.browser.case.outstanding_supervisors",
-        0.0,
-    );
-}
-
-/// Asserts the gauge aggregates supervisors across adapters: after the rejected
-/// adapter finishes, the held adapter keeps the gauge non-zero.
-fn assert_gauge_aggregates_across_adapters(snapshotter: &Snapshotter) {
-    let root = TempDir::new().expect("the shared scratch root should exist");
-    let admission = Arc::new(SharedAdmission::default());
-    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let (gate, reached, release) = Gate::new(READINESS);
-    let held_runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner { inner, gate });
-    let held = gated_adapter(
-        held_runner,
-        Arc::clone(&admission) as Arc<dyn Admission>,
-        short_config(&root),
-    );
-    let rejected_runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let rejected = gated_adapter(
-        rejected_runner as Arc<dyn ProcessRunner>,
-        Arc::clone(&admission) as Arc<dyn Admission>,
-        short_config(&root),
-    );
-    let drain_guard = held.drain_guard();
-    let held_run = CaseRun::start(held.clone(), owned_request(), CancellationToken::new());
-    reached
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the held readiness stage must be reached");
-    let rejected_result = measure_on(&rejected);
-    assert_eq!(
-        rejected_result.reason().name(),
-        "busy",
-        "a second adapter must be rejected while the first holds admission: {rejected_result:?}"
-    );
-    // Drain only the rejected adapter so its registration drop is observed;
-    // the held adapter must keep the aggregate gauge non-zero.
-    rejected.drain();
-    let while_held = snapshot_values(snapshotter);
-    assert_gauge_value(
-        &while_held,
-        "gallus.browser.case.outstanding_supervisors",
-        1.0,
-    );
-    drop(release);
-    let finished = held_run.wait_completed_result();
-    assert_eq!(
-        finished.status(),
-        CaseStatus::Passed,
-        "the held case must pass after its gate is released: {finished:?}"
-    );
-    drain_guard.drain();
-}
-
 /// A passing case records non-zero counter and histogram samples on every
 /// expected metric, and cancellation paths record their own bounded signals.
-#[test]
-fn the_adapter_records_nonzero_metric_values() {
+fn metric_values_scenario() {
     let debugging = DebuggingRecorder::new();
     let snapshotter = debugging.snapshotter();
-    // Install a global recorder: the supervisor runs metrics on its own thread,
-    // and a thread-local recorder would miss them. Nextest isolates this test
-    // in its own process, so the snapshot sees only this case's samples.
     debugging
         .install()
         .expect("no other test installs a global metrics recorder");
@@ -337,6 +237,38 @@ fn the_adapter_records_nonzero_metric_values() {
     assert_early_cancellation_is_counted(&snapshotter, adapter);
     let _before_pending = snapshot_values(&snapshotter);
     assert_pending_and_cancellation_are_counted(&snapshotter);
-    assert_gauge_returns_to_zero_after_drain(&snapshotter);
-    assert_gauge_aggregates_across_adapters(&snapshotter);
 }
+
+/// Runs each ignored scenario test in an isolated child test process.
+///
+/// Cargo's `cargo test` fallback runs tests in parallel inside one process and
+/// does not provide nextest's process-per-test isolation. Each scenario runs
+/// its ignored child test in a fresh process so it owns the global debugging
+/// recorder exclusively.
+pub(super) fn run_isolated_children(test_paths: &[&str]) {
+    let executable = std::env::current_exe().expect("the current test executable should resolve");
+    for test_path in test_paths {
+        let output = std::process::Command::new(&executable)
+            .arg("--ignored")
+            .arg("--exact")
+            .arg(test_path)
+            .arg("--nocapture")
+            .output()
+            .expect("the isolated test child should start");
+        assert!(
+            output.status.success(),
+            "isolated scenario {test_path} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn the_adapter_records_nonzero_metric_values() {
+    run_isolated_children(&["agent_browser::width_driver::metrics::metric_values_isolated_child"]);
+}
+
+#[test]
+#[ignore = "isolated child scenario for the_adapter_records_nonzero_metric_values"]
+fn metric_values_isolated_child() { metric_values_scenario(); }
