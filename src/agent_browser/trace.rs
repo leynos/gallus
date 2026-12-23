@@ -27,6 +27,56 @@ pub(super) fn duration_millis_f64(duration: Duration) -> f64 {
     f64::from(u32::try_from(duration_millis(duration)).unwrap_or(u32::MAX))
 }
 
+pub(super) fn record_pending_expiry(adapter_id: u64, generation: u64, elapsed: Duration) {
+    metrics::counter!(
+        "gallus.browser.case.pending_expired",
+        "category" => "cleanup_pending"
+    )
+    .increment(1);
+    metrics::histogram!("gallus.browser.case.pending_wait_ms").record(duration_millis_f64(elapsed));
+    tracing::warn!(
+        adapter_id,
+        generation,
+        category = "cleanup_pending",
+        elapsed_ms = duration_millis(elapsed),
+        "browser case wait expired while cleanup remained pending"
+    );
+}
+
+pub(super) fn record_cancellation_request(adapter_id: u64, generation: u64) {
+    metrics::counter!("gallus.browser.case.cancellation_requests").increment(1);
+    tracing::info!(
+        adapter_id,
+        generation,
+        category = "cancelled",
+        "browser case cancellation requested"
+    );
+}
+
+pub(super) fn record_stage_cancellation(adapter_id: u64, generation: u64, phase: &'static str) {
+    tracing::info!(
+        adapter_id,
+        generation,
+        phase,
+        category = "cancelled",
+        "browser batch observed cancellation before start"
+    );
+}
+
+pub(super) fn record_spawn_failure(adapter_id: u64) {
+    metrics::counter!(
+        "gallus.browser.case.start_failures",
+        "category" => "spawn"
+    )
+    .increment(1);
+    tracing::error!(
+        adapter_id,
+        generation = 0,
+        category = "spawn",
+        "cannot start the case supervisor"
+    );
+}
+
 pub(super) const fn outcome_category(outcome: &MeasurementOutcome) -> &'static str {
     match (&outcome.failure, &outcome.cleanup, &outcome.measurement) {
         (Some(failure), ..) => failure_category(failure),

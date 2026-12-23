@@ -97,6 +97,7 @@ if was_cancelled:
 
 WRAPPER_LOG_NAME = "wrapper.log"
 CLOSE_STARTED_NAME = "close.started"
+CLOSE_GATE_NAME = "close.gate"
 
 
 def wrapper_log(root: Path) -> Path:
@@ -131,8 +132,26 @@ def close_started_path(root: Path) -> Path:
     return root / CLOSE_STARTED_NAME
 
 
+def close_gate_path(root: Path) -> Path:
+    """Returns the release file that lets a gated close proceed.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path whose creation releases a gated close invocation.
+    """
+    return root / CLOSE_GATE_NAME
+
+
 def readiness_wrapper(
-    root: Path, real_agent_browser: str, close_delay: float = 0.0
+    root: Path,
+    real_agent_browser: str,
+    close_gate: Path | None = None,
 ) -> tuple[Path, Path, Path]:
     """Writes a wrapper that blocks the first readiness wait positively.
 
@@ -143,8 +162,10 @@ def readiness_wrapper(
     descendant publishes its own PID only after `setsid` and the TERM trap are
     in place, and the marker is published atomically last, so its appearance
     proves both the readiness wait is in flight and the owned survivor exists.
-    A `close` invocation optionally sleeps for `close_delay` seconds before it
-    is forwarded, so tests can observe that cleanup has not completed yet.
+    A `close` invocation optionally waits for `close_gate` to appear, then ends
+    without forwarding because the gated tests intercept the readiness wait and
+    open no real CLI session. This holds cleanup unfinished while staying inside
+    the cancellation cap, proving that close, context exit, and drop wait for it.
 
     Parameters
     ----------
@@ -152,8 +173,8 @@ def readiness_wrapper(
         Directory that receives the wrapper script and handoff files.
     real_agent_browser : str
         Path to the pinned agent-browser executable to forward to.
-    close_delay : float
-        Seconds a `close` invocation sleeps before forwarding.
+    close_gate : Path | None
+        When present, the close waits for this file before forwarding.
 
     Returns
     -------
@@ -165,6 +186,7 @@ def readiness_wrapper(
     survivor = root / "readiness.survivor"
     log_path = wrapper_log(root)
     close_started = close_started_path(root)
+    close_gate_value = "" if close_gate is None else str(close_gate)
     script = root / "readiness-wrapper"
     script.write_text(
         f"""#!/usr/bin/env python3
@@ -173,13 +195,14 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 REAL = {real_agent_browser!r}
 MARKER = {str(marker)!r}
 SURVIVOR = {str(survivor)!r}
 LOG = {str(log_path)!r}
 CLOSE_STARTED = {str(close_started)!r}
-CLOSE_DELAY = {close_delay!r}
+CLOSE_GATE = {close_gate_value!r}
 
 def log(message):
     with open(LOG, "a", encoding="utf-8") as handle:
@@ -195,13 +218,22 @@ if "close" in args:
     with open(marker_tmp, "w", encoding="utf-8") as handle:
         handle.write("%.6f" % started_at)
     os.replace(marker_tmp, CLOSE_STARTED)
-    if CLOSE_DELAY > 0:
-        time.sleep(CLOSE_DELAY)
-    completed = subprocess.run([REAL, *args])
+    if CLOSE_GATE:
+        gate = Path(CLOSE_GATE)
+        gate_deadline = time.monotonic() + 30.0
+        while not gate.exists() and time.monotonic() < gate_deadline:
+            time.sleep(0.005)
+        # Gated tests intercept the readiness wait, so no real CLI session was
+        # opened. Finishing here keeps this close inside the cancellation cap,
+        # which bounds the whole wrapper invocation.
+        completed_code = 0
+    else:
+        completed = subprocess.run([REAL, *args])
+        completed_code = completed.returncode
     log("CLOSE_END %.6f" % time.monotonic())
-    root = os.path.dirname(os.getcwd())
-    log("ROOT_AFTER_CLOSE=" + ("1" if os.path.isdir(root) else "0"))
-    sys.exit(completed.returncode)
+    root = Path.cwd().parent
+    log("ROOT_AFTER_CLOSE=" + ("1" if root.is_dir() else "0"))
+    sys.exit(completed_code)
 commands = []
 if data:
     try:

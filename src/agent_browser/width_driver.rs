@@ -7,6 +7,8 @@
 
 #[path = "width_driver_cancel.rs"]
 mod cancel;
+#[path = "width_driver_cancel_close.rs"]
+mod cancel_close;
 #[path = "width_driver_cancel_ownership.rs"]
 mod cancel_ownership;
 #[path = "width_driver_cancel_probe.rs"]
@@ -35,6 +37,8 @@ mod live_cancel;
 mod live_cli;
 #[path = "width_driver_metrics.rs"]
 mod metrics;
+#[path = "width_driver_observability.rs"]
+mod observability;
 #[path = "width_driver_ownership.rs"]
 mod ownership_tests;
 #[path = "width_driver_process_cancel.rs"]

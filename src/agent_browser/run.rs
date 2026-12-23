@@ -23,12 +23,20 @@
 //! ```
 
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard},
-    thread,
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+        MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use super::{AgentBrowserAdapter, rows};
+use super::{
+    AgentBrowserAdapter,
+    trace::{record_cancellation_request, record_pending_expiry},
+};
 use crate::case::{
     BatchOutcome,
     CancellationToken,
@@ -41,6 +49,8 @@ use crate::case::{
     outcome_case,
 };
 
+#[path = "run_start.rs"]
+mod start;
 #[path = "run_supervisor.rs"]
 mod supervisor;
 
@@ -68,6 +78,8 @@ pub struct CaseRun {
 
 struct RunShared {
     request: OwnedCaseRequest,
+    adapter_id: u64,
+    generation: AtomicU64,
     state: Mutex<RunState>,
     completion: Condvar,
     cancellation: CancellationToken,
@@ -93,58 +105,38 @@ impl CaseRun {
         request: OwnedCaseRequest,
         cancellation: CancellationToken,
     ) -> Self {
-        let shared = Arc::new(RunShared {
-            request,
-            state: Mutex::new(RunState::default()),
-            completion: Condvar::new(),
-            cancellation,
-            case_budget: adapter.config.case_budget,
-        });
-        let run = Self {
-            shared: Arc::clone(&shared),
-        };
-        let supervisor_run = run.clone();
-        // The registration is owned by the spawned closure, so a panic or a
-        // failed thread spawn still decrements the outstanding count and lets
-        // `drain` return.
-        let registration = adapter.register_supervisor();
-        // The supervisor runs on a new thread, which does not inherit tracing
-        // context, so capture the caller's current span to keep its events
-        // attributable to the case's caller.
-        let caller_span = tracing::Span::current();
-        let spawned = thread::Builder::new()
-            .name("gallus-width-case".to_owned())
-            .spawn(move || {
-                let _span = caller_span.enter();
-                // Measurement panics are handled inside `supervise` so the
-                // lease is still cleaned up; this outer guard only keeps a
-                // terminal outcome for an unexpected panic elsewhere.
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    supervisor::supervise(&adapter, &supervisor_run)
-                }))
-                .unwrap_or_else(|_| {
-                    rows::failure_outcome(MeasurementFailure::Transport(
-                        "the case supervisor panicked".to_owned(),
-                    ))
-                });
-                supervisor_run.finish(outcome);
-                drop(registration);
-            });
-        if let Err(error) = spawned {
-            // The guard moved into the closure and is dropped with the failed
-            // spawn attempt, so a failed start cannot hold `drain` open.
-            run.finish(rows::failure_outcome(MeasurementFailure::Transport(
-                format!("cannot start the case supervisor: {error}"),
-            )));
-        }
-        run
+        start::start(adapter, request, cancellation)
     }
 
     /// Requests cancellation of this case.
     ///
     /// Cancellation affects only this invocation. Cleanup continues after the
     /// request and releases ownership only once verified.
-    pub fn cancel(&self) { self.shared.cancellation.cancel(); }
+    pub fn cancel(&self) {
+        self.shared.cancellation.cancel();
+        record_cancellation_request(self.shared.adapter_id, self.generation_value());
+    }
+
+    /// Returns the adapter identity that owns this case run.
+    ///
+    /// # Returns
+    ///
+    /// The adapter's process-wide identity, stable for every clone of the run.
+    #[must_use]
+    pub fn adapter_id(&self) -> u64 { self.shared.adapter_id }
+
+    /// Returns the lease generation once the supervisor has acquired a lease.
+    ///
+    /// # Returns
+    ///
+    /// `Some(generation)` after lease acquisition, or `None` before it.
+    #[must_use]
+    pub fn generation(&self) -> Option<u64> {
+        let generation = self.generation_value();
+        (generation != 0).then_some(generation)
+    }
+
+    fn generation_value(&self) -> u64 { self.shared.generation.load(Ordering::Relaxed) }
 
     /// Reports whether cancellation has been requested.
     ///
@@ -210,7 +202,8 @@ impl CaseRun {
     /// The final outcome, or the best available partial result marked pending.
     #[must_use]
     pub fn wait_until(&self, budget: Duration) -> MeasurementOutcome {
-        let deadline = Instant::now().checked_add(budget);
+        let started = Instant::now();
+        let deadline = started.checked_add(budget);
         let mut state = lock_state(&self.shared);
         loop {
             if let Some(outcome) = state.outcome.clone() {
@@ -223,14 +216,20 @@ impl CaseRun {
                 continue;
             };
             if remaining.is_zero() {
+                self.emit_pending_expiry(started.elapsed());
                 return pending_outcome(&state.progress);
             }
             let (next, waited) = wait_for_state(&self.shared, state, remaining);
             state = next;
             if state.outcome.is_none() && waited.timed_out() {
+                self.emit_pending_expiry(started.elapsed());
                 return pending_outcome(&state.progress);
             }
         }
+    }
+
+    fn emit_pending_expiry(&self, elapsed: Duration) {
+        record_pending_expiry(self.shared.adapter_id, self.generation_value(), elapsed);
     }
 
     /// Waits for the supervisor to finish and returns the final outcome.
@@ -295,8 +294,13 @@ impl CaseRun {
     pub fn case_budget(&self) -> Duration { self.shared.case_budget }
 
     pub(crate) fn publish_evidence(&self, evidence: SessionEvidence) {
+        self.publish_generation(evidence.generation);
         let mut state = lock_state(&self.shared);
         state.progress.evidence = Some(evidence);
+    }
+
+    pub(super) fn publish_generation(&self, generation: u64) {
+        self.shared.generation.store(generation, Ordering::Relaxed);
     }
 
     pub(crate) fn update_batch(&self, batch: BatchOutcome) {

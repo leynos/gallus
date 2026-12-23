@@ -16,23 +16,36 @@ use crate::{
 pub(super) fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> MeasurementOutcome {
     let started = adapter.support.clock.now();
     if run.is_cancelled() {
-        return rows::failure_outcome(MeasurementFailure::Cancelled);
+        let outcome = rows::failure_outcome(MeasurementFailure::Cancelled);
+        adapter.record_outcome_metrics(&outcome, started);
+        return outcome;
     }
     let Some(admission) = adapter.support.admission.try_acquire() else {
-        return *adapter.busy_outcome();
+        let outcome = *adapter.busy_outcome();
+        adapter.record_outcome_metrics(&outcome, started);
+        return outcome;
     };
     let (mut slot, generation) = match adapter.open_case() {
         Ok(opened) => opened,
-        Err(outcome) => return *outcome,
+        Err(outcome) => {
+            adapter.record_outcome_metrics(&outcome, started);
+            return *outcome;
+        }
     };
+    run.publish_generation(generation);
     if run.is_cancelled() {
-        return rows::failure_outcome(MeasurementFailure::Cancelled);
+        let outcome = rows::failure_outcome(MeasurementFailure::Cancelled);
+        adapter.record_outcome_metrics(&outcome, started);
+        return outcome;
     }
     let span = tracing::info_span!("agent_browser.case", adapter_id = adapter.id, generation);
     let _case_span = span.enter();
     let lease = match adapter.acquire_lease(generation) {
         Ok(lease) => lease,
-        Err(outcome) => return *outcome,
+        Err(outcome) => {
+            adapter.record_outcome_metrics(&outcome, started);
+            return *outcome;
+        }
     };
     run.publish_evidence(lease.evidence(BatchOutcome::Unobserved));
     let request = run.shared.request.borrowed();

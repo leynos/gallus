@@ -6,9 +6,12 @@
 //! live in their own modules; this file owns the exported Python class and its
 //! resource-scope contract.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
+};
 
-use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
+use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig, CaseRun};
 use pyo3::{prelude::*, types::PyAny};
 
 use crate::{
@@ -105,11 +108,7 @@ impl BrowserViewPool {
         let runs = lock_state(&self.state).close();
         // Wait for the supervisors with the GIL released so their cleanup can
         // proceed without deadlocking any Python thread that needs the GIL.
-        py.detach(|| {
-            for run in &runs {
-                drop(run.wait_completed());
-            }
-        });
+        py.detach(|| wait_for_runs(runs, "close"));
         self.scratch
             .close(self.environment.as_ref())
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
@@ -171,10 +170,31 @@ impl Drop for BrowserViewPool {
         // Dropping the pool must not leave supervisors writing into a scratch
         // root that may be removed; wait for every outstanding run to finish
         // its verified cleanup without needing the GIL.
-        for run in lock_state(&self.state).drain() {
-            drop(run.wait_completed());
-        }
+        let runs = lock_state(&self.state).drain();
+        wait_for_runs(runs, "drop");
     }
+}
+
+/// Waits for every outstanding case supervisor, logging the bounded count and
+/// elapsed wait for the given lifecycle operation.
+fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str) {
+    let outstanding = runs.len();
+    let started = Instant::now();
+    tracing::debug!(
+        operation,
+        outstanding_runs = outstanding,
+        "waiting for outstanding browser cases"
+    );
+    for run in runs {
+        drop(run.wait_completed());
+    }
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::debug!(
+        operation,
+        outstanding_runs = outstanding,
+        elapsed_ms,
+        "finished waiting for outstanding browser cases"
+    );
 }
 
 fn lock_state(state: &Mutex<PoolState>) -> MutexGuard<'_, PoolState> {

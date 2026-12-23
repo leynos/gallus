@@ -104,17 +104,18 @@ pub struct ObservedObject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageSentinel(pub Option<String>);
 
-/// Whether the batch process completed and with what outcome.
+/// Whether the staged batch sequence completed and with what outcome.
 ///
-/// The adapter classifies its raw process exit status into this domain outcome
-/// at the port boundary; raw exit codes remain adapter telemetry.
+/// The adapter classifies the raw process exit status across its setup,
+/// readiness and probe invocations into this domain outcome at the port
+/// boundary; raw exit codes remain adapter telemetry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchOutcome {
-    /// The batch exited with a zero status.
+    /// Every stage exited with a zero status and the probe validated.
     Completed,
-    /// The batch exited with a non-zero status.
+    /// At least one stage exited with a non-zero status.
     Failed,
-    /// The batch did not report an exit status.
+    /// The sequence did not complete and no non-zero exit was observed.
     Unobserved,
 }
 

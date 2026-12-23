@@ -71,7 +71,15 @@ pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
     let budget = run.case_budget();
     loop {
         if let Err(signal) = py.check_signals() {
+            let adapter_id = run.adapter_id();
+            let generation = run.generation().unwrap_or(0);
             run.cancel();
+            tracing::info!(
+                adapter_id,
+                generation,
+                category = "cancelled",
+                "python width check interrupted; cancellation requested"
+            );
             return CheckOutcome::Interrupted {
                 signal,
                 report: run.cancellation_report(),

@@ -5,12 +5,13 @@
 //! accounts for `metrics-util` snapshots draining counters and histograms while
 //! keeping their keys registered.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use tempfile::TempDir;
 
 use super::{
+    cancel_support::{Gate, GatedRunner, READINESS, gated_adapter, owned_request, short_config},
     directory_tests::FakeDirectoryOps,
     fake::{FakeRunner, Mode},
     fixture::measure,
@@ -21,12 +22,14 @@ use crate::{
     agent_browser::{
         AgentBrowserAdapter,
         AgentBrowserConfig,
+        CaseRun,
         Support,
         admission::OpenAdmission,
         fs::DirectoryOps,
+        process::ProcessRunner,
         trace::SystemClock,
     },
-    case::CaseStatus,
+    case::{CancellationToken, CaseStatus},
 };
 
 /// Raw recorded value associated with one metric key.
@@ -56,20 +59,15 @@ fn snapshot_values(snapshotter: &Snapshotter) -> BTreeMap<String, RecordedValue>
     values
 }
 
-/// A passing case records non-zero counter and histogram samples on every
-/// expected metric.
-#[test]
-fn the_adapter_records_nonzero_metric_values() {
-    let debugging = DebuggingRecorder::new();
-    let snapshotter = debugging.snapshotter();
-    let root = TempDir::new().expect("the scratch root should exist");
+/// Builds the adapter used by the metrics sample.
+fn recording_adapter(root: &TempDir) -> AgentBrowserAdapter {
     let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
     let table = Arc::new(FakeProcessTable::new(Vec::new()));
     let config = AgentBrowserConfig::new(
         PathBuf::from("/usr/bin/agent-browser"),
         root.path().to_path_buf(),
     );
-    let adapter = AgentBrowserAdapter::with_support(
+    AgentBrowserAdapter::with_support(
         config,
         Support {
             runner,
@@ -78,13 +76,115 @@ fn the_adapter_records_nonzero_metric_values() {
             clock: Arc::new(SystemClock),
             admission: Arc::new(OpenAdmission),
         },
+    )
+}
+
+/// Asserts that each named metric recorded a non-zero value in either form.
+fn assert_nonzero(samples: &BTreeMap<String, RecordedValue>, expected: &[&str]) {
+    for name in expected {
+        assert!(
+            samples.get(*name).is_some_and(|value| match value {
+                RecordedValue::Counter(count) => *count >= 1,
+                RecordedValue::Histogram(count) => *count >= 1,
+            }),
+            "the adapter must record a non-zero value for {name}; samples={samples:?}"
+        );
+    }
+}
+
+/// Asserts that one named counter recorded at least one increment.
+fn assert_counter(samples: &BTreeMap<String, RecordedValue>, name: &str) {
+    assert!(
+        matches!(
+            samples.get(name),
+            Some(RecordedValue::Counter(count)) if *count >= 1
+        ),
+        "the adapter must increment the counter {name}: {samples:?}"
     );
+}
+
+/// Asserts that one named histogram recorded at least one sample.
+fn assert_histogram(samples: &BTreeMap<String, RecordedValue>, name: &str) {
+    assert!(
+        matches!(
+            samples.get(name),
+            Some(RecordedValue::Histogram(count)) if *count >= 1
+        ),
+        "the adapter must record the histogram {name}: {samples:?}"
+    );
+}
+
+/// Asserts that a pre-lease cancellation records its terminal outcome.
+fn assert_early_cancellation_is_counted(snapshotter: &Snapshotter, adapter: AgentBrowserAdapter) {
+    let cancelled_token = CancellationToken::new();
+    cancelled_token.cancel();
+    let early = CaseRun::start(adapter, owned_request(), cancelled_token);
+    let early_result = early.wait_completed_result();
+    assert_eq!(
+        early_result.reason().name(),
+        "cancelled",
+        "a pre-lease cancellation must report cancellation: {early_result:?}"
+    );
+    let samples = snapshot_values(snapshotter);
+    assert_counter(&samples, "gallus.browser.case.outcomes");
+}
+
+/// Asserts that pending expiry and cancellation requests record their metrics.
+fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
+    let gated_root = TempDir::new().expect("the gated scratch root should exist");
+    let gated_inner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (gate, reached, _release) = Gate::new(READINESS);
+    let gated_runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: gated_inner,
+        gate,
+    });
+    let pending_adapter = gated_adapter(
+        gated_runner,
+        Arc::new(OpenAdmission),
+        short_config(&gated_root),
+    );
+    let pending_run = CaseRun::start(pending_adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the readiness stage must be reached before the pending wait");
+    let pending = pending_run.wait_until_result(Duration::ZERO);
+    assert_eq!(
+        pending.reason().name(),
+        "cleanup",
+        "a pending wait must report cleanup as primary: {pending:?}"
+    );
+    pending_run.cancel();
+    let pending_result = pending_run.wait_completed_result();
+    assert_eq!(
+        pending_result.reason().name(),
+        "cancelled",
+        "the pending wait sample must finish after cancellation: {pending_result:?}"
+    );
+    let samples = snapshot_values(snapshotter);
+    assert_nonzero(
+        &samples,
+        &[
+            "gallus.browser.case.pending_expired",
+            "gallus.browser.case.pending_wait_ms",
+            "gallus.browser.case.cancellation_requests",
+        ],
+    );
+}
+
+/// A passing case records non-zero counter and histogram samples on every
+/// expected metric, and cancellation paths record their own bounded signals.
+#[test]
+fn the_adapter_records_nonzero_metric_values() {
+    let debugging = DebuggingRecorder::new();
+    let snapshotter = debugging.snapshotter();
     // Install a global recorder: the supervisor runs metrics on its own thread,
     // and a thread-local recorder would miss them. Nextest isolates this test
     // in its own process, so the snapshot sees only this case's samples.
     debugging
         .install()
         .expect("no other test installs a global metrics recorder");
+    let root = TempDir::new().expect("the scratch root should exist");
+    let adapter = recording_adapter(&root);
     let result = measure(&adapter);
     assert_eq!(
         result.status(),
@@ -92,32 +192,19 @@ fn the_adapter_records_nonzero_metric_values() {
         "the metrics sample must complete a passing case"
     );
     let samples = snapshot_values(&snapshotter);
-    for expected in [
-        "gallus.browser.case.outcomes",
-        "gallus.browser.case.duration_ms",
-        "gallus.browser.batch.duration_ms",
-        "gallus.browser.cleanup.duration_ms",
-    ] {
-        assert!(
-            samples.get(expected).is_some_and(|value| match value {
-                RecordedValue::Counter(count) => *count >= 1,
-                RecordedValue::Histogram(count) => *count >= 1,
-            }),
-            "the adapter must record a non-zero value for {expected}; samples={samples:?}"
-        );
-    }
-    assert!(
-        matches!(
-            samples.get("gallus.browser.case.outcomes"),
-            Some(RecordedValue::Counter(count)) if *count >= 1
-        ),
-        "the adapter must increment the case outcome counter: {samples:?}"
+    assert_nonzero(
+        &samples,
+        &[
+            "gallus.browser.case.outcomes",
+            "gallus.browser.case.duration_ms",
+            "gallus.browser.batch.duration_ms",
+            "gallus.browser.cleanup.duration_ms",
+        ],
     );
-    assert!(
-        matches!(
-            samples.get("gallus.browser.case.duration_ms"),
-            Some(RecordedValue::Histogram(count)) if *count >= 1
-        ),
-        "the adapter must record the case duration histogram: {samples:?}"
-    );
+    assert_counter(&samples, "gallus.browser.case.outcomes");
+    assert_histogram(&samples, "gallus.browser.case.duration_ms");
+    let _before_early = snapshot_values(&snapshotter);
+    assert_early_cancellation_is_counted(&snapshotter, adapter);
+    let _before_pending = snapshot_values(&snapshotter);
+    assert_pending_and_cancellation_are_counted(&snapshotter);
 }

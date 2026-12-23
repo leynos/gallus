@@ -22,6 +22,8 @@ import pytest
 from conftest import AGENT_BROWSER, CHROME, SOURCE
 from gallus import BrowserViewPool, Contract, RunError, Scenario, Viewport
 from interrupt_support import (
+    close_gate_path,
+    close_started_path,
     hanging_server,
     kill_pid,
     readiness_wrapper,
@@ -66,6 +68,8 @@ with pool:
         evidence = report.evidence if report is not None else None
         session = (evidence or {{}}).get("session")
         print("SESSION=" + (session or ""), flush=True)
+    with open(os.environ["GALLUS_LIFECYCLE_ENTER"], "w", encoding="utf-8") as handle:
+        handle.write("close")
 print("CLOSED_AT=%.6f" % time.monotonic(), flush=True)
 print("ROOT_AFTER=" + ("1" if os.path.isdir(root) else "0"), flush=True)
 """
@@ -105,6 +109,8 @@ except gallus.RunCancelled as error:
     session = (evidence or {{}}).get("session")
     print("SESSION=" + (session or ""), flush=True)
 print("BEFORE_DROP", flush=True)
+with open(os.environ["GALLUS_LIFECYCLE_ENTER"], "w", encoding="utf-8") as handle:
+    handle.write("drop")
 del pool
 print("DROPPED_AT=%.6f" % time.monotonic(), flush=True)
 case_dirs = (
@@ -119,6 +125,7 @@ shutil.rmtree(root, ignore_errors=True)
 
 
 def _line(stdout: str, prefix: str) -> str | None:
+    """Return the first child output line beginning with ``prefix``."""
     for line in stdout.splitlines():
         if line.startswith(prefix):
             return line[len(prefix) :]
@@ -126,12 +133,14 @@ def _line(stdout: str, prefix: str) -> str | None:
 
 
 def _number(stdout: str, prefix: str) -> float:
+    """Parse the numeric child output line beginning with ``prefix``."""
     value = _line(stdout, prefix)
     assert value is not None, f"the child never printed {prefix}: {stdout!r}"
     return float(value)
 
 
 def _log_number(log_text: str, prefix: str) -> float:
+    """Parse a numeric timestamp recorded after ``prefix`` in the wrapper log."""
     for line in log_text.splitlines():
         if line.startswith(prefix):
             return float(line[len(prefix) :].strip())
@@ -139,12 +148,15 @@ def _log_number(log_text: str, prefix: str) -> float:
 
 
 def _interrupt(
-    tmp_path: Path, child_source: str, close_delay: float = 0.0
+    tmp_path: Path, child_source: str, hold_close: bool = False
 ) -> tuple[str, str, str, float, str]:
+    """Run a child, SIGINT it during readiness, and report its cleanup evidence."""
     child = tmp_path / "lifecycle_child.py"
     child.write_text(child_source.format(source=SOURCE), encoding="utf-8")
+    gate = close_gate_path(tmp_path) if hold_close else None
+    enter_marker = tmp_path / "child.enter"
     wrapper, marker, survivor_file = readiness_wrapper(
-        tmp_path, AGENT_BROWSER, close_delay=close_delay
+        tmp_path, AGENT_BROWSER, close_gate=gate
     )
     requested = threading.Event()
     server, url = hanging_server(requested)
@@ -152,6 +164,8 @@ def _interrupt(
     thread.start()
     environment = os.environ.copy()
     environment["GALLUS_AGENT_BROWSER"] = str(wrapper)
+    if gate is not None:
+        environment["GALLUS_LIFECYCLE_ENTER"] = str(enter_marker)
     process = subprocess.Popen(
         [sys.executable, str(child), url, "[data-test-never]"],
         stdout=subprocess.PIPE,
@@ -170,11 +184,29 @@ def _interrupt(
         survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
+        if gate is not None:
+            assert wait_for_path(close_started_path(tmp_path), 90), (
+                "the gated close must run before the test releases it"
+            )
+            assert wait_for_path(enter_marker, 90), (
+                "the child must reach its close or drop call before the gate releases"
+            )
+            try:
+                process.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                raise AssertionError(
+                    "context exit or drop must not return while close cleanup is held"
+                )
+            gate.write_text("release", encoding="utf-8")
         stdout, stderr = process.communicate(timeout=90)
         session = _line(stdout, "SESSION=") or ""
         survivors = surviving_processes(session) if session else ""
         log_text = wrapper_log(tmp_path).read_text(encoding="utf-8")
     finally:
+        if gate is not None and not gate.exists():
+            gate.write_text("release", encoding="utf-8")
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
@@ -190,6 +222,7 @@ def _interrupt(
 
 
 def _check_after_close(pool: BrowserViewPool) -> None:
+    """Assert that a closed pool rejects another check without creating state."""
     contract = Contract.from_galen(SOURCE)
     scenario = Scenario(
         url="http://127.0.0.1:1/never.html",
@@ -247,11 +280,10 @@ def test_close_waits_for_verified_cleanup_before_removing_scratch(
     tmp_path: Path,
 ) -> None:
     """Context exit returns only after verified cleanup removed the root."""
-    # Keep the delay well inside the cancelled-close wait budget, which is
-    # half of the one-second close grace, so the wrapper can forward the real
-    # close before the process runner terminates it.
+    # The gated close holds supervisor cleanup until the test releases it, so
+    # context exit must still be waiting and the owned root must remain.
     stdout, stderr, survivors, signalled_at, log_text = _interrupt(
-        tmp_path, CLOSE_CHILD, close_delay=0.05
+        tmp_path, CLOSE_CHILD, hold_close=True
     )
     assert _line(stdout, "CANCELLED_TYPE=") == "RunCancelled", (
         f"the interrupted case must raise RunCancelled: {stdout!r} {stderr!r}"
@@ -289,7 +321,7 @@ def test_close_waits_for_verified_cleanup_before_removing_scratch(
 def test_drop_waits_for_an_outstanding_supervisor(tmp_path: Path) -> None:
     """Dropping a pool with an outstanding run waits for its cleanup."""
     stdout, stderr, survivors, signalled_at, log_text = _interrupt(
-        tmp_path, DROP_CHILD, close_delay=0.05
+        tmp_path, DROP_CHILD, hold_close=True
     )
     assert _line(stdout, "CANCELLED_TYPE=") == "RunCancelled", (
         f"the interrupted case must raise RunCancelled: {stdout!r} {stderr!r}"

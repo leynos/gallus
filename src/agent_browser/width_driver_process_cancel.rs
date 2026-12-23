@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::live::{is_alive, recorded};
+use super::live::{is_alive, recorded, settles_within};
 use crate::{
     agent_browser::{
         process::{ProcessRunner, ProcessSpec, SystemRunner},
@@ -74,14 +74,12 @@ fn wait_until_sleeping(pid: u32) {
 /// Waits until a command is gone from `/proc`, bounded so a leaked process
 /// still fails the teardown assertion.
 fn settle_dead(pid: u32, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while is_alive(pid) {
-        assert!(
-            Instant::now() < deadline,
-            "{what} must be terminated; pid {pid} is still alive"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let settled = settles_within(Duration::from_secs(3), || is_alive(pid).map(|alive| !alive))
+        .expect("the process liveness must be inspectable");
+    assert!(
+        settled,
+        "{what} must be terminated; pid {pid} is still alive"
+    );
 }
 
 /// Builds a cancellable shell spec with a bounded deadline.
@@ -165,7 +163,8 @@ fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
         let descendant_pid = wait_for_recorded(&root_path, "descendant.pid");
         settle_dead(direct_pid, "the direct child");
         assert!(
-            is_alive(descendant_pid),
+            is_alive(descendant_pid)
+                .expect("the lingering descendant liveness must be inspectable"),
             "the lingering descendant must still hold the output pipes before cancellation (pid \
              {descendant_pid})"
         );

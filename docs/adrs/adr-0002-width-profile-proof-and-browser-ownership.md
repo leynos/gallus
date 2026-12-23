@@ -102,13 +102,15 @@ supervisor, which keeps admission and the slot until the close, verified
 survivor scan and removals finish. A deadline expiry returns a pending-cleanup
 failure while the supervisor retains ownership; a later failed verification
 quarantines the adapter. After a cancellation the graceful `close` gets at most
-a one-second cap so the verification and removal steps retain their allowance.
-Recursive directory removal and synchronous termination commands still have no
-interruptible form and remain the accepted residual: cleanup already started
-can finish after the 30-second budget. The SteppingClock contract changes
-accordingly - once the deadline has passed, verified survivor inspection still
-runs with one fresh bounded cleanup allowance instead of being skipped. The
-original decisions remain accepted.
+a one-second cap so the verification and removal steps retain their allowance;
+stopping at that cap is not a close failure, and verified survivor inspection
+decides whether termination was confirmed. Recursive directory removal and
+synchronous termination commands still have no interruptible form and remain
+the accepted residual: cleanup already started can finish after the 30-second
+budget. The `SteppingClock` contract changes accordingly - once the deadline
+has passed, verified survivor inspection still runs with one fresh bounded
+cleanup allowance instead of being skipped. The original decisions remain
+accepted.
 
 ## Consequences
 

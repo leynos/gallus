@@ -73,7 +73,10 @@ fn cancelling_a_blocked_readiness_wait_returns_promptly_and_cleans_up() {
         "the partial report must carry the real session: {evidence:?}"
     );
     assert!(
-        settles_within(Duration::from_secs(5), || !is_alive(readiness_pid)),
+        settles_within(Duration::from_secs(5), || {
+            is_alive(readiness_pid).map(|alive| !alive)
+        })
+        .expect("the readiness process liveness must be inspectable"),
         "the cancelled readiness process must be terminated (pid {readiness_pid})"
     );
     let finished = run.wait_completed_result();
@@ -83,7 +86,10 @@ fn cancelling_a_blocked_readiness_wait_returns_promptly_and_cleans_up() {
         "verified cleanup must keep the cancellation reason: {finished:?}"
     );
     assert!(
-        settles_within(Duration::from_secs(5), || !is_alive(survivor_pid)),
+        settles_within(Duration::from_secs(5), || {
+            is_alive(survivor_pid).map(|alive| !alive)
+        })
+        .expect("the owned survivor liveness must be inspectable"),
         "the owned survivor must be terminated during cleanup (pid {survivor_pid})"
     );
     let clean = CaseRun::start(adapter, owned_request(), CancellationToken::new());

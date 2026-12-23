@@ -83,42 +83,52 @@ impl Drop for KillGuard {
     fn drop(&mut self) { drop(termination::signal("-KILL", self.0)); }
 }
 
-pub(super) fn is_alive(pid: u32) -> bool {
-    let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
-        return false;
+pub(super) fn is_alive(pid: u32) -> Result<bool, String> {
+    let proc_dir = Dir::open_ambient_dir("/proc", ambient_authority())
+        .map_err(|error| format!("cannot open /proc: {error}"))?;
+    let directory = match proc_dir.open_dir(pid.to_string()) {
+        Ok(directory) => directory,
+        Err(error) if termination::is_gone(&error) => return Ok(false),
+        Err(error) => return Err(format!("cannot inspect process {pid}: {error}")),
     };
-    let Ok(directory) = proc_dir.open_dir(pid.to_string()) else {
-        return false;
+    let stat = match directory.read("stat") {
+        Ok(stat) => stat,
+        Err(error) if termination::is_gone(&error) => return Ok(false),
+        Err(error) => return Err(format!("cannot read process {pid} stat: {error}")),
     };
-    let Ok(stat) = directory.read("stat") else {
-        return false;
-    };
-    let Ok(text) = String::from_utf8(stat) else {
-        return false;
-    };
+    let text = String::from_utf8(stat)
+        .map_err(|error| format!("process {pid} stat is not UTF-8: {error}"))?;
     // `/proc/<pid>/stat` puts the state after the parenthesised command name,
     // which may itself contain spaces or parentheses. A zombie or dead entry
     // remains visible in `/proc` until reaped but no longer runs code, so tests
-    // waiting for termination must treat it as dead.
+    // waiting for termination must treat it as dead. Malformed stat content is
+    // kept conservative as alive rather than mistaken for termination.
     let Some(tail) = text
         .rfind(')')
         .and_then(|end| text.get(end.saturating_add(1)..))
     else {
-        return true;
+        return Ok(true);
     };
-    !matches!(tail.split_whitespace().next(), Some("Z" | "X" | "x"))
+    let state = tail.split_whitespace().next();
+    Ok(!matches!(state, Some("Z" | "X" | "x")))
 }
 
-/// Polls `predicate` for up to `limit`, so a signal's effect is not raced.
-pub(super) fn settles_within(limit: Duration, predicate: impl Fn() -> bool) -> bool {
+/// Polls a fallible `predicate` for up to `limit`, so a signal's effect is not
+/// raced and an inspection error is propagated instead of read as termination.
+pub(super) fn settles_within(
+    limit: Duration,
+    mut predicate: impl FnMut() -> Result<bool, String>,
+) -> Result<bool, String> {
     let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if predicate() {
-            return true;
+    loop {
+        if predicate()? {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    predicate()
 }
 
 pub(super) fn recorded(root: &Path, name: &str) -> Result<u32, String> {
@@ -209,7 +219,7 @@ fn a_namespaced_stranger_is_left_alive_and_quarantines_the_slot() {
         "the unverified survivor must quarantine the slot: {second:?}"
     );
     assert!(
-        is_alive(pid),
+        is_alive(pid).expect("the unrelated process liveness must be inspectable"),
         "the unrelated process must never be signalled (pid {pid})"
     );
 }
@@ -251,11 +261,14 @@ fn a_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         "the mixed case must return near its budget: took {elapsed:?}"
     );
     assert!(
-        settles_within(Duration::from_secs(5), || !is_alive(holder)),
+        settles_within(Duration::from_secs(5), || {
+            is_alive(holder).map(|alive| !alive)
+        })
+        .expect("the owned pipe holder liveness must be inspectable"),
         "the owned pipe holder must be terminated (pid {holder})"
     );
     assert!(
-        is_alive(stranger),
+        is_alive(stranger).expect("the namespaced stranger liveness must be inspectable"),
         "the namespaced stranger must be left alone (pid {stranger})"
     );
     let second = measure(&adapter);
@@ -294,7 +307,10 @@ fn a_timed_out_close_with_an_owned_survivor_stays_in_budget() {
          took {elapsed:?}"
     );
     assert!(
-        settles_within(Duration::from_secs(5), || !is_alive(survivor)),
+        settles_within(Duration::from_secs(5), || {
+            is_alive(survivor).map(|alive| !alive)
+        })
+        .expect("the owned survivor liveness must be inspectable"),
         "the owned TERM-ignoring survivor must be killed within the case (pid {survivor})"
     );
     let second = measure(&adapter);

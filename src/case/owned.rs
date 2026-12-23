@@ -13,6 +13,8 @@ use crate::contract::Contract;
 /// the Python and native boundaries clone the compiled contract and scenario
 /// into this value before dispatch.
 ///
+/// # Examples
+///
 /// ```rust
 /// use gallus::{
 ///     case::{CaseRequest, Dpr, OwnedCaseRequest, Scenario, Selector, Url, Viewport},

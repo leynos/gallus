@@ -882,16 +882,25 @@ installing a global subscriber or exporting data on the caller's behalf.
 The 1.1.2 browser adapter implements the tracing and metrics parts of that
 surface. Spans cover each case, staged batch, probe and cleanup, and bounded
 events record lease acquisition and failure, stage start and outcome, batch and
-cleanup outcome, busy rejection, quarantine entry and survivor-scan failures.
-Each event carries the adapter identity, the lease generation, a stable
-category and elapsed milliseconds; command arguments, page content and
-free-form error text stay out of the fields. Metrics are
-`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
-`gallus.browser.busy`, `gallus.browser.survivor_scan.failures`, and the
-`gallus.browser.{case,batch,cleanup}.duration_ms` histograms, labelled only by
-the bounded category or phase. The library installs neither a subscriber nor a
-metrics recorder. Caller-visible phase timing in the result remains with the
-fixed-case result and lifecycle contract in 1.2.2.
+cleanup outcome, busy rejection, quarantine entry, survivor-scan failures,
+cancellation requests, stage-boundary cancellations, pending wait expiry,
+capped close timeouts, and supervisor spawn failures. Cancellation and
+stage-boundary events carry the bounded `phase` when applicable and
+`category = "cancelled"`; pending expiry carries `category = "cleanup_pending"`
+and `elapsed_ms`; spawn failure carries `category = "spawn"`. Each event
+carries the adapter identity and lease generation where one exists; command
+arguments, page content and free-form error text stay out of the fields. Python
+pool close and drop wait events log `operation`, `outstanding_runs`, and
+`elapsed_ms` without case content. Metrics are `gallus.browser.case.outcomes`,
+`gallus.browser.quarantine`, `gallus.browser.busy`,
+`gallus.browser.survivor_scan.failures`, `gallus.browser.case.pending_expired`
+(category `cleanup_pending`), `gallus.browser.case.cancellation_requests`, and
+`gallus.browser.case.start_failures` (category `spawn`), plus the
+`gallus.browser.{case,batch,cleanup}.duration_ms` and
+`gallus.browser.case.pending_wait_ms` histograms, labelled only by the bounded
+category or phase. The library installs neither a subscriber nor a metrics
+recorder. Caller-visible phase timing in the result remains with the fixed-case
+result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 
@@ -1107,14 +1116,16 @@ capabilities remain proposals.
   within a five-second reserve; teardown already started can finish after the
   deadline. A cancellation already requested before cleanup starts caps the
   graceful close at one second without forwarding that cancelled token, while a
-  later cancellation still stops an in-flight close; survivor verification
-  still runs after the whole-case deadline with a fresh bounded allowance. A
-  bounded `measure` that returns with cleanup pending requires callers to run
-  `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
-  from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
-  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
-  scratch directory outlives the process. Cleanup failure quarantines the
-  adapter; there is no queue, retry, or warm reuse.
+  later cancellation still stops an in-flight close; stopping at that cap is
+  not itself a cleanup failure, and the survivor scan decides whether the tree
+  was terminated, quarantining the slot on any owned or unverified survivor.
+  Survivor verification still runs after the whole-case deadline with a fresh
+  bounded allowance. A bounded `measure` that returns with cleanup pending
+  requires callers to run `AgentBrowserAdapter::drain` before process exit, or
+  hold the `DrainGuard` from `AgentBrowserAdapter::drain_guard` across
+  unwinding assertions and call `DrainGuard::drain` before survivor inspection,
+  so no owned browser tree or scratch directory outlives the process. Cleanup
+  failure quarantines the adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the

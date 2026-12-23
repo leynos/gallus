@@ -177,6 +177,28 @@ means prose guides and ADRs excluding ExecPlans.
   `make spelling`, `make width-adapter` (7 passed), `make width-browser` (1
   passed), `make width-python` (23 passed), `make verify-width` (14 verified),
   Python crate tests (20 passed), and `make test-scripts` (54 passed).
+- [x] (2026-12-23 09:15Z) Local `coderabbit review --agent` findings and
+  hosted observability warnings addressed: a cancellation-capped close timeout
+  is now a non-failure whose survivor scan decides release or quarantine
+  (`CloseRequest::is_cancellation_capped`, with capped-close release,
+  owned-survivor quarantine, unverified-process quarantine and ordinary-timeout
+  quarantine tests); `BatchOutcome` documentation matches staged outcomes and
+  `early` publishes its partial batch before cleanup; live liveness inspection
+  is fallible through `is_alive`/`settles_within`; ADR backticks, the
+  `# Examples` heading, generated-wrapper `pathlib` use and private helper
+  docstrings are fixed; pending-expiry, cancellation, stage-boundary, spawn
+  failure, outcome and Python pool-wait observability are implemented with
+  traced and metrics tests. Python lifecycle tests now use a deterministic
+  close-gate and child enter-file handshake that holds cleanup while context
+  exit or drop starts, and fails if the child returns during the hold; the
+  gated wrapper skips the real CLI close because the readiness wait was
+  intercepted, keeping the handshake inside the runner's half-budget wait.
+  Validation on this tree: `make width-adapter` (7 passed), `make width-python`
+  (23 passed), `make width-browser` (1 passed), `make verify-width` (14
+  verified), plus `make check-fmt`, `make lint`, `make test` (327 passed, 17
+  skipped, 6 doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make markdownlint`, `make spelling`, `make test-scripts` (54 passed), and
+  Python crate tests (20 passed).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 
 ## Surprises & discoveries
@@ -198,9 +220,12 @@ means prose guides and ADRs excluding ExecPlans.
   child wait (`wait_budget = (budget / 2).max(budget - teardown)`), so a 1 s
   cancelled-close allowance gives the close wrapper a 0.5 s wait before the
   runner terminates it. Evidence: `src/agent_browser/process.rs`. Impact: the
-  lifecycle wrapper's artificial close delay must leave room for the real CLI
-  close inside that 0.5 s; the test uses 0.05 s, and an earlier 0.4 s delay
-  made the runner kill the wrapper before it could log `CLOSE_END`.
+  lifecycle wrapper's gate must leave room for wrapper startup and gate release
+  inside that 0.5 s, so the gated close skips the real CLI (the readiness wait
+  was intercepted and opened no real session) and logs `CLOSE_END` immediately
+  after the gate release. Tests also wait for a child enter-file before
+  checking that close or drop is still blocked, so child scheduling cannot
+  weaken mutation sensitivity.
 - Observation: the Python control code named in issue #25
   (`python/src/pool.rs`) moved into `python/src/cancellation.rs` during PR #18
   review; the scoped worker join is in `interrupted_outcome`. Evidence:
@@ -293,6 +318,33 @@ means prose guides and ADRs excluding ExecPlans.
   `close()` waiting for verified cleanup before scratch-root removal, and
   `Drop` waiting for an outstanding supervisor. The `python/` manifest adds
   `proptest` only as a development dependency, matching the root crate.
+- D15. A graceful `close` that reaches the cancellation-capped deadline is a
+  bounded outcome, not a close failure: cleanup records the request as
+  cancellation-capped and lets verified survivor inspection decide whether the
+  slot is released or quarantined. Any owned or unverified survivor, a scan
+  error, or a timed-out close without that cap remains a cleanup failure. This
+  preserves prompt cancellation when a cancelled readiness `wait` leaves the
+  daemon holding its state lock, while still quarantining any tree whose
+  termination was not confirmed.
+- D16. Cancellation and cleanup transitions emit bounded observability:
+  pending-wait expiry emits a warning with `category = "cleanup_pending"` and
+  `elapsed_ms` plus the `pending_expired` counter and `pending_wait_ms`
+  histogram; cancellation requests and stage-boundary cancellations emit events
+  with `category = "cancelled"` and the stage `phase`; spawn failure emits a
+  bounded error and `start_failures` counter; every supervisor early return and
+  panic path records the outcome metric once. Python pool `close` and `drop`
+  log the outstanding count and elapsed wait. Events carry only the adapter
+  identity, generation, bounded category/phase and elapsed time. Traced tests
+  and a debugging-recorder metrics test exercise these paths.
+- D17. Python lifecycle tests hold cleanup unfinished with a filesystem close
+  gate and a child enter marker rather than a short sleep. The wrapper writes
+  `close.started` before waiting for the gate; the child writes an enter marker
+  immediately before context exit or drop; the test waits for both, asserts the
+  child remains alive for 50 ms while the gate is held, then releases it.
+  Removing close waiting or drop draining therefore makes the child exit before
+  the assertion. The gated wrapper ends its close invocation without forwarding
+  the real CLI because those tests intercept the readiness wait, so the
+  handshake completes inside the process runner's half-budget wait.
 
 ## Outcomes & retrospective
 

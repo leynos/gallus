@@ -81,24 +81,32 @@ fn deadline_selection_witnesses_cover_each_case() {
 fn close_request_uses_one_cancellation_observation_for_budget_and_token() {
     let remaining = Duration::from_secs(30);
     let active = CancellationToken::new();
-    let (active_budget, active_token) = close_request(remaining, Some(&active));
+    let active_request = close_request(remaining, Some(&active));
     assert_eq!(
-        active_budget, remaining,
+        active_request.budget, remaining,
         "an active cancellation must keep the remaining close budget"
     );
     assert!(
-        active_token.is_some(),
+        active_request.cancellation.is_some(),
         "an active cancellation token must still stop a later close promptly"
     );
+    assert!(
+        !active_request.is_cancellation_capped,
+        "a close with an active token must not be treated as cancellation-capped"
+    );
     active.cancel();
-    let (cancelled_budget, cancelled_token) = close_request(remaining, Some(&active));
+    let cancelled_request = close_request(remaining, Some(&active));
     assert_eq!(
-        cancelled_budget,
+        cancelled_request.budget,
         remaining.min(CANCELLED_CLOSE_GRACE),
         "an already-cancelled cleanup must cap the close grace"
     );
     assert!(
-        cancelled_token.is_none(),
+        cancelled_request.cancellation.is_none(),
         "an already-cancelled cleanup must not forward that token to close"
+    );
+    assert!(
+        cancelled_request.is_cancellation_capped,
+        "an already-cancelled close must record that its deadline is capped"
     );
 }

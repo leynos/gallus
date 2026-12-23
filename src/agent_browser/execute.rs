@@ -17,7 +17,7 @@ use super::{
     process::{ProcessOutput, ProcessSpec, StartedEvent},
     protocol::{self, CommandArgs, Row},
     rows,
-    trace::{duration_millis, duration_millis_f64, failure_category},
+    trace::{duration_millis, duration_millis_f64, failure_category, record_stage_cancellation},
 };
 use crate::case::{BatchOutcome, CaseRequest, Measurement, MeasurementFailure};
 
@@ -49,7 +49,6 @@ pub(super) struct Execution {
 
 /// Tracks the observed exit status across stages so the aggregate outcome is
 /// completed only after the whole sequence succeeds.
-#[derive(Default)]
 struct BatchProgress {
     saw_stage: bool,
     observed_nonzero: Option<i32>,
@@ -203,12 +202,7 @@ impl<'a> StageContext<'a> {
         stage: Stage,
         budget: Duration,
     ) -> Result<Vec<Row>, MeasurementFailure> {
-        if self.run.is_cancelled() {
-            self.progress.mark_failed();
-            let failure = MeasurementFailure::Cancelled;
-            self.run.publish_failure(&failure);
-            return Err(failure);
-        }
+        self.reject_if_cancelled(stage)?;
         let input = self.check_result(batch_input(commands))?;
         let spec = self.process_spec(input, budget, stage);
         let span = tracing::info_span!(
@@ -237,6 +231,18 @@ impl<'a> StageContext<'a> {
                 Err(MeasurementFailure::Protocol(error.to_string()))
             }
         }
+    }
+
+    /// Stops a cancelled stage before launch and publishes the failure.
+    fn reject_if_cancelled(&mut self, stage: Stage) -> Result<(), MeasurementFailure> {
+        if !self.run.is_cancelled() {
+            return Ok(());
+        }
+        self.progress.mark_failed();
+        let failure = MeasurementFailure::Cancelled;
+        record_stage_cancellation(self.adapter.id, self.lease.generation, stage.name());
+        self.run.publish_failure(&failure);
+        Err(failure)
     }
 
     fn process_spec(&self, input: Vec<u8>, budget: Duration, stage: Stage) -> ProcessSpec {
@@ -365,6 +371,7 @@ impl AgentBrowserAdapter {
 
 /// Publishes a stage failure on the run and shapes an early execution result.
 fn early(batch: BatchOutcome, failure: MeasurementFailure, run: &CaseRun) -> Execution {
+    run.update_batch(batch);
     run.publish_failure(&failure);
     Execution {
         batch,

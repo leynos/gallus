@@ -151,7 +151,7 @@ fn probe_group(proc_dir: &Dir, name: &str) -> GroupProbe {
     group.map_or(GroupProbe::Unreadable, GroupProbe::Group)
 }
 
-fn is_gone(error: &std::io::Error) -> bool {
+pub(super) fn is_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound) || error.raw_os_error() == Some(ESRCH)
 }
 

@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 use super::{
     cancel_support::{
+        CLOSE,
         Gate,
         GatedRunner,
         READINESS,
@@ -248,6 +249,46 @@ fn a_cancelled_cleanup_still_terminates_verified_survivors(gated_readiness: Gate
     assert!(
         super::fake::is_empty(gated_readiness.root.path()),
         "the cancelled case must still remove its scratch directory"
+    );
+}
+
+#[test]
+fn a_failed_readiness_batch_is_published_before_cleanup_finishes() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let mut settings = super::well_formed();
+    settings.fail_at = Some(3);
+    let inner = FakeRunner::new(Mode::WellFormed(settings));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached after the readiness failure");
+    let pending = run.wait_until_result(Duration::ZERO);
+    assert_eq!(
+        pending.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "the partial report must carry the failed readiness batch during cleanup: {pending:?}"
+    );
+    release.send(()).expect("the close gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.reason().name(),
+        "readiness",
+        "the readiness failure must remain primary: {finished:?}"
+    );
+    assert_eq!(
+        finished.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Failed),
+        "the final report must keep the failed readiness batch: {finished:?}"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the failed readiness case must still remove its scratch directory"
     );
 }
 
