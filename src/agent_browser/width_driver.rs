@@ -5,12 +5,18 @@
 //! through the real parser. Raw, error, and blocking modes cover malformed,
 //! oversized, timed-out, transport, cleanup, and concurrent cases.
 
+#[path = "width_driver_cancel.rs"]
+mod cancel;
+#[path = "width_driver_cancel_ownership.rs"]
+mod cancel_ownership;
 #[path = "width_driver_directories.rs"]
 mod directory_tests;
 #[path = "width_driver_errors.rs"]
 mod errors;
 #[path = "width_driver_fake.rs"]
 mod fake;
+#[path = "width_driver_fixture.rs"]
+mod fixture;
 #[path = "width_driver_guard.rs"]
 mod guard;
 #[path = "width_driver_lease.rs"]
@@ -23,12 +29,15 @@ mod live_cli;
 mod ownership_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
+#[path = "width_driver_support.rs"]
+mod support;
 #[path = "width_driver_table.rs"]
 mod table_tests;
 
 use std::sync::Arc;
 
-use fake::{FakeRunner, Mode, Recorded, WellFormed, adapter, is_empty, measure};
+use fake::{FakeRunner, Mode, WellFormed};
+use fixture::{adapter, is_empty, measure};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -68,11 +77,19 @@ fn a_successful_case_measures_the_control_fixture() {
     );
     assert_eq!(result.measured(), Some(720), "the measured width");
     let records = runner.records();
-    assert_eq!(records.len(), 2, "one batch and one close are expected");
-    let batch_record = records.first().expect("the batch record should exist");
-    assert_command_shape(batch_record);
     assert_eq!(
-        commands(batch_record).get(2).cloned(),
+        records.len(),
+        4,
+        "one setup, readiness, probe, and close invocation are expected"
+    );
+    let setup = records.first().expect("the setup record should exist");
+    let readiness = records.get(1).expect("the readiness record should exist");
+    let probe = records.get(2).expect("the probe record should exist");
+    for record in [setup, readiness, probe] {
+        assert_command_shape(record);
+    }
+    assert_eq!(
+        commands(setup).get(2).cloned(),
         Some(vec![
             "navigate".to_owned(),
             "http://127.0.0.1:8000/control.html".to_owned()
@@ -80,7 +97,15 @@ fn a_successful_case_measures_the_control_fixture() {
         "the URL must travel as an argument, not inside a script"
     );
     assert_eq!(
-        commands(batch_record).get(5).cloned(),
+        commands(readiness)
+            .first()
+            .and_then(|row| row.first())
+            .cloned(),
+        Some("wait".to_owned()),
+        "the readiness stage must run a single wait command"
+    );
+    assert_eq!(
+        commands(probe).get(1).cloned(),
         Some(vec![
             "get".to_owned(),
             "count".to_owned(),
@@ -90,7 +115,7 @@ fn a_successful_case_measures_the_control_fixture() {
     );
     assert!(
         records
-            .get(1)
+            .get(3)
             .is_some_and(|record| record.arguments.iter().any(|argument| argument == "close")),
         "the adapter must close its owned session"
     );
@@ -100,25 +125,7 @@ fn a_successful_case_measures_the_control_fixture() {
     );
 }
 
-fn assert_command_shape(record: &Recorded) {
-    for expected in ["--no-auto-connect", "--session", "--namespace"] {
-        assert!(
-            record.arguments.iter().any(|argument| argument == expected),
-            "the adapter must pass {expected}: {:?}",
-            record.arguments
-        );
-    }
-    assert!(
-        record.arguments.iter().any(|argument| argument == "--json")
-            && record.arguments.iter().any(|argument| argument == "--bail"),
-        "the adapter must request a failing JSON batch: {:?}",
-        record.arguments
-    );
-}
-
-fn commands(record: &Recorded) -> Vec<Vec<String>> {
-    serde_json::from_slice(&record.stdin).expect("the batch request should be JSON")
-}
+use support::{assert_command_shape, commands};
 
 #[test]
 fn a_seeded_width_fails_by_one() {

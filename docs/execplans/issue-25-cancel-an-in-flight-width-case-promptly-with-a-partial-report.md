@@ -109,11 +109,18 @@ means prose guides and ADRs excluding ExecPlans.
   session link on issue #25; provisioned pinned Chrome and agent-browser.
 - [x] (2026-12-22 23:30Z) Reconnaissance of the Python boundary, adapter,
   runner, case algebra, docs and tests; initial ExecPlan drafted.
-- [ ] `EP-M1` Stage setup/readiness/probe batches, add per-invocation
-  cancellation token, cancellation reason, progress snapshots and native run
-  handle; adapter tests and live cancellation test.
-- [ ] `EP-M2` Supervisor deadline ownership, cleanup continuation, quarantine
-  and admission retention, Python prompt cancellation and close handoff.
+- [x] (2026-12-23 00:10Z) `EP-M1` core: staged setup/readiness/probe batches,
+  per-invocation `CancellationToken`, `OwnedCaseRequest` (in
+  `src/case/owned.rs`), `MeasurementFailure::Cancelled` /
+  `CaseReason::Cancelled`, `CaseRun` supervisor snapshots, cancellation-aware
+  wait/drain polling with 25 ms slices, structured start event, cleanup
+  continuation past the deadline, and deterministic gate tests
+  (`width_driver_cancel.rs`, `width_driver_cancel_ownership.rs`). All 190
+  library tests and clippy pass.
+- [ ] `EP-M1` remaining: live stand-in CLI cancellation test and focused
+  readiness-start observation coverage.
+- [ ] `EP-M2` remaining: Python prompt cancellation and close handoff.
+- [ ] `EP-M3` Acceptance evidence, docs and delivery.
 - [ ] `EP-M3` Readiness-gated Python test, delayed-removal deadline test,
   signal-handler and contention coverage, documentation updates, full gates,
   CodeRabbit reviews, draft PR and merge.
@@ -182,7 +189,7 @@ Entry points and owners (baseline `d2a82db`):
   `python/src/cancellation.rs` polls signals and joins the worker;
   `python/src/result.rs` and `python/src/errors.rs` map results and exceptions.
 - `src/case/` holds the pure algebra: `CancellationToken` will live in
-  `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/input.rs`, and
+  `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/owned.rs`, and
   `MeasurementFailure`/`CaseReason` variants in `measurement.rs`/`result.rs`.
   `outcome::outcome_case` maps an outcome to `CaseResult`; expose a
   `pub(crate)` helper for adapter snapshots.

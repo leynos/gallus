@@ -282,22 +282,36 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
     );
 }
 
+static METRICS: std::sync::OnceLock<metrics_util::debugging::Snapshotter> =
+    std::sync::OnceLock::new();
+
+fn global_metrics_snapshotter() -> &'static metrics_util::debugging::Snapshotter {
+    METRICS.get_or_init(|| {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        recorder
+            .install()
+            .expect("no other test installs a global metrics recorder");
+        snapshotter
+    })
+}
+
 #[test]
 fn the_adapter_records_bounded_metrics() {
-    let recorder = metrics_util::debugging::DebuggingRecorder::new();
-    let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || {
-        let root = TempDir::new().expect("the scratch root should exist");
-        let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-        let table = Arc::new(FakeProcessTable::new(Vec::new()));
-        let (adapter, _config) = adapter_with_table(&root, runner, table);
-        let result = measure(&adapter);
-        assert_eq!(
-            result.status(),
-            CaseStatus::Passed,
-            "the metrics sample must complete a passing case"
-        );
-    });
+    // The case supervisor runs on another thread, so a thread-local recorder
+    // would miss its metrics; one global debugging recorder is installed for
+    // this test and every later snapshot observes its own case.
+    let snapshotter = global_metrics_snapshotter();
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let table = Arc::new(FakeProcessTable::new(Vec::new()));
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
+    let result = measure(&adapter);
+    assert_eq!(
+        result.status(),
+        CaseStatus::Passed,
+        "the metrics sample must complete a passing case"
+    );
     let names: Vec<String> = snapshotter
         .snapshot()
         .into_vec()

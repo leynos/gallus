@@ -23,8 +23,11 @@ use std::{
 
 use wait_timeout::ChildExt;
 
-use super::process_outcome::{Collection, WaitOutcome, resolve, termination_failure};
-use crate::case::MeasurementFailure;
+use super::{
+    process_outcome::{Collection, resolve, termination_failure},
+    process_wait::{receive_stream, wait_for_child},
+};
+use crate::case::{CancellationToken, MeasurementFailure};
 
 /// The byte cap for each standard stream.
 pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
@@ -47,6 +50,25 @@ pub(crate) struct ProcessSpec {
     pub(crate) stdin: Vec<u8>,
     /// The wall-clock deadline.
     pub(crate) deadline: Duration,
+    /// An optional per-invocation cancellation token.
+    ///
+    /// Cleanup passes `None` so teardown is never cut short by the
+    /// cancellation that started it.
+    pub(crate) cancellation: Option<CancellationToken>,
+    /// An optional event emitted once the child has started and its pipes are
+    /// draining, used to signal an observable readiness wait start.
+    pub(crate) started_event: Option<StartedEvent>,
+}
+
+/// A structured event emitted after a child has started and its pipes drain.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StartedEvent {
+    /// The adapter identity for correlation.
+    pub(crate) adapter_id: u64,
+    /// The lease generation for correlation.
+    pub(crate) generation: u64,
+    /// The bounded stage name (`setup`, `readiness`, or `probe`).
+    pub(crate) stage: &'static str,
 }
 
 /// The observed process result.
@@ -124,18 +146,32 @@ impl ProcessRunner for SystemRunner {
                 }
             });
         }
-        let wait = WaitOutcome::classify(child.wait_timeout(wait_budget));
+        emit_started(spec.started_event);
+        let wait = wait_for_child(&mut child, wait_budget, spec.cancellation.as_ref());
         if wait.is_unsettled()
             && let Err(cleanup) = terminate(&mut child, deadline)
         {
             return Err(termination_failure(&wait, &cleanup));
         }
-        // The drain shares the absolute deadline. A timed-out child was killed,
-        // so its output is irrelevant, but a teardown failure that leaves
-        // termination unconfirmed must still outrank the timeout.
-        let collected = collect(&receiver, &mut child, deadline);
+        // The drain shares the absolute deadline. A timed-out or cancelled
+        // child was killed, so its output is irrelevant, but a teardown failure
+        // that leaves termination unconfirmed must still outrank either.
+        let collected = collect(&receiver, &mut child, deadline, spec.cancellation.as_ref());
         resolve(wait, collected)
     }
+}
+
+/// Emits the structured start event after the child and its pipes are live.
+fn emit_started(maybe_event: Option<StartedEvent>) {
+    let Some(event) = maybe_event else {
+        return;
+    };
+    tracing::info!(
+        adapter_id = event.adapter_id,
+        generation = event.generation,
+        phase = event.stage,
+        "browser batch started"
+    );
 }
 
 /// The largest budget a run will attempt to represent.
@@ -238,6 +274,7 @@ fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
     absolute: Instant,
+    cancellation: Option<&CancellationToken>,
 ) -> Collection {
     // The drain is capped by a short post-exit grace but never past the run's
     // absolute deadline, so neither a lingering descendant nor a timed-out
@@ -246,15 +283,18 @@ fn collect(
     let mut stdout = None;
     let mut stderr_truncated = false;
     for _ in 0..2 {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(remaining.max(Duration::from_millis(1))) {
-            Ok((false, bytes, truncated)) => stdout = Some((bytes, truncated)),
-            Ok((true, _bytes, truncated)) => stderr_truncated = truncated,
-            Err(_) => {
-                return Collection::Open {
-                    teardown: terminate(child, deadline),
-                };
-            }
+        let Some((is_stderr, bytes, truncated)) = receive_stream(receiver, deadline, cancellation)
+        else {
+            let cancelled = cancellation.is_some_and(CancellationToken::is_cancelled);
+            return Collection::Open {
+                teardown: terminate(child, deadline),
+                cancelled,
+            };
+        };
+        if is_stderr {
+            stderr_truncated = truncated;
+        } else {
+            stdout = Some((bytes, truncated));
         }
     }
     let (stdout_bytes, stdout_truncated) = stdout.unwrap_or((Vec::new(), true));

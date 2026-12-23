@@ -194,6 +194,9 @@ pub enum MeasurementFailure {
     /// Cleanup did not complete.
     #[error("cleanup failed: {0}")]
     Cleanup(String),
+    /// Cancellation stopped the measurement before it completed.
+    #[error("the measurement was cancelled")]
+    Cancelled,
 }
 
 /// The outcome of one measurement attempt.

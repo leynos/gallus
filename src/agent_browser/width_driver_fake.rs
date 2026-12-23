@@ -7,7 +7,6 @@
 
 use std::{
     ffi::OsString,
-    path::{Path, PathBuf},
     sync::{
         Arc,
         Mutex,
@@ -17,31 +16,11 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
+use super::support::FakeStage;
 use crate::{
-    agent_browser::{
-        AgentBrowserAdapter,
-        AgentBrowserConfig,
-        Support,
-        admission::OpenAdmission,
-        fs::SystemDirectoryOps,
-        ownership::SystemProcessTable,
-        process::{ProcessOutput, ProcessRunner, ProcessSpec},
-        trace::SystemClock,
-    },
-    case::{
-        CaseRequest,
-        CaseResult,
-        Dpr,
-        MeasurementFailure,
-        Scenario,
-        Selector,
-        Url,
-        Viewport,
-        check,
-    },
-    contract::Contract,
+    agent_browser::process::{ProcessOutput, ProcessRunner, ProcessSpec},
+    case::MeasurementFailure,
 };
 
 pub(super) const CENTRAL: &str = "@objects\n    checkout css #checkout\n\n= Checkout =\n    \
@@ -163,7 +142,8 @@ impl ProcessRunner for FakeRunner {
                 stdin: spec.stdin.clone(),
             });
         }
-        if spec.arguments.iter().any(|argument| argument == "close") {
+        let stage = FakeStage::classify(spec);
+        if stage == FakeStage::Close {
             // A real runner blocks up to the deadline; sleep bounded by the
             // requested deadline plus a small margin so a test that models a
             // timed-out close does not outlive the case budget indefinitely.
@@ -176,7 +156,9 @@ impl ProcessRunner for FakeRunner {
                 is_truncated: false,
             });
         }
-        self.batches.fetch_add(1, Ordering::Relaxed);
+        if stage == FakeStage::Setup {
+            self.batches.fetch_add(1, Ordering::Relaxed);
+        }
         let mode =
             self.mode.lock().map(|mode| mode.clone()).map_err(|_| {
                 MeasurementFailure::Transport("the fake lock is poisoned".to_owned())
@@ -192,20 +174,24 @@ impl ProcessRunner for FakeRunner {
                 stdout,
                 is_truncated: truncated,
             }),
-            Mode::WellFormed(settings) => Ok(synthesise(&spec.stdin, &settings)),
+            Mode::WellFormed(settings) => Ok(synthesise(&spec.stdin, &settings, stage)),
         }
     }
 }
 
-fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
+fn synthesise(stdin: &[u8], settings: &WellFormed, stage: FakeStage) -> ProcessOutput {
     let commands: Vec<Vec<String>> = serde_json::from_slice(stdin).unwrap_or_default();
+    let base = stage.base();
     let mut rows = Vec::new();
     let mut box_reads = 0_u32;
     let mut viewport_reads = 0_u32;
-    for (index, command) in commands.iter().enumerate() {
+    let mut failed = false;
+    for (local, command) in commands.iter().enumerate() {
+        let index = base.saturating_add(local);
         if settings.fail_at == Some(index) {
             let text = settings.error_text.as_deref().unwrap_or("command failed");
             rows.push(row(command, false, &Value::Null, Some(text)));
+            failed = true;
             break;
         }
         rows.push(row(
@@ -215,7 +201,7 @@ fn synthesise(stdin: &[u8], settings: &WellFormed) -> ProcessOutput {
             None,
         ));
     }
-    let status = if settings.fail_at.is_some() {
+    let status = if failed {
         settings.exit.or(Some(1))
     } else {
         settings.exit.or(Some(0))
@@ -312,71 +298,4 @@ fn eval_result(command: &[String], settings: &WellFormed, viewport_reads: &mut u
     }
 }
 
-pub(super) fn adapter(runner: Arc<FakeRunner>, root: &TempDir) -> AgentBrowserAdapter {
-    adapter_with_config(
-        runner,
-        AgentBrowserConfig::new(
-            PathBuf::from("/usr/bin/agent-browser"),
-            root.path().to_path_buf(),
-        ),
-    )
-}
-
-/// Builds an adapter around a caller-supplied config, for budget tests.
-pub(super) fn adapter_with_config(
-    runner: Arc<FakeRunner>,
-    config: AgentBrowserConfig,
-) -> AgentBrowserAdapter {
-    AgentBrowserAdapter::with_support(
-        config,
-        Support {
-            runner,
-            processes: Arc::new(SystemProcessTable),
-            directories: Arc::new(SystemDirectoryOps),
-            clock: Arc::new(SystemClock),
-            admission: Arc::new(OpenAdmission),
-        },
-    )
-}
-
-pub(super) fn contract() -> Contract {
-    Contract::from_galen(CENTRAL, "galen-core-v1").expect("the central contract should compile")
-}
-
-pub(super) fn scenario() -> Scenario {
-    Scenario::new(
-        Url::new("http://127.0.0.1:8000/control.html").expect("the URL is admitted"),
-        Selector::new("[data-test-ready]").expect("the selector is admitted"),
-        "control",
-        "width-v1",
-    )
-    .expect("the scenario is admitted")
-}
-
-pub(super) fn viewport() -> Viewport {
-    Viewport::new(1280, 800, Dpr::new(1.0).expect("the DPR is admitted"))
-        .expect("the viewport is admitted")
-}
-
-pub(super) fn measure(adapter: &AgentBrowserAdapter) -> CaseResult {
-    let contract = contract();
-    let scenario = scenario();
-    let viewport = viewport();
-    let request = CaseRequest {
-        contract: &contract,
-        scenario: &scenario,
-        viewport,
-    };
-    check(adapter, &request)
-}
-
-/// Reports whether a directory has no entries.
-pub(super) fn is_empty(path: &Path) -> bool {
-    let Ok(directory) = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority())
-    else {
-        return false;
-    };
-    directory
-        .entries()
-        .is_ok_and(|entries| entries.count() == 0)
-}
+pub(super) use super::fixture::{contract, is_empty, measure, scenario, viewport};

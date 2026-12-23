@@ -18,6 +18,9 @@ use crate::case::MeasurementFailure;
 /// The slice of the remaining budget kept back from `close` for the survivor
 /// scan and the directory removals that follow it.
 const CLEANUP_TAIL: Duration = Duration::from_millis(500);
+/// The most graceful close may take after a cancellation request, so the
+/// survivor scan and directory removals keep their allowance.
+const CANCELLED_CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 struct CleanupEvent {
     failed: bool,
@@ -209,6 +212,7 @@ impl AgentBrowserAdapter {
         &self,
         lease: &Lease,
         case_started: Instant,
+        was_cancelled: bool,
     ) -> Option<MeasurementFailure> {
         let started = self.support.clock.now();
         let span = tracing::info_span!(
@@ -217,55 +221,63 @@ impl AgentBrowserAdapter {
             generation = lease.generation
         );
         let _cleanup_span = span.enter();
-        let failure = self.compose_cleanup(lease, case_started);
+        let failure = self.compose_cleanup(lease, case_started, was_cancelled);
         let elapsed = self.support.clock.now().saturating_duration_since(started);
         emit_cleanup(self.id, lease.generation, failure.as_ref(), elapsed);
         failure
     }
 
-    fn compose_cleanup(&self, lease: &Lease, case_started: Instant) -> Option<MeasurementFailure> {
+    fn compose_cleanup(
+        &self,
+        lease: &Lease,
+        case_started: Instant,
+        was_cancelled: bool,
+    ) -> Option<MeasurementFailure> {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories. The close is given
         // a budget with a small trailing slice reserved for the survivor scan
         // and the directory removals, so its wait leaves that slice available;
         // synchronous termination commands can still overrun it.
         //
-        // The survivor scan and its `kill` are additionally gated by one
-        // absolute deadline: once the whole-case budget is spent, the scan is
-        // not started, because its `/proc` walk and signals have no other bound.
-        // The recursive directory removals run unconditionally so scratch state
-        // is not leaked; they have no interruptible form and can start after or
-        // overrun the deadline (the accepted residual in issue #25).
+        // The survivor scan and its `kill` are bounded by the whole-case
+        // deadline while it has not passed. Cleanup always runs, even after a
+        // cancellation or caller-deadline return, so once the deadline has
+        // passed verification gets one fresh bounded allowance rather than
+        // skipping: a live or unverified tree must still be detected and the
+        // slot quarantined. The recursive directory removals run
+        // unconditionally so scratch state is not leaked; they have no
+        // interruptible form and can start after or overrun the deadline (the
+        // accepted residual in issue #25).
         let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
-        let close = self.close_session(lease, remaining.saturating_sub(CLEANUP_TAIL));
-        let survivors = self.within(deadline, || {
-            self.inspect_survivors_within(&lease.ownership(), deadline)
-        });
+        let close_budget = remaining.saturating_sub(CLEANUP_TAIL);
+        let grace_budget = if was_cancelled {
+            close_budget.min(CANCELLED_CLOSE_GRACE)
+        } else {
+            close_budget
+        };
+        let close = self.close_session(lease, grace_budget);
+        let verification_deadline = self.verification_deadline(deadline);
+        let survivors = self.inspect_survivors_within(&lease.ownership(), verification_deadline);
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
         close.or(survivors).or(scratch).or(browser).or(runtime)
     }
 
-    /// Runs the survivor scan only while the whole-case deadline has not passed.
+    /// Returns the deadline for verified survivor inspection.
     ///
-    /// The scan walks `/proc` and may signal survivors, neither of which has
-    /// another bound; once the budget is spent it is not started and reports a
-    /// bounded cleanup failure instead. Skips appear as a quarantine-worthy
-    /// failure rather than a clean result, so an unbounded scan is never
-    /// silently assumed to have found nothing.
-    fn within(
-        &self,
-        deadline: Option<Instant>,
-        step: impl FnOnce() -> Option<MeasurementFailure>,
-    ) -> Option<MeasurementFailure> {
-        if deadline.is_some_and(|limit| self.support.clock.now() >= limit) {
-            return Some(MeasurementFailure::Cleanup(
-                "the survivor scan was skipped at the whole-case deadline".to_owned(),
-            ));
+    /// While the whole-case deadline has not passed, the scan is bounded by it
+    /// as before. Once it has passed (a cancelled or overdue case whose cleanup
+    /// is still running), verification continues with one fresh bounded
+    /// allowance of the cleanup budget, so a live tree cannot escape the scan.
+    fn verification_deadline(&self, deadline: Option<Instant>) -> Option<Instant> {
+        let now = self.support.clock.now();
+        match deadline {
+            Some(limit) if now < limit => Some(limit),
+            Some(_) => now.checked_add(self.config.cleanup_budget),
+            None => None,
         }
-        step()
     }
 }
 

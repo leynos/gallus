@@ -27,12 +27,12 @@ pub(super) struct Lease {
 }
 
 impl Lease {
-    pub(super) fn evidence(&self, batch_exit: Option<i32>) -> SessionEvidence {
+    pub(super) fn evidence(&self, batch: BatchOutcome) -> SessionEvidence {
         SessionEvidence {
             session: self.session.clone(),
             namespace: self.namespace.clone(),
             generation: self.generation,
-            batch: batch_outcome(batch_exit),
+            batch,
         }
     }
 
@@ -238,18 +238,6 @@ pub(super) fn environment(lease: &Lease) -> Vec<(OsString, OsString)> {
     ]
 }
 
-/// Classifies the batch process exit status into a domain outcome.
-///
-/// The adapter owns this translation so raw process exit codes stay at the
-/// process boundary.
-const fn batch_outcome(exit_code: Option<i32>) -> BatchOutcome {
-    match exit_code {
-        Some(0) => BatchOutcome::Completed,
-        Some(_) => BatchOutcome::Failed,
-        None => BatchOutcome::Unobserved,
-    }
-}
-
 /// Returns `root` as an absolute path, resolved against the working directory.
 ///
 /// The child inherits the case home as `HOME`, and the runner sets the case
@@ -315,26 +303,45 @@ pub(super) fn open_shared_root(path: &std::path::Path) -> Result<Dir, Measuremen
 
 #[cfg(test)]
 mod tests {
-    //! Tests for adapter exit-status classification.
+    //! Tests for lease evidence identity retention.
 
-    use rstest::rstest;
-
-    use super::batch_outcome;
+    use super::Lease;
     use crate::case::BatchOutcome;
 
-    #[rstest]
-    #[case(Some(0), BatchOutcome::Completed)]
-    #[case(Some(1), BatchOutcome::Failed)]
-    #[case(Some(7), BatchOutcome::Failed)]
-    #[case(None, BatchOutcome::Unobserved)]
-    fn a_process_exit_code_maps_to_a_batch_outcome(
-        #[case] exit_code: Option<i32>,
-        #[case] expected: BatchOutcome,
-    ) {
+    fn lease() -> Lease {
+        Lease {
+            session: "gallus-test".to_owned(),
+            namespace: "gallus-test".to_owned(),
+            name: "case-test".to_owned(),
+            base: std::path::PathBuf::from("/scratch/case-test"),
+            home: std::path::PathBuf::from("/scratch/case-test/home"),
+            browser: std::path::PathBuf::from("/browsers/case-test"),
+            runtime: std::path::PathBuf::from("/runtime/gallus-test"),
+            runtime_name: "gallus-test".to_owned(),
+            generation: 7,
+        }
+    }
+
+    #[test]
+    fn evidence_carries_the_lease_identity_and_batch_outcome() {
+        let lease = lease();
+        let evidence = lease.evidence(BatchOutcome::Failed);
         assert_eq!(
-            batch_outcome(exit_code),
-            expected,
-            "exit code {exit_code:?} must map to {expected:?}"
+            evidence.session, "gallus-test",
+            "the session identity must be retained"
+        );
+        assert_eq!(
+            evidence.namespace, "gallus-test",
+            "the namespace identity must be retained"
+        );
+        assert_eq!(
+            evidence.generation, 7,
+            "the lease generation must be retained"
+        );
+        assert_eq!(
+            evidence.batch,
+            BatchOutcome::Failed,
+            "the aggregate batch outcome must be recorded"
         );
     }
 }

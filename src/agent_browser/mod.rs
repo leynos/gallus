@@ -1,13 +1,14 @@
 //! The agent-browser process adapter.
 //!
 //! One case owns one unique session, namespace, home directory, daemon, and
-//! browser process tree. The adapter sends a single `batch --json --bail`
-//! request, verifies every echoed command and response, performs a read-only
-//! probe pass, and closes the session within the cleanup budget on a
-//! best-effort basis: a synchronous termination or directory removal that has
-//! already started may finish after the deadline. A cleanup failure quarantines
-//! the adapter so a later case cannot reuse uncertain state. JSON, process
-//! handles, and session names stay outside the domain.
+//! browser process tree. The adapter sends setup, readiness, and probe batches,
+//! verifies every echoed command and response, and closes the session within
+//! the cleanup budget on a best-effort basis: a synchronous termination or
+//! directory removal that has already started may finish after the deadline.
+//! A cleanup failure quarantines the adapter so a later case cannot reuse
+//! uncertain state. A supervised case retains admission and cleanup ownership
+//! after a caller deadline or cancellation. JSON, process handles, and session
+//! names stay outside the domain.
 
 mod admission;
 mod cleanup;
@@ -19,8 +20,10 @@ mod lease;
 mod ownership;
 mod process;
 mod process_outcome;
+mod process_wait;
 mod protocol;
 mod rows;
+mod run;
 mod termination;
 mod trace;
 #[cfg(test)]
@@ -54,6 +57,7 @@ use lease::Lease;
 pub use ownership::{CaseOwnership, OwnershipScan, scan_owned_processes};
 use ownership::{ProcessTable, SystemProcessTable};
 use process::{ProcessRunner, SystemRunner};
+pub use run::CaseRun;
 use trace::{Clock, SystemClock, failure_category, outcome_category};
 
 use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
@@ -151,12 +155,16 @@ pub(crate) struct Support {
 }
 
 /// An adapter that measures one fresh case at a time.
+///
+/// Cloning an adapter shares its slot and counters, so a supervisor thread
+/// cloned from the caller keeps the same ownership and quarantine state.
+#[derive(Clone)]
 pub struct AgentBrowserAdapter {
     support: Support,
     config: AgentBrowserConfig,
-    slot: Mutex<Slot>,
+    slot: Arc<Mutex<Slot>>,
     id: u64,
-    serial: AtomicU64,
+    serial: Arc<AtomicU64>,
 }
 
 impl AgentBrowserAdapter {
@@ -190,61 +198,27 @@ impl AgentBrowserAdapter {
         Self {
             support,
             config,
-            slot: Mutex::new(Slot::default()),
+            slot: Arc::new(Mutex::new(Slot::default())),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
-            serial: AtomicU64::new(0),
+            serial: Arc::new(AtomicU64::new(0)),
         }
     }
 }
 
 impl MeasurementPort for AgentBrowserAdapter {
-    /// Measures one case by launching the configured browser process and
-    /// writing per-case directories under the configured roots, then removing
-    /// them during cleanup. The adapter holds the single active-case slot for
-    /// the whole duration.
+    /// Measures one case through a supervised run.
     ///
-    /// # Parameters
-    ///
-    /// - `request`: the compiled contract, scenario, and requested viewport.
-    ///
-    /// # Returns
-    ///
-    /// The measurement outcome, including any later cleanup failure.
+    /// The caller waits only until the whole-case deadline. A cancellation or
+    /// cleanup that outlasts the caller is retained by the supervisor, which
+    /// keeps admission and the slot until cleanup is verified.
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
-        let case_started = self.support.clock.now();
-        let Some(_admission) = self.support.admission.try_acquire() else {
-            return *self.busy_outcome();
-        };
-        let (mut slot, generation) = match self.open_case() {
-            Ok(opened) => opened,
-            Err(outcome) => return *outcome,
-        };
-        let span = tracing::info_span!("agent_browser.case", adapter_id = self.id, generation);
-        let _case_span = span.enter();
-        let lease = match self.acquire_lease(generation) {
-            Ok(lease) => lease,
-            Err(outcome) => return *outcome,
-        };
-        let (batch_exit, measured) = self.execute_at(&lease, request, case_started);
-        let cleanup = self.cleanup_at(&lease, case_started);
-        let outcome = rows::assemble(measured, cleanup, &lease, batch_exit);
-        self.record_quarantine(&mut slot, &outcome, generation);
-        metrics::counter!(
-            "gallus.browser.case.outcomes",
-            "category" => outcome_category(&outcome)
-        )
-        .increment(1);
-        metrics::histogram!(
-            "gallus.browser.case.duration_ms",
-            "category" => outcome_category(&outcome)
-        )
-        .record(trace::duration_millis_f64(
-            self.support
-                .clock
-                .now()
-                .saturating_duration_since(case_started),
-        ));
-        outcome
+        let owned = crate::case::OwnedCaseRequest::new(
+            request.contract.clone(),
+            request.scenario.clone(),
+            request.viewport,
+        );
+        CaseRun::start(self.clone(), owned, crate::case::CancellationToken::new())
+            .wait_until(self.config.case_budget)
     }
 }
 
@@ -321,6 +295,7 @@ impl AgentBrowserAdapter {
             Box::new(rows::failure_outcome(failure))
         })
     }
+
     fn record_quarantine(&self, slot: &mut Slot, outcome: &MeasurementOutcome, generation: u64) {
         let Some(failure) = &outcome.cleanup else {
             return;
@@ -337,5 +312,20 @@ impl AgentBrowserAdapter {
             category = failure_category(failure),
             "browser adapter entered quarantine"
         );
+    }
+
+    pub(super) fn record_outcome_metrics(&self, outcome: &MeasurementOutcome, started: Instant) {
+        metrics::counter!(
+            "gallus.browser.case.outcomes",
+            "category" => outcome_category(outcome)
+        )
+        .increment(1);
+        metrics::histogram!(
+            "gallus.browser.case.duration_ms",
+            "category" => outcome_category(outcome)
+        )
+        .record(trace::duration_millis_f64(
+            self.support.clock.now().saturating_duration_since(started),
+        ));
     }
 }

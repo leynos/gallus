@@ -24,6 +24,8 @@ impl AgentBrowserAdapter {
             working_directory: Some(lease.base.clone()),
             stdin: Vec::new(),
             deadline: budget,
+            cancellation: None,
+            started_event: None,
         };
         match self.support.runner.run(&spec) {
             Ok(output) if output.status == Some(0) => None,

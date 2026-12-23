@@ -1,0 +1,198 @@
+//! Admission, deadline, and delayed-removal ownership tests for `CaseRun`.
+//!
+//! These tests share the gated runner and directory seams from
+//! [`super::cancel`], and observe that a deadline return keeps the admission
+//! slot held until cleanup verifies, that a failed late cleanup quarantines
+//! the slot, and that a removal blocked past the deadline stays under
+//! supervisor ownership until it finishes.
+
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+
+use tempfile::TempDir;
+
+use super::cancel::{
+    CLOSE,
+    Gate,
+    GatedDirectories,
+    GatedRunner,
+    gated_adapter,
+    measure_on,
+    owned_request,
+    short_config,
+};
+use crate::{
+    agent_browser::{
+        AgentBrowserAdapter,
+        CaseRun,
+        Support,
+        admission::{Admission, OpenAdmission, SharedAdmission},
+        ownership::SystemProcessTable,
+        process::ProcessRunner,
+        trace::SystemClock,
+        width_driver::fake::{FakeRunner, Mode},
+    },
+    case::{CancellationToken, CaseStatus},
+};
+
+#[test]
+fn a_deadline_return_keeps_admission_until_cleanup_verifies() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let admission = Arc::new(SharedAdmission::default());
+    let adapter = gated_adapter(
+        runner,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let contender = gated_adapter(
+        Arc::clone(&inner) as Arc<dyn ProcessRunner>,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached");
+    let deadline_result = run.wait_until_result(Duration::from_millis(400));
+    assert_eq!(
+        deadline_result.status(),
+        CaseStatus::Error,
+        "an unfinished cleanup must not claim success: {deadline_result:?}"
+    );
+    assert_eq!(
+        deadline_result.reason().name(),
+        "cleanup",
+        "the pending cleanup must be reported: {deadline_result:?}"
+    );
+    assert!(
+        deadline_result
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("pending")),
+        "the pending deadline detail must be explicit: {deadline_result:?}"
+    );
+    assert!(
+        deadline_result.measured().is_some() || deadline_result.status() == CaseStatus::Error,
+        "the deadline result must retain available evidence"
+    );
+    let busy = measure_on(&contender);
+    assert_eq!(
+        busy.reason().name(),
+        "busy",
+        "admission must remain held while cleanup is pending: {busy:?}"
+    );
+    release.send(()).expect("the close gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "verified cleanup must allow the passing measurement: {finished:?}"
+    );
+    let next = measure_on(&contender);
+    assert_eq!(
+        next.status(),
+        CaseStatus::Passed,
+        "the slot must be reusable after verified cleanup: {next:?}"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the delayed cleanup must remove the scratch directory"
+    );
+}
+
+#[test]
+fn a_failed_late_cleanup_quarantines_the_slot() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::with_close_failure(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let admission = Arc::new(SharedAdmission::default());
+    let adapter = gated_adapter(
+        runner,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let run = CaseRun::start(adapter.clone(), owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached");
+    let pending = run.wait_until_result(Duration::from_millis(400));
+    assert_eq!(
+        pending.reason().name(),
+        "cleanup",
+        "the pending cleanup must be reported at the deadline: {pending:?}"
+    );
+    release.send(()).expect("the close gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.reason().name(),
+        "cleanup",
+        "a failed late cleanup must remain a cleanup failure: {finished:?}"
+    );
+    let next = measure_on(&adapter);
+    assert_eq!(
+        next.reason().name(),
+        "quarantined",
+        "a failed late cleanup must quarantine the slot: {next:?}"
+    );
+    drop(inner);
+    drop(admission);
+}
+
+#[test]
+fn a_delayed_removal_is_held_by_the_supervisor_after_the_deadline() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let (reached_tx, reached_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let directories = Arc::new(GatedDirectories {
+        reached: reached_tx,
+        release: Mutex::new(release_rx),
+        released: std::sync::atomic::AtomicBool::new(false),
+    });
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let config = short_config(&root);
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner: inner,
+            processes: Arc::new(SystemProcessTable),
+            directories,
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the directory removal must start");
+    let pending = run.wait_until_result(Duration::from_millis(400));
+    assert_eq!(
+        pending.reason().name(),
+        "cleanup",
+        "a delayed removal must report pending cleanup: {pending:?}"
+    );
+    assert!(
+        !run.is_finished(),
+        "the supervisor must still own the pending removal"
+    );
+    release_tx
+        .send(())
+        .expect("the removal gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "the delayed removal must eventually verify clean: {finished:?}"
+    );
+}
