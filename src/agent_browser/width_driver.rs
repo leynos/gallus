@@ -23,6 +23,8 @@ mod guard;
 mod lease_tests;
 #[path = "width_driver_live.rs"]
 mod live;
+#[path = "width_driver_live_cancel.rs"]
+mod live_cancel;
 #[path = "width_driver_live_cli.rs"]
 mod live_cli;
 #[path = "width_driver_ownership.rs"]

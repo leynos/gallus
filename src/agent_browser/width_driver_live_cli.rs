@@ -33,6 +33,9 @@ pub(super) enum Behaviour {
     /// Leaves a TERM-ignoring owned survivor and blocks in `close`, so one case
     /// exercises the timed-out close and the survivor-termination path together.
     SlowCloseSurvivor,
+    /// Starts a TERM-ignoring owned survivor and blocks in the readiness `wait`
+    /// stage, so cancellation can be observed while the wait is in flight.
+    BlockReadiness,
 }
 
 impl Behaviour {
@@ -44,6 +47,7 @@ impl Behaviour {
             Self::Mixed => "mixed",
             Self::SlowClose => "slow_close",
             Self::SlowCloseSurvivor => "slow_close_survivor",
+            Self::BlockReadiness => "block_readiness",
         }
     }
 }
@@ -134,8 +138,15 @@ if "close" in args:
     if MODE in ("slow_close", "slow_close_survivor"):
         time.sleep(40)
     sys.exit(0)
-mode_rows = rows(json.load(sys.stdin))
-if once():
+commands = json.load(sys.stdin)
+if (MODE == "block_readiness" and commands and commands[0]
+        and commands[0][0] == "wait"):
+    record("readiness.pid", os.getpid())
+    if once():
+        spawn_owned_survivor()
+        time.sleep(60)
+mode_rows = rows(commands)
+if MODE in ("pipe_holder", "mixed", "stranger", "slow_close_survivor") and once():
     if MODE in ("pipe_holder", "mixed"):
         spawn_holder()
     if MODE in ("stranger", "mixed"):

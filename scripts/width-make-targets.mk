@@ -76,7 +76,7 @@ width-browser:
 # The adapter's live ownership lane drives the production runner and process
 # table through the adapter against a stand-in CLI. It needs no browser, only
 # Linux `/proc`, so it runs wherever the host lane is available.
-WIDTH_ADAPTER_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --lib --run-ignored only -E 'test(/width_driver::live::/)' $(BUILD_JOBS),$(CARGO) test --lib $(BUILD_JOBS) -- --ignored width_driver::live::)
+WIDTH_ADAPTER_TEST := $(if $(filter nextest run,$(TEST_CMD)),$(CARGO) nextest run --lib --run-ignored only -E 'test(/width_driver::live/)' $(BUILD_JOBS),$(CARGO) test --lib $(BUILD_JOBS) -- --ignored width_driver::live)
 
 width-adapter: check-build-tools ## Check adapter-level process ownership and deadlines
 	PATH="$(BUILD_TOOLS_PATH)" $(WIDTH_ADAPTER_TEST)

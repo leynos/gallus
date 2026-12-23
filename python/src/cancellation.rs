@@ -1,24 +1,26 @@
-//! Cancellable worker execution and exception mapping for the Python pool.
+//! Cancellable waiting and exception mapping for the Python pool.
 //!
-//! The native case runs on a scoped worker while the interpreter thread polls
-//! for a pending signal and releases the GIL around each poll. Keeping that
-//! protocol separate from the `BrowserViewPool` resource scope makes the
-//! threading and exception rules explicit.
+//! One case runs on the native supervisor thread owned by [`CaseRun`]. The
+//! interpreter thread polls for a pending signal while releasing the GIL; on a
+//! signal it requests cancellation, returns `RunCancelled` with the latest
+//! validated partial report, and does not join the supervisor. Cleanup
+//! continues in native code and the pool's close path waits for it before
+//! removing an owned scratch root.
 
 use std::{
     sync::Arc,
-    thread::{self, ScopedJoinHandle},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use gallus_core::{
-    agent_browser::AgentBrowserAdapter,
+    agent_browser::{AgentBrowserAdapter, CaseRun},
     case::{
-        CaseRequest,
+        CancellationToken,
         CaseResult as NativeResult,
+        OwnedCaseRequest,
         Scenario as NativeScenario,
         Viewport as NativeViewport,
-        check,
     },
     contract::Contract as NativeContract,
 };
@@ -29,7 +31,7 @@ use crate::{CaseResult, RunCancelled};
 /// The interval between pending-signal polls while a case is outstanding.
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-/// The `Send` inputs of one case, moved onto the worker thread.
+/// The `Send` inputs of one case, moved onto the native supervisor.
 pub(crate) struct CheckRequest {
     pub(crate) adapter: Arc<AgentBrowserAdapter>,
     pub(crate) scenario: NativeScenario,
@@ -38,13 +40,12 @@ pub(crate) struct CheckRequest {
 }
 
 impl CheckRequest {
-    fn run(self) -> NativeResult {
-        let request = CaseRequest {
-            contract: &self.contract,
-            scenario: &self.scenario,
-            viewport: self.viewport,
-        };
-        check(self.adapter.as_ref(), &request)
+    /// Starts the supervised native case for these inputs.
+    pub(crate) fn start(self) -> CaseRun {
+        // Cloning the adapter shares its slot, admission and quarantine state,
+        // so the supervisor keeps the same ownership the pool exposes.
+        let owned = OwnedCaseRequest::new(self.contract, self.scenario, self.viewport);
+        CaseRun::start((*self.adapter).clone(), owned, CancellationToken::new())
     }
 }
 
@@ -57,64 +58,43 @@ pub(crate) enum CheckOutcome {
     },
 }
 
-/// Runs a case on a worker thread while polling for a pending interrupt.
+/// Waits for one supervised case while polling for a pending Python signal.
 ///
-/// Python only observes a signal when it executes bytecode, so the poll happens
-/// here rather than inside the detached case. The worker owns only `Send`
-/// values: [`Python`] is `!Send` and stays on this thread, which holds the GIL
-/// except during the bounded release that lets the worker proceed.
-pub(crate) fn run_cancellable(py: Python<'_>, request: CheckRequest) -> CheckOutcome {
-    thread::scope(|scope| {
-        let worker = scope.spawn(move || request.run());
-        poll_for_interrupt(py, worker)
-    })
-}
-
-fn poll_for_interrupt(py: Python<'_>, worker: ScopedJoinHandle<'_, NativeResult>) -> CheckOutcome {
+/// The supervisor owns the browser tree, admission and cleanup for the whole
+/// case. On a signal this returns immediately with the latest validated partial
+/// report after requesting cancellation; cleanup continues in native code and
+/// the pool's close path waits for it. If the whole-case deadline passes first,
+/// the best available result is returned while the supervisor retains
+/// ownership until cleanup is verified.
+pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
+    let started = Instant::now();
+    let budget = run.case_budget();
     loop {
-        // The signal check needs the GIL on the interpreter thread; the sleep
-        // releases it so other Python threads (including a concurrent `check`
-        // that must be rejected as busy) run while the native worker proceeds.
         if let Err(signal) = py.check_signals() {
-            return interrupted_outcome(py, signal, worker);
+            run.cancel();
+            return CheckOutcome::Interrupted {
+                signal,
+                report: run.cancellation_report(),
+            };
         }
-        if worker.is_finished() {
-            return CheckOutcome::Finished(join_for_result(worker));
+        if run.is_finished() {
+            return CheckOutcome::Finished(run.wait_completed_result());
         }
-        py.detach(|| thread::sleep(POLL_INTERVAL));
-    }
-}
-
-fn interrupted_outcome(
-    py: Python<'_>,
-    signal: PyErr,
-    worker: ScopedJoinHandle<'_, NativeResult>,
-) -> CheckOutcome {
-    // An interrupt cannot stop native work already in flight. Returning early
-    // would hand the slot back while its browser tree might still be live, so
-    // the wait here is deliberate: the case owns a best-effort 30-second budget
-    // with a 5-second cleanup reserve, its cleanup only releases the slot after
-    // a verified scan, and synchronous termination or recursive directory
-    // removal can start after or overrun the deadline (the accepted residual in
-    // issue #25). The pending signal is preserved across the wait; the join
-    // releases the GIL so other Python threads are not blocked for the budget.
-    let report = py.detach(|| join_for_result(worker));
-    CheckOutcome::Interrupted {
-        signal,
-        report: Some(report),
-    }
-}
-
-fn join_for_result(worker: ScopedJoinHandle<'_, NativeResult>) -> NativeResult {
-    match worker.join() {
-        Ok(result) => result,
-        Err(panic) => std::panic::resume_unwind(panic),
+        let elapsed = started.elapsed();
+        if elapsed >= budget {
+            return CheckOutcome::Finished(run.wait_until_result(Duration::ZERO));
+        }
+        let slice = budget.saturating_sub(elapsed).min(POLL_INTERVAL);
+        // Releasing the GIL lets other Python threads run (including a
+        // concurrent `check` that must be rejected as busy) while the native
+        // supervisor proceeds.
+        py.detach(|| thread::sleep(slice));
     }
 }
 
 /// Builds the exported error for a cancelled case, keeping any partial report.
 ///
-/// `poll_for_interrupt` only reaches this path when `check_signals` reported a
+/// `wait_for_case` only reaches this path when `check_signals` reported a
 /// pending signal, so a keyboard interrupt is surfaced as the module's
 /// `RunCancelled` type, which carries the partial report. Any other exception
 /// (a `SystemExit`, or a handler that raised something else) is returned

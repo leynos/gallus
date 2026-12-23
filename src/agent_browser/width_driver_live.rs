@@ -35,7 +35,7 @@ use super::{
 use crate::case::CaseStatus;
 
 /// Builds an adapter around the stand-in, letting `configure` adjust budgets.
-fn adapter_with(
+pub(super) fn adapter_with(
     root: &TempDir,
     behaviour: Behaviour,
     configure: impl FnOnce(&mut AgentBrowserConfig),
@@ -72,18 +72,18 @@ fn adapter(root: &TempDir, behaviour: Behaviour) -> Result<AgentBrowserAdapter, 
     })
 }
 
-fn scratch_root() -> Result<TempDir, String> {
+pub(super) fn scratch_root() -> Result<TempDir, String> {
     TempDir::new().map_err(|error| format!("cannot create the scratch root: {error}"))
 }
 
 /// Kills a process when the test ends, whether it passed or panicked.
-struct KillGuard(u32);
+pub(super) struct KillGuard(pub(super) u32);
 
 impl Drop for KillGuard {
     fn drop(&mut self) { drop(termination::signal("-KILL", self.0)); }
 }
 
-fn is_alive(pid: u32) -> bool {
+pub(super) fn is_alive(pid: u32) -> bool {
     Dir::open_ambient_dir("/proc", ambient_authority())
         .ok()
         .and_then(|proc_dir| proc_dir.open_dir(pid.to_string()).ok())
@@ -91,7 +91,7 @@ fn is_alive(pid: u32) -> bool {
 }
 
 /// Polls `predicate` for up to `limit`, so a signal's effect is not raced.
-fn settles_within(limit: Duration, predicate: impl Fn() -> bool) -> bool {
+pub(super) fn settles_within(limit: Duration, predicate: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if predicate() {
@@ -102,7 +102,7 @@ fn settles_within(limit: Duration, predicate: impl Fn() -> bool) -> bool {
     predicate()
 }
 
-fn recorded(root: &Path, name: &str) -> Result<u32, String> {
+pub(super) fn recorded(root: &Path, name: &str) -> Result<u32, String> {
     let directory = Dir::open_ambient_dir(root.join("handoff"), ambient_authority())
         .map_err(|error| format!("cannot open the handoff directory: {error}"))?;
     let bytes = directory

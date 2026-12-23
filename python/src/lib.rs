@@ -12,6 +12,7 @@ mod contract;
 mod inputs;
 mod paths;
 mod pool;
+mod pool_state;
 mod result;
 mod scratch;
 

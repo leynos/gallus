@@ -384,6 +384,45 @@ fn the_partial_report_keeps_request_metadata_and_session() {
 }
 
 /// Measures an adapter through the ordinary port without a `CaseRun` handle.
+/// The runner announces a stage's start once the child and its pipes are live,
+/// so a caller can distinguish an in-flight readiness wait from a stuck setup.
+#[tracing_test::traced_test]
+#[test]
+fn the_runner_emits_a_start_event_with_its_stage_name() {
+    let spec = ProcessSpec {
+        program: std::path::PathBuf::from("/bin/sh"),
+        arguments: vec![
+            std::ffi::OsString::from("-c"),
+            std::ffi::OsString::from("true"),
+        ],
+        environment: vec![(
+            std::ffi::OsString::from("PATH"),
+            std::ffi::OsString::from("/usr/bin:/bin"),
+        )],
+        working_directory: None,
+        stdin: Vec::new(),
+        deadline: Duration::from_secs(2),
+        cancellation: None,
+        started_event: Some(crate::agent_browser::process::StartedEvent {
+            adapter_id: 0,
+            generation: 1,
+            stage: READINESS,
+        }),
+    };
+    let output = crate::agent_browser::process::SystemRunner
+        .run(&spec)
+        .expect("the short shell command should succeed");
+    assert_eq!(
+        output.status,
+        Some(0),
+        "the start event probe must complete cleanly"
+    );
+    assert!(
+        logs_contain("browser batch started") && logs_contain("phase=\"readiness\""),
+        "the readiness stage start must be observable in the tracing output"
+    );
+}
+
 pub(super) fn measure_on(adapter: &AgentBrowserAdapter) -> CaseResult {
     let (contract, scenario, dpr) = scenario_request();
     let viewport = crate::case::Viewport::new(1280, 800, dpr).expect("the viewport is admitted");

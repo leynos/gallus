@@ -6,7 +6,7 @@
 //! live in their own modules; this file owns the exported Python class and its
 //! resource-scope contract.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
 use pyo3::{prelude::*, types::PyAny};
@@ -19,8 +19,9 @@ use crate::{
     Scenario,
     UnsupportedFeature,
     Viewport,
-    cancellation::{CheckOutcome, CheckRequest, interrupted, run_cancellable},
+    cancellation::{CheckOutcome, CheckRequest, interrupted, wait_for_case},
     paths::{resolve_pool_paths, which_agent_browser},
+    pool_state::PoolState,
     scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
 };
 
@@ -30,8 +31,9 @@ pub struct BrowserViewPool {
     adapter: Arc<AgentBrowserAdapter>,
     scratch: ScratchRoot,
     environment: Arc<dyn ScratchEnvironment>,
-    /// Set by `close`, so a later check fails instead of recreating scratch state.
-    is_closed: bool,
+    /// Closed state and outstanding supervised runs, guarded together so the
+    /// closed check and run registration are atomic.
+    state: Mutex<PoolState>,
 }
 
 #[pymethods]
@@ -84,22 +86,30 @@ impl BrowserViewPool {
     fn scratch_root(&self) -> String { self.scratch.path().display().to_string() }
 
     /// Leaves the resource scope and removes an owned scratch root.
-    #[pyo3(signature = (_exception_type, _exception_value, _traceback))]
     fn __exit__(
         &mut self,
+        py: Python<'_>,
         _exception_type: Option<&Bound<'_, PyAny>>,
         _exception_value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<bool> {
-        self.close()?;
+        self.close(py)?;
         Ok(false)
     }
 
-    /// Removes an owned scratch root explicitly. The pool is closed even when
-    /// removal fails, so a half-removed root is never re-adopted; ownership
-    /// stays set so a caller can retry `close`.
-    fn close(&mut self) -> PyResult<()> {
-        self.is_closed = true;
+    /// Removes an owned scratch root explicitly, after waiting for every
+    /// outstanding case supervisor to finish its verified cleanup. The pool is
+    /// closed even when removal fails, so a half-removed root is never
+    /// re-adopted; ownership stays set so a caller can retry `close`.
+    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        let runs = lock_state(&self.state).close();
+        // Wait for the supervisors with the GIL released so their cleanup can
+        // proceed without deadlocking any Python thread that needs the GIL.
+        py.detach(|| {
+            for run in &runs {
+                drop(run.wait_completed());
+            }
+        });
         self.scratch
             .close(self.environment.as_ref())
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
@@ -107,10 +117,12 @@ impl BrowserViewPool {
 
     /// Checks one scenario against one contract at one viewport.
     ///
-    /// Runs one case: launches browser processes, writes per-case directories,
-    /// and blocks until the best-effort case run (including cleanup and
-    /// recursive directory removal) completes; cleanup can start late or
-    /// overrun. A Python interrupt waits for the same shutdown path.
+    /// Runs one case on the native supervisor and waits for its result up to
+    /// the whole-case budget. A Python interrupt cancels the case and raises
+    /// `RunCancelled` promptly with the latest validated partial report; cleanup
+    /// continues in native code and `close` waits for it before removing an
+    /// owned scratch root. If the budget expires first, the returned result
+    /// reports pending cleanup while the supervisor retains ownership.
     ///
     /// # Returns
     ///
@@ -130,22 +142,45 @@ impl BrowserViewPool {
         contract: PyRef<'_, Contract>,
         viewport: PyRef<'_, Viewport>,
     ) -> PyResult<CaseResult> {
-        // A closed pool must not run a case: its scratch root is gone, and a
-        // fresh lease would recreate it as if the scope were still open.
-        if self.is_closed {
-            return Err(RunError::new_err("the pool is closed"));
-        }
-        let request = CheckRequest {
-            adapter: Arc::clone(&self.adapter),
-            scenario: scenario.inner.clone(),
-            contract: contract.inner.clone(),
-            viewport: viewport.inner,
+        let run = {
+            let mut state = lock_state(&self.state);
+            // A closed pool must not run a case: its scratch root is gone, and
+            // a fresh lease would recreate it as if the scope were still open.
+            if state.is_closed() {
+                return Err(RunError::new_err("the pool is closed"));
+            }
+            let request = CheckRequest {
+                adapter: Arc::clone(&self.adapter),
+                scenario: scenario.inner.clone(),
+                contract: contract.inner.clone(),
+                viewport: viewport.inner,
+            };
+            let run = request.start();
+            state.register(run.clone());
+            run
         };
-        match run_cancellable(py, request) {
+        match wait_for_case(py, &run) {
             CheckOutcome::Finished(result) => Ok(CaseResult { inner: result }),
             CheckOutcome::Interrupted { signal, report } => Err(interrupted(py, signal, report)),
         }
     }
+}
+
+impl Drop for BrowserViewPool {
+    fn drop(&mut self) {
+        // Dropping the pool must not leave supervisors writing into a scratch
+        // root that may be removed; wait for every outstanding run to finish
+        // its verified cleanup without needing the GIL.
+        for run in lock_state(&self.state).drain() {
+            drop(run.wait_completed());
+        }
+    }
+}
+
+fn lock_state(state: &Mutex<PoolState>) -> MutexGuard<'_, PoolState> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl BrowserViewPool {
@@ -169,7 +204,7 @@ impl BrowserViewPool {
             adapter: Arc::new(AgentBrowserAdapter::new(config)),
             scratch,
             environment,
-            is_closed: false,
+            state: Mutex::new(PoolState::default()),
         })
     }
 }
