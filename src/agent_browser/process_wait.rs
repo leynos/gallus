@@ -33,7 +33,8 @@ pub(super) fn wait_for_child(
             limit.saturating_duration_since(clock.now())
         });
         if remaining.is_zero() {
-            return WaitOutcome::classify(Ok(None), false);
+            let is_cancelled = cancellation.is_some_and(CancellationToken::is_cancelled);
+            return WaitOutcome::classify(Ok(None), is_cancelled);
         }
         let slice = remaining.min(CANCEL_POLL);
         match child.wait_timeout(slice) {
@@ -97,5 +98,84 @@ pub(super) fn receive_stream(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for cancellation classification when the wait budget is exhausted.
+
+    use std::{
+        process::{Child, Command, Stdio},
+        time::Duration,
+    };
+
+    use super::{
+        super::process_outcome::{Collection, resolve},
+        wait_for_child,
+    };
+    use crate::{
+        agent_browser::trace::SystemClock,
+        case::{CancellationToken, MeasurementFailure},
+    };
+
+    /// Kills and reaps a sleeping child even when an assertion unwinds.
+    struct ChildGuard(Child);
+
+    impl ChildGuard {
+        fn sleeping() -> Self {
+            let child = Command::new("/bin/sh")
+                .args(["-c", "exec sleep 30"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the sleeping child should start");
+            Self(child)
+        }
+    }
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _killed = self.0.kill();
+            let _reaped = self.0.wait();
+        }
+    }
+
+    /// Resolves a zero-budget wait for a live child under an optional token.
+    fn zero_budget_outcome(token: Option<&CancellationToken>) -> Option<MeasurementFailure> {
+        let mut child = ChildGuard::sleeping();
+        let wait = wait_for_child(&mut child.0, Duration::ZERO, token, &SystemClock);
+        resolve(
+            wait,
+            Collection::Complete {
+                stdout: Vec::new(),
+                is_truncated: false,
+            },
+        )
+        .err()
+    }
+
+    #[test]
+    fn an_exhausted_uncancelled_wait_remains_a_timeout() {
+        let outcome = zero_budget_outcome(None);
+        assert!(
+            matches!(
+                &outcome,
+                Some(MeasurementFailure::Timeout { phase }) if phase == "batch"
+            ),
+            "an exhausted wait without cancellation must remain a timeout: {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn cancellation_is_preserved_when_the_wait_budget_is_exhausted() {
+        let token = CancellationToken::new();
+        token.cancel();
+        let outcome = zero_budget_outcome(Some(&token));
+        assert!(
+            matches!(&outcome, Some(MeasurementFailure::Cancelled { .. })),
+            "cancellation must outrank a zero-budget timeout: {outcome:?}"
+        );
     }
 }

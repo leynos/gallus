@@ -31,6 +31,7 @@ from interrupt_support import (
 )
 from process_handles import (
     kill_process,
+    open_marker_process,
     open_process,
     process_exited,
     wait_for_process_exit,
@@ -259,13 +260,11 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
             "the readiness wait must be positively recorded as in flight"
             " before SIGINT"
         )
-        wrapper_pid = int(marker.read_text(encoding="utf-8").strip())
-        wrapper_handle = open_process(wrapper_pid)
+        wrapper_pid, wrapper_handle = open_marker_process(marker)
         assert wrapper_handle is not None, (
             f"the readiness wrapper process {wrapper_pid} must be alive before SIGINT"
         )
-        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
-        survivor_handle = open_process(survivor_pid)
+        survivor_pid, survivor_handle = open_marker_process(survivor_file)
         assert survivor_handle is not None, (
             f"the owned survivor process {survivor_pid} must be alive before SIGINT"
         )
@@ -337,4 +336,13 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
     assert "FOLLOWUP=passed" in stdout, (
         "a clean follow-up case must pass after the verified cleanup:"
         f" {stdout!r} {stderr!r}"
+    )
+
+
+def test_a_reused_pid_identity_is_rejected_without_signalling() -> None:
+    """A marker's creation identity is checked before opening a process handle."""
+    handle = open_process(os.getpid(), "0")
+    assert handle is None, (
+        "a pidfd must not be returned when the live process identity does not"
+        " match the marker"
     )

@@ -128,7 +128,7 @@ def close_started_path(root: Path) -> Path:
     -------
     Path
         Path of the wrapper's close-started marker, whose content is the close
-        process identifier.
+        process's PID and creation start-time identity.
     """
     return root / CLOSE_STARTED_NAME
 
@@ -160,10 +160,11 @@ def readiness_wrapper(
     and each invocation is recorded in the log returned by
     :func:`wrapper_log`. The first `wait` batch records its process, spawns a
     detached TERM-ignoring descendant that inherits the lease environment, and
-    then blocks until cancelled. The descendant publishes its own PID only after
-    `setsid` and the TERM trap are in place, and the marker is published
-    atomically last, so its appearance proves both the readiness wait is in
-    flight and the owned survivor exists. A `close` invocation with
+    then blocks until cancelled. The descendant publishes its own PID and
+    kernel start-time identity only after `setsid` and the TERM trap are in
+    place, and the marker is published atomically last, so its appearance
+    proves both the readiness wait is in flight and the owned survivor exists.
+    A `close` invocation with
     `close_gate` waits for the gate, then ends without forwarding because the
     gated tests intercept the readiness wait and open no real CLI session. This
     holds cleanup unfinished while staying inside the cancellation cap, proving
@@ -181,8 +182,8 @@ def readiness_wrapper(
     Returns
     -------
     tuple[Path, Path, Path]
-        The wrapper script, the readiness marker, and the survivor PID file, in
-        that order.
+        The wrapper script, the readiness identity marker, and the survivor
+        identity file, in that order. Each marker publishes ``<pid> <start>``.
     """
     marker = root / "readiness.marker"
     survivor = root / "readiness.survivor"
@@ -210,6 +211,11 @@ def log(message):
     with open(LOG, "a", encoding="utf-8") as handle:
         handle.write(message + "\\n")
 
+def process_identity():
+    with open("/proc/self/stat", encoding="utf-8") as handle:
+        fields = handle.read().rsplit(")", 1)[1].split()
+    return str(os.getpid()) + " " + fields[19]
+
 args = sys.argv[1:]
 log("INVOKE " + " ".join(args))
 data = sys.stdin.buffer.read() if "close" not in args else b""
@@ -219,7 +225,7 @@ if "close" in args:
     log("ROOT_AT_CLOSE=" + ("1" if Path.cwd().parent.is_dir() else "0"))
     marker_tmp = CLOSE_STARTED + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
-        handle.write(str(os.getpid()))
+        handle.write(process_identity())
     os.replace(marker_tmp, CLOSE_STARTED)
     if CLOSE_GATE:
         gate = Path(CLOSE_GATE)
@@ -252,7 +258,7 @@ is_readiness = (
     and commands[0][0] == "wait"
 )
 if is_readiness and not os.path.exists(MARKER):
-    init = r'''trap '' TERM; printf '%s' "$$" > "$1.tmp" && mv "$1.tmp" "$1"; while :; do sleep 1; done'''
+    init = r'''trap '' TERM; awk '{{print $1, $22}}' /proc/$$/stat > "$1.tmp" && mv "$1.tmp" "$1"; while :; do sleep 1; done'''
     descendant = subprocess.Popen(
         ["/usr/bin/setsid", "/bin/sh", "-c", init, "sh", SURVIVOR],
         stdin=subprocess.DEVNULL,
@@ -269,7 +275,7 @@ if is_readiness and not os.path.exists(MARKER):
         sys.exit(1)
     marker_tmp = MARKER + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
-        handle.write(str(os.getpid()))
+        handle.write(process_identity())
     os.replace(marker_tmp, MARKER)
     time.sleep(120)
     sys.exit(0)

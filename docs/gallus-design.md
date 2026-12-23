@@ -796,11 +796,12 @@ cleanup with the supervisor still owning the slot and records the caller's
 measured elapsed wait; completion that wins the race returns the final result
 without an expiry event. A cleanup that fails verification withholds
 process-wide browser admission, so a fresh adapter cannot overlap a possibly
-live tree. Recursive directory removal and synchronous termination commands
-remain the accepted non-interruptible residual in
-[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
-whole-case budget is bounded, but cleanup already started can still finish
-after the deadline.
+live tree; a clean survivor rescan makes a close, removal, or termination
+failure ownership-verified and releases admission. Recursive directory removal
+and synchronous termination commands remain the accepted non-interruptible
+residual in [issue #25](https://github.com/leynos/gallus/issues/25); the
+caller-observed whole-case budget is bounded, but cleanup already started can
+still finish after the deadline.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,
@@ -1151,10 +1152,12 @@ capabilities remain proposals.
   from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
   `DrainGuard::drain` before survivor inspection, so no owned browser tree or
   scratch directory outlives the process. Cleanup failure quarantines the
-  adapter; a cleanup that fails verification (close, survivor scan,
-  termination, or an unverified process) also withholds process-wide admission
-  until the process ends, while a clean survivor scan makes a close or removal
-  failure ownership-verified and does not withhold admission. The adapter's own
+  adapter; a cleanup that fails verification (a failed or truncated survivor
+  scan, a surviving owned process, or an unverified process) also withholds
+  process-wide admission until the process ends. Ownership verification comes
+  from the survivor rescan alone: a close, removal, or termination failure
+  whose rescan is clean releases admission, although the failure is still
+  reported and the owning adapter remains quarantined. The adapter's own
   quarantine is checked before admission, so it still reports `Quarantined`
   while other adapters report `Busy`. There is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not

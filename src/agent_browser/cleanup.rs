@@ -86,19 +86,42 @@ impl CleanupEvent {
     }
 }
 
+/// The survivor inspection outcome: failures are reported independently of
+/// whether the rescan verified that no owned or unverified process remains.
+struct SurvivorInspection {
+    failure: Option<MeasurementFailure>,
+    is_ownership_verified: bool,
+}
+
+impl SurvivorInspection {
+    const fn unverified(failure: Option<MeasurementFailure>) -> Self {
+        Self {
+            failure,
+            is_ownership_verified: false,
+        }
+    }
+
+    const fn verified(failure: Option<MeasurementFailure>) -> Self {
+        Self {
+            failure,
+            is_ownership_verified: true,
+        }
+    }
+}
+
 impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
         ownership: &CaseOwnership,
         generation: u64,
         deadline: Option<Instant>,
-    ) -> Option<MeasurementFailure> {
+    ) -> SurvivorInspection {
         // The scan itself is bounded by `deadline`: a `/proc` walk can outlast
         // the budget under load, and a truncated walk is a failure, not a clean
         // result, so an unvisited process is never assumed absent.
         let scan = match self.scan_survivors_before(ownership, generation, deadline) {
             Ok(scan) => scan,
-            Err(failure) => return Some(failure),
+            Err(failure) => return SurvivorInspection::unverified(Some(failure)),
         };
         // Verified-owned processes are terminated first, whatever else the
         // scan found, so a labelled stranger cannot strand the real workload.
@@ -127,12 +150,20 @@ impl AgentBrowserAdapter {
         // not authority to kill — so their presence outranks any survivor the
         // rescan reports and quarantines the slot instead.
         if let Some(failure) = unverified_failure(&scan) {
-            return termination.or(Some(failure));
+            return SurvivorInspection::unverified(termination.or(Some(failure)));
         }
-        let survivors = had_owned
-            .then(|| self.remaining_survivors(ownership, generation, deadline))
-            .flatten();
-        termination.or(survivors)
+        if !had_owned {
+            return SurvivorInspection::verified(termination);
+        }
+        // Ownership is verified by the rescan alone: a termination error is
+        // reported, but a clean rescan proves no owned process remains and
+        // releases process-wide admission.
+        let rescan = self.remaining_survivors(ownership, generation, deadline);
+        let is_ownership_verified = rescan.is_none();
+        SurvivorInspection {
+            failure: termination.or(rescan),
+            is_ownership_verified,
+        }
     }
 
     fn scan_survivors_before(
@@ -274,12 +305,14 @@ impl AgentBrowserAdapter {
         let request = close_request(remaining_close, cancellation);
         let close = self.close_session(lease, &request);
         let verification_deadline = self.verification_deadline(deadline);
-        let survivors = self.inspect_survivors_within(
+        let SurvivorInspection {
+            failure: survivors,
+            is_ownership_verified,
+        } = self.inspect_survivors_within(
             &lease.ownership(),
             lease.generation,
             verification_deadline,
         );
-        let is_ownership_verified = survivors.is_none();
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);

@@ -5,7 +5,7 @@
 //! another invocation because each case owns its own token. The flag is checked
 //! with relaxed ordering: it carries control intent only, and every effectful
 //! observation that follows it (a child exit, a directory removal) has its own
-//! synchronisation.
+//! synchronization.
 //!
 //! ```rust
 //! use gallus::case::CancellationToken;

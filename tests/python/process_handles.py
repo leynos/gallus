@@ -3,6 +3,8 @@
 A process identifier (PID) is only a number and can be reused after a process
 exits. A process-handle descriptor is an operating-system pidfd bound to the
 original process, so saving one avoids signalling an unrelated replacement.
+Markers publish a PID together with the kernel start-time identity, which is
+checked before a descriptor is accepted.
 """
 
 from __future__ import annotations
@@ -11,21 +13,80 @@ import os
 import select
 import signal
 import time
+from pathlib import Path
 
 
-def open_process(pid: int) -> int | None:
-    """Opens a process-handle descriptor for a live PID.
+def process_start_time(pid: int) -> str | None:
+    """Returns a process's kernel creation identity from ``/proc/<pid>/stat``.
 
     Parameters
     ----------
     pid : int
-        Process identifier that is known to be alive when the handle is opened.
+        Process identifier whose start-time field is read.
+
+    Returns
+    -------
+    str | None
+        The start-time field (field 22) or ``None`` when the process is gone
+        or its stat record cannot be parsed.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    tail = stat.rsplit(")", 1)
+    if len(tail) != 2:
+        return None
+    fields = tail[1].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def read_process_marker(path: Path) -> tuple[int, str]:
+    """Reads a PID and its published creation identity from a marker file.
+
+    Parameters
+    ----------
+    path : Path
+        Marker containing ``<pid> <start-time>``.
+
+    Returns
+    -------
+    tuple[int, str]
+        The published process identifier and start-time identity.
+
+    Raises
+    ------
+    ValueError
+        If the marker does not contain exactly two fields.
+    """
+    fields = path.read_text(encoding="utf-8").split()
+    if len(fields) != 2:
+        raise ValueError(
+            f"process marker {path} must contain a pid and start time: {fields!r}"
+        )
+    return int(fields[0]), fields[1]
+
+
+def open_process(pid: int, expected_start_time: str) -> int | None:
+    """Opens a process-handle descriptor bound to a verified process identity.
+
+    The descriptor is opened before reading the live identity, so a PID that
+    was reused between reading a marker and opening binds the replacement only
+    long enough to detect the mismatch. A mismatch closes the descriptor
+    without signalling.
+
+    Parameters
+    ----------
+    pid : int
+        Process identifier recorded in a marker.
+    expected_start_time : str
+        Creation start time published with ``pid``.
 
     Returns
     -------
     int | None
-        A process-handle descriptor bound to the original process, or ``None``
-        when that process has already exited.
+        A process-handle descriptor bound to the identified process, or
+        ``None`` when that process has exited or the identity differs.
 
     Raises
     ------
@@ -34,9 +95,39 @@ def open_process(pid: int) -> int | None:
         the process being gone.
     """
     try:
-        return os.pidfd_open(pid, 0)
+        pidfd = os.pidfd_open(pid, 0)
     except ProcessLookupError:
         return None
+    if process_start_time(pid) != expected_start_time:
+        os.close(pidfd)
+        return None
+    return pidfd
+
+
+def open_marker_process(path: Path) -> tuple[int, int | None]:
+    """Reads a process marker and opens a verified process handle.
+
+    Parameters
+    ----------
+    path : Path
+        Marker containing ``<pid> <start-time>``.
+
+    Returns
+    -------
+    tuple[int, int | None]
+        The marker's PID and a process-handle descriptor for the matching live
+        process, or ``None`` when it has exited or its PID was reused.
+
+    Raises
+    ------
+    ValueError
+        If the marker is malformed.
+    OSError
+        If the operating system refuses the handle for a reason other than the
+        process being gone.
+    """
+    pid, start_time = read_process_marker(path)
+    return pid, open_process(pid, start_time)
 
 
 def process_exited(pidfd: int | None) -> bool:

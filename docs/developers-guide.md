@@ -393,10 +393,11 @@ publishing each failure together with its aggregate batch outcome; `process.rs`
 and `process_streams.rs` own child start/handoff and bounded streams;
 `process_wait.rs` polls child waits and stream drains in cancellation-bounded
 slices; `process_outcome.rs` resolves wait and collection outcomes;
-`admission.rs` withholds process-wide admission after unverified cleanup;
-`drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s `drain`
-and the `DrainGuard` returned by `drain_guard` can wait for them before process
-exit or during unwinding; and the `width_driver*.rs` test modules cover
+`admission.rs` withholds process-wide admission after unverified cleanup, where
+ownership verification comes from the survivor rescan rather than a termination
+error; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
+`drain` and the `DrainGuard` returned by `drain_guard` can wait for them before
+process exit or during unwinding; and the `width_driver*.rs` test modules cover
 staging, prompt cancellation, admission retention, delayed removal and
 quarantine, drain-guard unwinding and oversized probe preparation with injected
 seams and a stand-in CLI.
@@ -431,9 +432,11 @@ without one before lease evidence; a non-`KeyboardInterrupt` signal-handler
 exception keeps its own type and message, with the partial report attached when
 available. On deadline expiry, the Python wait loop calls `expire_wait_result`
 with its measured elapsed time. Cancellation returns without joining the
-supervisor; `close()` and `__exit__` wait with the GIL released. The `pyo3`
-dependency omits the deprecated `extension-module` Cargo feature: maturin 1.16
-sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+supervisor; `close()`, `__exit__`, and a destructor attached to Python wait
+with the GIL released, while a Rust-only drop with no attached interpreter
+still waits directly. The `pyo3` dependency omits the deprecated
+`extension-module` Cargo feature: maturin 1.16 sets
+`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
 test binary can run the scratch-root, path-resolution and pool-construction
 unit tests using fake environments and working directories.

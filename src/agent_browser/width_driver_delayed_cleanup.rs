@@ -86,10 +86,12 @@ fn short_budget(root: &TempDir) -> crate::agent_browser::AgentBrowserConfig {
 }
 
 /// Measures the adapter while its cleanup is gated, returning at the caller
-/// budget.
+/// budget. A receive failure releases the gate before propagating so the
+/// scoped measurement thread can finish and be joined.
 fn await_gated_result(
     adapter: &AgentBrowserAdapter,
     reached_rx: &mpsc::Receiver<()>,
+    release: &mut ReleaseOnDrop,
 ) -> CaseResult {
     let (result_tx, result_rx) = mpsc::channel();
     std::thread::scope(|scope| {
@@ -99,12 +101,17 @@ fn await_gated_result(
                 // The test stopped listening; its assertions report the result.
             }
         });
-        reached_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the gated cleanup must start before the caller deadline");
-        let pending = result_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("measure must return at its caller budget while cleanup is gated");
+        if let Err(error) = reached_rx.recv_timeout(Duration::from_secs(5)) {
+            release.send();
+            panic!("the gated cleanup must start before the caller deadline: {error}");
+        }
+        let pending = match result_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(pending) => pending,
+            Err(error) => {
+                release.send();
+                panic!("measure must return at its caller budget while cleanup is gated: {error}");
+            }
+        };
         handle.join().expect("the measure thread should finish");
         pending
     })
@@ -185,7 +192,7 @@ fn a_delayed_removal_past_the_caller_budget_keeps_ownership() {
         short_config(&root),
     );
     let mut release = ReleaseOnDrop(Some(release_tx));
-    let pending = await_gated_result(&adapter, &reached_rx);
+    let pending = await_gated_result(&adapter, &reached_rx, &mut release);
     assert_pending_cleanup(&pending, "a gated removal");
     assert!(
         !super::fake::is_empty(root.path()),
@@ -233,7 +240,7 @@ fn a_delayed_survivor_termination_past_the_caller_budget_keeps_ownership() {
         short_config(&root),
     );
     let mut release = ReleaseOnDrop(Some(release_tx));
-    let pending = await_gated_result(&adapter, &reached_rx);
+    let pending = await_gated_result(&adapter, &reached_rx, &mut release);
     assert_pending_cleanup(&pending, "a gated termination");
     assert!(
         !super::fake::is_empty(root.path()),

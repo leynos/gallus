@@ -220,6 +220,27 @@ means prose guides and ADRs excluding ExecPlans.
   `make width-python` (25 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
   allowed unmaintained warning) all pass.
+- [x] (2026-12-23 16:10Z) Sixth local review repair round: ownership
+  verification now comes from the survivor rescan alone (`SurvivorInspection`),
+  so a termination error with a clean rescan releases process-wide admission
+  while still reporting the cleanup failure and quarantining the adapter;
+  `wait_for_child` preserves cancellation when its wait budget is exhausted;
+  Python `Drop` detaches from the interpreter around the cleanup wait and falls
+  back to a direct wait without an attached interpreter; delayed-removal and
+  live delayed-removal test helpers release their gate before propagating a
+  receive timeout; the snapshot sampler rereads the report after observing
+  completion; the Python signal test launches strace with `--kill-on-exit`;
+  wrapper, survivor, and close markers publish `<pid> <start-time>` and test
+  handles verify that identity before opening or signalling; the cancellation
+  module uses Oxford spelling. Validation: `make check-fmt`, `make lint`
+  (including Python clippy and Whitaker), `make test` (347 passed, 18 skipped,
+  6 doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make markdownlint` (27 files, 0 issues) and `make spelling`,
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
+  allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -463,9 +484,11 @@ means prose guides and ADRs excluding ExecPlans.
   only the adapter slot. The supervisor checks the adapter's quarantine before
   asking for admission, so the quarantined adapter keeps reporting
   `Quarantined` while another adapter sharing the admission gate reports
-  `Busy`. A close or removal failure whose survivor scan is clean is
-  ownership-verified and releases admission; a scan failure, unverified
-  process, surviving owned process, or failed termination withholds it
+  `Busy`. Ownership verification is derived from the survivor rescan alone: a
+  close, removal, or termination failure whose rescan is clean is
+  ownership-verified and releases admission, while the failure is still
+  reported and the owning adapter remains quarantined; a scan failure,
+  unverified process, or surviving owned process withholds admission
   permanently for this process and logs `category = "unverified_cleanup"`.
   Rationale: a quarantined slot plus a fresh adapter in the same process could
   otherwise overlap a still-live browser tree.
@@ -487,6 +510,13 @@ means prose guides and ADRs excluding ExecPlans.
   signal-handler exception's type and message and attaches the partial report
   when one exists; a pre-lease interrupt raises `RunCancelled` with no report
   and no invented session.
+- D25. Survivor ownership verification is independent of a termination error.
+  `inspect_survivors_within` reports the termination error as the cleanup
+  failure but derives `is_ownership_verified` from the rescan alone: a clean
+  rescan releases process-wide admission while the owning adapter remains
+  quarantined; a rescan that fails or finds an owned or unverified process
+  withholds admission. Rationale: a failed signal attempt does not imply a live
+  owned process when the independent rescan proves none remains.
 
 ## Outcomes & retrospective
 

@@ -30,7 +30,7 @@ from interrupt_support import (
 )
 from process_handles import (
     kill_process,
-    open_process,
+    open_marker_process,
     process_exited,
     wait_for_process_exit,
 )
@@ -200,6 +200,7 @@ def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> No
     # partial line before the lease returns and evidence is published.
     command = [
         "strace",
+        "--kill-on-exit",
         "-f",
         "-s",
         "256",
@@ -301,13 +302,11 @@ def test_a_custom_signal_handler_keeps_its_exception_type_and_message(
         assert wait_for_path(marker, 90), (
             "the readiness wait must be in flight before SIGINT"
         )
-        wrapper_pid = int(marker.read_text(encoding="utf-8").strip())
-        wrapper_handle = open_process(wrapper_pid)
+        wrapper_pid, wrapper_handle = open_marker_process(marker)
         assert wrapper_handle is not None, (
             f"the readiness wrapper process {wrapper_pid} must be alive before SIGINT"
         )
-        survivor_pid = int(survivor_file.read_text(encoding="utf-8").strip())
-        survivor_handle = open_process(survivor_pid)
+        survivor_pid, survivor_handle = open_marker_process(survivor_file)
         assert survivor_handle is not None, (
             f"the owned survivor process {survivor_pid} must be alive before SIGINT"
         )

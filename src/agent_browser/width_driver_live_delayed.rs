@@ -61,9 +61,12 @@ impl Drop for ReleaseOnDrop {
 }
 
 /// Measures the adapter while removal is gated, returning at the caller budget.
+/// A receive failure releases the gate before propagating so the scoped
+/// measurement thread can finish and be joined.
 fn await_gated_result(
     adapter: &AgentBrowserAdapter,
     reached_rx: &mpsc::Receiver<()>,
+    release: &mut ReleaseOnDrop,
 ) -> CaseResult {
     let (result_tx, result_rx) = mpsc::channel();
     std::thread::scope(|scope| {
@@ -73,12 +76,20 @@ fn await_gated_result(
                 // The test stopped listening; its assertions report the result.
             }
         });
-        reached_rx
-            .recv_timeout(Duration::from_secs(40))
-            .expect("the directory removal must enter before the caller deadline");
-        let pending = result_rx
-            .recv_timeout(Duration::from_secs(40))
-            .expect("measure must return at its 30-second caller budget while removal is gated");
+        if let Err(error) = reached_rx.recv_timeout(Duration::from_secs(40)) {
+            release.send();
+            panic!("the directory removal must enter before the caller deadline: {error}");
+        }
+        let pending = match result_rx.recv_timeout(Duration::from_secs(40)) {
+            Ok(pending) => pending,
+            Err(error) => {
+                release.send();
+                panic!(
+                    "measure must return at its 30-second caller budget while removal is gated: \
+                     {error}"
+                );
+            }
+        };
         handle.join().expect("the measure thread should finish");
         pending
     })
@@ -162,7 +173,7 @@ fn the_default_budget_bounds_a_delayed_removal() {
     let _drain = adapter.drain_guard();
     let mut release = ReleaseOnDrop(Some(release_tx));
     let started = Instant::now();
-    let pending = await_gated_result(&adapter, &reached_rx);
+    let pending = await_gated_result(&adapter, &reached_rx, &mut release);
     assert_pending_outcome(&pending, started.elapsed(), config.case_budget);
     assert!(
         has_case_directory(root.path()),

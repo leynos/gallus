@@ -68,6 +68,7 @@ pub(super) fn stage_of(spec: &ProcessSpec) -> &'static str { FakeStage::classify
 pub(super) struct FakeProcessTable {
     scans: Mutex<Vec<Result<OwnershipScan, String>>>,
     terminated: Mutex<Vec<(Vec<u32>, Duration)>>,
+    termination_error: Option<String>,
 }
 
 impl FakeProcessTable {
@@ -75,6 +76,15 @@ impl FakeProcessTable {
         Self {
             scans: Mutex::new(scans),
             terminated: Mutex::new(Vec::new()),
+            termination_error: None,
+        }
+    }
+
+    pub(super) fn failing_termination(scans: Vec<Result<OwnershipScan, String>>) -> Self {
+        Self {
+            scans: Mutex::new(scans),
+            terminated: Mutex::new(Vec::new()),
+            termination_error: Some("termination denied".to_owned()),
         }
     }
 
@@ -110,7 +120,9 @@ impl ProcessTable for FakeProcessTable {
         if let Ok(mut terminated) = self.terminated.lock() {
             terminated.push((processes.to_vec(), grace));
         }
-        Ok(())
+        self.termination_error
+            .as_ref()
+            .map_or(Ok(()), |error| Err(error.clone()))
     }
 }
 

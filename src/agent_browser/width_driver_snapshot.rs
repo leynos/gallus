@@ -20,17 +20,23 @@ use crate::{
     case::{BatchOutcome, CancellationToken, CaseResult},
 };
 
+/// Returns the readiness cancellation report when one is published.
+fn readiness_report(run: &CaseRun) -> Option<CaseResult> {
+    run.cancellation_report()
+        .filter(|report| report.reason().name() == "readiness")
+}
+
 /// Waits for the first cancellation report carrying the readiness failure.
 fn sampled_readiness_failure(run: &CaseRun) -> Option<CaseResult> {
     loop {
-        if run.is_finished() {
-            return None;
+        let report = readiness_report(run);
+        if report.is_some() {
+            return report;
         }
-        let Some(report) = run.cancellation_report() else {
-            continue;
-        };
-        if report.reason().name() == "readiness" {
-            return Some(report);
+        if run.is_finished() {
+            // Publication precedes completion; re-read after observing
+            // completion so a readiness report published in between is seen.
+            return readiness_report(run);
         }
     }
 }

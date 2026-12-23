@@ -164,7 +164,10 @@ or leave its scope for root removal. A closed pool rejects further `check()`
 calls with `RunError`. A follow-up case is admitted only after verified-clean
 completion; failed verification quarantines the adapter and rejects further
 checks, and withholds process-wide browser admission so other pools in the same
-process report a busy rejection until the process ends.
+process report a busy rejection until the process ends. A close, removal, or
+termination failure whose survivor rescan is clean remains ownership-verified:
+the owning adapter still reports quarantine, but another pool is not blocked by
+the process-wide gate.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result; the budget starts before dispatch

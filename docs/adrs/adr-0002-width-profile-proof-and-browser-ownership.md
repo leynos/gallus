@@ -121,9 +121,11 @@ A cleanup that fails verification withholds process-wide browser admission as
 well as quarantining the adapter: the adapter reports `Quarantined`, while
 another adapter in the same process reports `Busy` until the process ends. This
 prevents a fresh adapter from overlapping a possibly live browser tree after a
-failed close, survivor scan, termination or unverified process. A close or
-removal failure whose survivor scan is clean is ownership-verified and does not
-withhold admission.
+failed or truncated survivor scan, a surviving owned process, or an unverified
+process. Ownership verification is derived from the survivor rescan alone: a
+close, removal, or termination failure whose rescan is clean is
+ownership-verified and does not withhold admission, while the failure is still
+reported and the owning adapter remains quarantined.
 
 Caller deadline accounting begins before dispatch: both the Rust `measure` path
 and the Python `check` path capture their start instant before starting or

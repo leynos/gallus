@@ -177,9 +177,20 @@ impl Drop for BrowserViewPool {
     fn drop(&mut self) {
         // Dropping the pool must not leave supervisors writing into a scratch
         // root that may be removed; wait for every outstanding run to finish
-        // its verified cleanup without needing the GIL.
-        let runs = lock_state(&self.state).drain();
-        wait_for_runs(runs, "drop");
+        // its verified cleanup. PyO3 may call this destructor while attached to
+        // Python, so detach around the wait; a Rust-only drop with no attached
+        // interpreter still waits directly.
+        let mut pending = Some(lock_state(&self.state).drain());
+        let attached = Python::try_attach(|py| {
+            if let Some(runs) = pending.take() {
+                py.detach(|| wait_for_runs(runs, "drop"));
+            }
+        });
+        if attached.is_none()
+            && let Some(runs) = pending.take()
+        {
+            wait_for_runs(runs, "drop");
+        }
     }
 }
 

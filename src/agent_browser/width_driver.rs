@@ -59,6 +59,8 @@ mod snapshot_tests;
 mod support;
 #[path = "width_driver_table.rs"]
 mod table_tests;
+#[path = "width_driver_termination_admission.rs"]
+mod termination_admission;
 #[path = "width_driver_verdicts.rs"]
 mod verdicts;
 

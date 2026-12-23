@@ -30,7 +30,7 @@ from interrupt_support import (
     wait_for_path,
     wrapper_log,
 )
-from process_handles import kill_process, open_process, process_exited
+from process_handles import kill_process, open_marker_process, process_exited
 
 CLOSE_CHILD = """\
 import os
@@ -173,10 +173,8 @@ def _interrupt(
         assert wait_for_path(marker, 90), (
             "the readiness wait must be positively recorded as in flight before SIGINT"
         )
-        wrapper_handle = open_process(int(marker.read_text(encoding="utf-8").strip()))
-        survivor_handle = open_process(
-            int(survivor_file.read_text(encoding="utf-8").strip())
-        )
+        _, wrapper_handle = open_marker_process(marker)
+        _, survivor_handle = open_marker_process(survivor_file)
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         if gate is not None:
@@ -184,8 +182,7 @@ def _interrupt(
             assert wait_for_path(close_marker, 90), (
                 "the gated close must run before the test releases it"
             )
-            close_pid = int(close_marker.read_text(encoding="utf-8").strip())
-            close_handle = open_process(close_pid)
+            _, close_handle = open_marker_process(close_marker)
             assert wait_for_path(enter_marker, 90), (
                 "the child must reach its close or drop call before the gate releases"
             )
