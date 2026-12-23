@@ -6,7 +6,6 @@
 //! supervisor retains admission and scratch ownership until the gate releases.
 
 use std::{
-    collections::VecDeque,
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
@@ -16,7 +15,7 @@ use tempfile::TempDir;
 use super::{
     cancel_support::{GatedDirectories, gated_adapter, measure_on, short_config},
     fake::{FakeRunner, Mode},
-    support::FakeProcessTable,
+    support::{FakeProcessTable, GatedTerminationTable},
 };
 use crate::{
     agent_browser::{
@@ -25,8 +24,8 @@ use crate::{
         Support,
         admission::{Admission, SharedAdmission},
         fs::SystemDirectoryOps,
-        ownership::{CaseOwnership, OwnershipScan, ProcessTable},
-        trace::{Clock, SystemClock},
+        ownership::{OwnershipScan, ProcessTable},
+        trace::SystemClock,
     },
     case::{BatchOutcome, CaseResult, CaseStatus},
 };
@@ -44,61 +43,6 @@ impl ReleaseOnDrop {
 
 impl Drop for ReleaseOnDrop {
     fn drop(&mut self) { self.send(); }
-}
-
-/// A process table whose survivor scan owns one process, records every scan
-/// deadline, rejects expired deadlines, and blocks termination until released.
-struct GatedTerminationTable {
-    scans: Mutex<VecDeque<OwnershipScan>>,
-    deadlines: Mutex<Vec<Option<Instant>>>,
-    reached: mpsc::Sender<()>,
-    release: Mutex<mpsc::Receiver<()>>,
-}
-
-impl GatedTerminationTable {
-    fn deadlines(&self) -> Vec<Option<Instant>> {
-        self.deadlines
-            .lock()
-            .map_or_else(|_| Vec::new(), |deadlines| deadlines.clone())
-    }
-}
-
-impl ProcessTable for GatedTerminationTable {
-    fn scan(&self, _ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
-        self.scans.lock().map_or_else(
-            |_| Err("the termination scan lock is poisoned".to_owned()),
-            |mut scans| Ok(scans.pop_front().unwrap_or_default()),
-        )
-    }
-
-    fn scan_before(
-        &self,
-        ownership: &CaseOwnership,
-        deadline: Option<Instant>,
-        clock: &dyn Clock,
-    ) -> Result<OwnershipScan, String> {
-        if let Ok(mut deadlines) = self.deadlines.lock() {
-            deadlines.push(deadline);
-        }
-        if deadline.is_some_and(|limit| clock.now() >= limit) {
-            return Err("the process scan reached its deadline".to_owned());
-        }
-        self.scan(ownership)
-    }
-
-    fn terminate(&self, _processes: &[u32], _grace: Duration) -> Result<(), String> {
-        let _ = self.reached.send(()).ok();
-        let receiver = self
-            .release
-            .lock()
-            .map_err(|_| "the termination gate lock is poisoned".to_owned())?;
-        match receiver.recv_timeout(Duration::from_secs(30)) {
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => Ok(()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err("the termination gate was not released".to_owned())
-            }
-        }
-    }
 }
 
 /// Builds a one-second caller budget so a gated cleanup starts well before the
@@ -203,12 +147,7 @@ fn termination_fixture(
 ) {
     let (reached_tx, reached_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
-    let table = Arc::new(GatedTerminationTable {
-        scans: Mutex::new(VecDeque::from(scans)),
-        deadlines: Mutex::new(Vec::new()),
-        reached: reached_tx,
-        release: Mutex::new(release_rx),
-    });
+    let table = Arc::new(GatedTerminationTable::new(scans, reached_tx, release_rx));
     let admission = Arc::new(SharedAdmission::default());
     let runner = FakeRunner::with_close_delay(Mode::WellFormed(super::well_formed()), close_delay);
     let adapter = AgentBrowserAdapter::with_support(

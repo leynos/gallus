@@ -73,6 +73,19 @@ means prose guides and ADRs excluding ExecPlans.
 - Architecture: escalate if verified teardown cannot preserve the existing
   `ProcessRunner`, `ProcessTable`, and `DirectoryOps` seams.
 
+### Budget escalation (recorded 2026-12-23)
+
+At head `b4578f3`, the comparison against the base has 75 non-ExecPlan files,
+8,120 net code lines, 168 net configuration lines and 223 net documentation
+lines, exceeding the file, code and configuration escalation triggers. The
+owner's implementation instruction of 2026-12-22 and its direction to action
+all requested review changes authorized this expanded scope across the seven
+review-repair rounds and the deterministic coverage required to discharge the
+acceptance criteria and fail-closed cleanup invariants. The escalation is
+recorded here with the owner's decision to continue rather than re-scope, and
+the ceilings are revised to 90 files, 9,000 net code lines and 200 net
+configuration lines. Documentation remains within its 450-line ceiling.
+
 ## Risks
 
 - Risk: a cancelled case's supervisor finishes cleanup after `check` returns;
@@ -241,7 +254,21 @@ means prose guides and ADRs excluding ExecPlans.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
   allowed unmaintained warning) all pass.
-- [x] (2026-12-23 17:05Z) Seventh repair round, addressing hosted assessment
+- [x] (2026-12-23 14:57Z) Eighth repair round, addressing the hosted ExecPlan
+  assessment's remaining concerns: moved `GatedTerminationTable` into the
+  shared adapter test-support module so
+  `src/agent_browser/width_driver_delayed_cleanup.rs` is 339 lines, below the
+  400-line constraint; recorded the budget escalation against the comparison
+  base and its revised ceilings in `Tolerances`; and recorded the owner's
+  continuation decision. Validation repeated after the move: `make check-fmt`,
+  `make lint`, `make test` (351 passed, 18 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (27 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (20
+  passed), `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
+  allowed unmaintained warning) all pass.
+- [x] (2026-12-23 14:45Z) Seventh repair round, addressing hosted assessment
   findings: survivor-scan deadlines are scheduled by `VerificationAllowance`,
   which reuses a live whole-case deadline, starts one fresh bounded allowance
   when the initial scan begins after that deadline, and grants that same
@@ -549,6 +576,14 @@ means prose guides and ADRs excluding ExecPlans.
   expired original deadline previously reached the rescan after termination,
   causing an owned tree terminated cleanly in time to be reported as an
   unverified survivor and withholding admission permanently.
+- D27. The file, code and configuration tolerances were exceeded by the
+  review-driven scope; at `b4578f3` the comparison base shows 75 non-ExecPlan
+  files, 8,120 net code lines and 168 net configuration lines. The owner's
+  implementation instruction and direction to action every requested review
+  change approved continuation with revised ceilings of 90 files, 9,000 code
+  lines and 200 configuration lines rather than re-scoping the delivered
+  behaviour. The Escalation record in `Tolerances` carries the counts and
+  rationale.
 
 ## Outcomes & retrospective
 
