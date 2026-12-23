@@ -137,12 +137,9 @@ means prose guides and ADRs excluding ExecPlans.
   scripts, Python crate, UI no-op, workflow contracts). CodeRabbit review
   rounds 1-3 addressed (live cancellation in close, cancellation-report
   cleanup, per-case metric deltas, panic guards with cleanup tests, module
-  splits, Python teardown/marker fixes); round 4 returned no findings. Draft
-  PR #44 opened.
+  splits, Python teardown/marker fixes); round 4 returned no findings. Draft PR
+  #44 opened.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
-- [ ] `EP-M3` Readiness-gated Python test, delayed-removal deadline test,
-  signal-handler and contention coverage, documentation updates, full gates,
-  CodeRabbit reviews, draft PR and merge.
 
 ## Surprises & discoveries
 
