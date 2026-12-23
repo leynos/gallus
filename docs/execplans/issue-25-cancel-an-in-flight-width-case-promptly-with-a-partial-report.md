@@ -323,6 +323,25 @@ single development-only addition, consistent with the budget escalation above.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors) and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
+- [x] (2026-12-23 16:08Z) Tenth repair round, addressing the hosted ExecPlan
+  assessment's cross-adapter gauge defect: the outstanding-supervisor gauge is
+  now updated by +1 on registration and -1 on drop on the same paths that own
+  each adapter's `Outstanding` count under the lock `drain` waits on, so a
+  second adapter's completed supervisor cannot overwrite a held adapter's
+  contribution. The metrics test holds adapter A in cleanup, runs and drains
+  adapter B's rejected `Busy` run, asserts the gauge stays at 1, and separately
+  asserts it returns to zero after the only outstanding supervisor drains. The
+  delayed-cleanup fresh-allowance test now waits for the recorded case deadline
+  before releasing its termination gate, removing an observed scheduling flake.
+  Validation: `make check-fmt`, `make lint` (including Python clippy and
+  Whitaker), `make test` (353 passed, 18 skipped, 6 doctests), `make test-ui`
+  (no compile-time targets), `make test-workflow-contracts`,
+  `make markdownlint` (27 files, 0 issues), `make spelling`,
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -565,9 +584,10 @@ single development-only addition, consistent with the budget escalation above.
   of reading `Instant::now()` directly. The Python interruption event logs both
   wait-to-interrupt `elapsed_ms` and cancellation-to-return
   `cancellation_return_ms`; the `gallus.browser.case.outstanding_supervisors`
-  gauge is derived from each adapter's `Outstanding` count under the same lock
-  `drain` waits on, updated before idle waiters are notified, with no
-  process-wide static counter.
+  gauge is updated by +1 and -1 on the same registration and drop paths that
+  maintain each adapter's `Outstanding` count under the lock `drain` waits on,
+  updated before idle waiters are notified, so every adapter contributes to one
+  aggregate with no process-wide static counter.
 - D22. Cleanup that fails verification withholds process-wide admission, not
   only the adapter slot. The supervisor checks the adapter's quarantine before
   asking for admission, so the quarantined adapter keeps reporting
@@ -632,16 +652,18 @@ single development-only addition, consistent with the budget escalation above.
   `CaseRunObserver` records cancellation requests and pending expiry at the
   caller boundary; and `render_case_result` renders a raw outcome at the caller
   edge instead of inside the handle. The Python boundary uses an injected
-  monotonic `Clock`. Per-adapter `Outstanding` registration is the single
-  source of truth for both `drain` and the outstanding-supervisor gauge,
-  replacing the process-wide static counter. A generated operation-sequence
-  property test in `width_driver_admission_property.rs` drives
-  cancel-before-lease, deadline expiry, verified cleanup, failed cleanup,
-  termination error with clean rescan, and drain events against real supervisor
-  admission and slot state, asserting admission withholding, quarantine,
-  cross-adapter `Busy`, and quarantined-slot unavailability after every step;
-  the six named regression scenarios remain in
-  `width_driver_cancel_ownership.rs`.
+  monotonic `Clock`. Registration and drop update the aggregate
+  outstanding-supervisor gauge by +1 and -1 on the same paths that maintain
+  each adapter's `Outstanding` count for `drain`, so every adapter contributes
+  to one total without a process-wide static counter; the metrics test checks
+  the gauge returns to zero after drain and stays non-zero across a second
+  adapter's rejected run. A generated operation-sequence property test in
+  `width_driver_admission_property.rs` drives cancel-before-lease, deadline
+  expiry, verified cleanup, failed cleanup, termination error with clean
+  rescan, and drain events against real supervisor admission and slot state,
+  asserting admission withholding, quarantine, cross-adapter `Busy`, and
+  quarantined-slot unavailability after every step; the six named regression
+  scenarios remain in `width_driver_cancel_ownership.rs`.
 
 ## Outcomes & retrospective
 
@@ -672,9 +694,9 @@ Entry points and owners (baseline `d2a82db`):
   down, `run.rs` owns `CaseRun` state, cancellation control and the supervisor
   thread, `run_wait.rs` owns read-only wait and expiry observations,
   `run_observer.rs` owns caller-boundary cancellation and pending-expiry
-  telemetry, `drain.rs` owns the per-adapter `Outstanding` count shared by
-  `drain` and the gauge, and `run_supervisor.rs` owns the supervisor's phase
-  order and panic guards.
+  telemetry, `drain.rs` owns the per-adapter `Outstanding` count for `drain`
+  and updates the aggregate gauge on the same registration lifecycle, and
+  `run_supervisor.rs` owns the supervisor's phase order and panic guards.
 - `tests/python/test_width_isolation.py`, `tests/python/test_width_signals.py`
   and `tests/python/interrupt_support.py` exercise the interrupted Python child;
   `src/agent_browser/width_driver*.rs` are adapter tests with `FakeRunner` and
@@ -783,13 +805,13 @@ finishes.
   `width_driver_snapshot.rs` (failure and batch snapshot stay coherent),
   `width_driver_observability.rs` and `width_driver_metrics.rs` (exact elapsed
   samples, completion precedence, wait/expiry read-only behaviour, non-zero
-  recorded metric values and gauge following `drain`),
-  `width_driver_admission_property.rs` (generated event sequences preserve
-  admission withholding only for unverified cleanup, quarantine on failed
-  verification, cross-adapter `Busy`, and quarantined-slot unavailability),
-  `width_driver_delayed_cleanup.rs` (delayed removal and termination keep
-  ownership), `width_driver_live_delayed.rs` (default 30-second budget with
-  gated removal), `tests/python/test_width_isolation.py`,
+  recorded metric values, the gauge returning to zero after `drain` and
+  aggregating across adapters), `width_driver_admission_property.rs` (generated
+  event sequences preserve admission withholding only for unverified cleanup,
+  quarantine on failed verification, cross-adapter `Busy`, and quarantined-slot
+  unavailability), `width_driver_delayed_cleanup.rs` (delayed removal and
+  termination keep ownership), `width_driver_live_delayed.rs` (default
+  30-second budget with gated removal), `tests/python/test_width_isolation.py`,
   `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
   handler), and `tests/python/test_width_lifecycle.py`. Evidence: cancellation
   returns under two seconds (Python) and prompt (adapter), cleanup runs after

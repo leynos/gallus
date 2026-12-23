@@ -2,8 +2,8 @@
 //!
 //! `metrics::Key` names alone prove only that a metric was registered. This
 //! test inspects the recorded values through a global debugging recorder, and
-//! accounts for `metrics-util` snapshots draining counters and histograms while
-//! keeping their keys registered.
+//! accounts for `metrics-util` snapshots draining counters, histograms and
+//! gauges while keeping their keys registered.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -11,7 +11,15 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use tempfile::TempDir;
 
 use super::{
-    cancel_support::{Gate, GatedRunner, READINESS, gated_adapter, owned_request, short_config},
+    cancel_support::{
+        Gate,
+        GatedRunner,
+        READINESS,
+        gated_adapter,
+        measure_on,
+        owned_request,
+        short_config,
+    },
     directory_tests::FakeDirectoryOps,
     fake::{FakeRunner, Mode},
     fixture::measure,
@@ -24,7 +32,7 @@ use crate::{
         AgentBrowserConfig,
         CaseRun,
         Support,
-        admission::OpenAdmission,
+        admission::{Admission, OpenAdmission, SharedAdmission},
         fs::DirectoryOps,
         process::ProcessRunner,
         trace::SystemClock,
@@ -181,11 +189,6 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached before the pending wait");
-    let active_samples = snapshot_values(snapshotter);
-    assert_nonzero(
-        &active_samples,
-        &["gallus.browser.case.outstanding_supervisors"],
-    );
     let elapsed = Duration::from_millis(u64::from(PENDING_ELAPSED_MS));
     let wait = pending_run.expire_wait(elapsed);
     pending_run.observer().pending_expiry(elapsed);
@@ -218,7 +221,84 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         "gallus.browser.case.pending_wait_ms",
         f64::from(PENDING_ELAPSED_MS),
     );
-    assert_gauge_value(&samples, "gallus.browser.case.outstanding_supervisors", 0.0);
+}
+
+/// Asserts the gauge returns to zero after the only outstanding supervisor
+/// drains, without an intermediate snapshot resetting the debugging gauge.
+fn assert_gauge_returns_to_zero_after_drain(snapshotter: &Snapshotter) {
+    let root = TempDir::new().expect("the drain scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (gate, reached, release) = Gate::new(READINESS);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner { inner, gate });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let drain_guard = adapter.drain_guard();
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the drain readiness stage must be reached");
+    drop(release);
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "the drain sample must pass after its gate is released: {finished:?}"
+    );
+    drain_guard.drain();
+    let after_drain = snapshot_values(snapshotter);
+    assert_gauge_value(
+        &after_drain,
+        "gallus.browser.case.outstanding_supervisors",
+        0.0,
+    );
+}
+
+/// Asserts the gauge aggregates supervisors across adapters: after the rejected
+/// adapter finishes, the held adapter keeps the gauge non-zero.
+fn assert_gauge_aggregates_across_adapters(snapshotter: &Snapshotter) {
+    let root = TempDir::new().expect("the shared scratch root should exist");
+    let admission = Arc::new(SharedAdmission::default());
+    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (gate, reached, release) = Gate::new(READINESS);
+    let held_runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner { inner, gate });
+    let held = gated_adapter(
+        held_runner,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let rejected_runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let rejected = gated_adapter(
+        rejected_runner as Arc<dyn ProcessRunner>,
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        short_config(&root),
+    );
+    let drain_guard = held.drain_guard();
+    let held_run = CaseRun::start(held.clone(), owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the held readiness stage must be reached");
+    let rejected_result = measure_on(&rejected);
+    assert_eq!(
+        rejected_result.reason().name(),
+        "busy",
+        "a second adapter must be rejected while the first holds admission: {rejected_result:?}"
+    );
+    // Drain only the rejected adapter so its registration drop is observed;
+    // the held adapter must keep the aggregate gauge non-zero.
+    rejected.drain();
+    let while_held = snapshot_values(snapshotter);
+    assert_gauge_value(
+        &while_held,
+        "gallus.browser.case.outstanding_supervisors",
+        1.0,
+    );
+    drop(release);
+    let finished = held_run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "the held case must pass after its gate is released: {finished:?}"
+    );
+    drain_guard.drain();
 }
 
 /// A passing case records non-zero counter and histogram samples on every
@@ -257,4 +337,6 @@ fn the_adapter_records_nonzero_metric_values() {
     assert_early_cancellation_is_counted(&snapshotter, adapter);
     let _before_pending = snapshot_values(&snapshotter);
     assert_pending_and_cancellation_are_counted(&snapshotter);
+    assert_gauge_returns_to_zero_after_drain(&snapshotter);
+    assert_gauge_aggregates_across_adapters(&snapshotter);
 }

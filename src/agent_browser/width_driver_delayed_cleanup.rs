@@ -255,6 +255,7 @@ fn a_delayed_survivor_termination_grants_a_fresh_rescan_allowance() {
     );
     assert_busy_before_release(&contender);
     let first = recorded_deadline(&table, 0);
+    wait_until(first);
     assert!(
         Instant::now() >= first,
         "the case deadline must elapse before the termination gate releases"

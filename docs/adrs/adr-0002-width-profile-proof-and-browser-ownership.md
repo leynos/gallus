@@ -155,13 +155,15 @@ the handle into `render_case_result`, called at the Rust caller edge, in the
 Python wait loop and by tests. The Python pool and its cancellation wait loop
 share an injected monotonic `Clock` for dispatch timing, pending-expiry elapsed
 time and lifecycle logging instead of reading `Instant::now()` directly. The
-outstanding-supervisor gauge is derived from each adapter's `Outstanding` count
-under the same lock `drain` waits on, updating before idle waiters are
-notified, so the gauge and drain share one source of truth without a
-process-wide static counter. A generated operation-sequence property test
-drives cancel-before-lease, deadline expiry, verified cleanup, failed cleanup,
-termination error with a clean rescan, and drain events against real supervisor
-admission and slot state. The original decisions remain accepted.
+outstanding-supervisor gauge is updated by +1 and -1 on the same registration
+and drop paths that own each adapter's `Outstanding` count under the lock
+`drain` waits on, updating before idle waiters are notified, so every adapter
+contributes to one aggregate without a process-wide static counter and drain
+tracks the matching per-adapter registrations. A generated operation-sequence
+property test drives cancel-before-lease, deadline expiry, verified cleanup,
+failed cleanup, termination error with a clean rescan, and drain events against
+real supervisor admission and slot state. The original decisions remain
+accepted.
 
 ## Consequences
 
