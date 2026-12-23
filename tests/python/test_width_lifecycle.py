@@ -165,6 +165,7 @@ def _interrupt(
         env=environment,
     )
     wrapper_handle: int | None = None
+    close_handle: int | None = None
     survivor_handle: int | None = None
     signalled_at = time.monotonic()
     released_at: float | None = None
@@ -179,9 +180,12 @@ def _interrupt(
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         if gate is not None:
-            assert wait_for_path(close_started_path(tmp_path), 90), (
+            close_marker = close_started_path(tmp_path)
+            assert wait_for_path(close_marker, 90), (
                 "the gated close must run before the test releases it"
             )
+            close_pid = int(close_marker.read_text(encoding="utf-8").strip())
+            close_handle = open_process(close_pid)
             assert wait_for_path(enter_marker, 90), (
                 "the child must reach its close or drop call before the gate releases"
             )
@@ -190,13 +194,13 @@ def _interrupt(
             except subprocess.TimeoutExpired:
                 released_at = time.monotonic()
             else:
-                if not process_exited(wrapper_handle):
+                if not process_exited(close_handle):
                     raise AssertionError(
                         "context exit or drop must not return while close cleanup is held"
                     )
-                # The runner killed the held wrapper at the cancellation cap, so
-                # cleanup completed without waiting for the gate. That is a
-                # correct capped close; the caller still checks cleanup evidence.
+                # The runner killed the held close process at the cancellation
+                # cap, so cleanup completed without waiting for the gate. That is
+                # a correct capped close; the caller still checks cleanup evidence.
             gate.write_text("release", encoding="utf-8")
         stdout, stderr = process.communicate(timeout=90)
         session = _line(stdout, "SESSION=") or ""
@@ -209,6 +213,7 @@ def _interrupt(
             process.kill()
             process.wait(timeout=5)
         kill_process(survivor_handle)
+        kill_process(close_handle)
         kill_process(wrapper_handle)
         server.shutdown()
         server.server_close()

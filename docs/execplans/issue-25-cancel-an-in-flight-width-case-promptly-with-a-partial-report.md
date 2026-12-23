@@ -215,6 +215,22 @@ means prose guides and ADRs excluding ExecPlans.
   Targeted Python mutations removing close waiting, drop draining, or run
   registration each made the lifecycle tests fail, so no tested mutation went
   undetected.
+- [x] (2026-12-23 10:30Z) Third local review round: observability field checks
+  now validate complete field values and boundaries, with numeric `elapsed_ms=`
+  checks and focused boundary tests; all three Python process-handle helpers
+  document PIDs versus descriptors, returns, raises and descriptor consumption;
+  and the gated close wrapper writes its PID to `close.started` so lifecycle
+  tests open a separate close-process handle, reject context exit or drop
+  returning while that close process remains alive, accept a runner-capped
+  close, and clean up both handles. Validation: `make check-fmt`, `make lint`,
+  `make test` (332 passed, 17 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint`, `make spelling`,
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `make width-adapter` (7 passed), `make width-python` (23 passed),
+  `make width-browser` (1 passed), and `make verify-width` (14 verified). A
+  targeted Python mutation replacing the pool close wait with a dropped run
+  handle made the lifecycle wait test fail, so the new close-process evidence
+  still detects a missing close wait.
 
 ## Surprises & discoveries
 
@@ -353,13 +369,13 @@ means prose guides and ADRs excluding ExecPlans.
   and a debugging-recorder metrics test exercise these paths.
 - D17. Python lifecycle tests hold cleanup unfinished with a filesystem close
   gate and a child enter marker rather than a short sleep. The wrapper writes
-  `close.started` before waiting for the gate; the child writes an enter marker
-  immediately before context exit or drop; the test waits for both, asserts the
-  child remains alive for 50 ms while the gate is held, then releases it.
-  Removing close waiting or drop draining therefore makes the child exit before
-  the assertion. The gated wrapper ends its close invocation without forwarding
-  the real CLI because those tests intercept the readiness wait, so the
-  handshake completes inside the process runner's half-budget wait.
+  its PID to `close.started` before waiting for the gate; the child writes an
+  enter marker immediately before context exit or drop; the test waits for
+  both, asserts the child remains alive for 50 ms while the gate is held, then
+  releases it. Removing close waiting or drop draining therefore makes the
+  child exit before the assertion. The gated wrapper ends its close invocation
+  without forwarding the real CLI because those tests intercept the readiness
+  wait, so the handshake completes inside the process runner's half-budget wait.
 - D18. Cancellation keeps the observed exit status in
   `MeasurementFailure::Cancelled { observed_exit }`. A non-zero status observed
   before cancellation stops collection is retained through `BatchProgress` so
@@ -367,12 +383,18 @@ means prose guides and ADRs excluding ExecPlans.
   cancellation before any observed exit keeps `None` and remains `Unobserved`.
 - D19. Python lifecycle fallback cleanup uses pidfd handles opened while the
   readiness wrapper and its survivor are known alive, so a late cleanup signal
-  cannot reach a reused PID. The lifecycle gate distinguishes a correct
-  cancellation-capped close from a missing wait by checking whether the gated
-  wrapper has exited while the gate is held: if it has not, the child returning
-  is a failure; if it has, cleanup was legitimately capped and the test
-  verifies supervisor completion through root removal and survivor evidence
-  instead of requiring `CLOSE_END`.
+  cannot reach a reused PID. The lifecycle gate opens a separate pidfd handle
+  for the close process identified by `close.started` and distinguishes a
+  correct cancellation-capped close from a missing wait by checking whether
+  that close process has exited while the gate is held: if it has not, the
+  child returning is a failure; if it has, cleanup was legitimately capped and
+  the test verifies supervisor completion through root removal and survivor
+  evidence instead of requiring `CLOSE_END`.
+- D20. Observability assertions match complete field names and values, not
+  substrings: exact fields require boundaries, and fields ending in `=` require
+  a non-empty numeric value followed by a boundary. Thus required
+  `adapter_id=7`, `generation=1` and `elapsed_ms=` evidence cannot be satisfied
+  by `adapter_id=70`, `generation=10` or a differently named elapsed field.
 
 ## Outcomes & retrospective
 

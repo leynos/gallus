@@ -127,7 +127,8 @@ def close_started_path(root: Path) -> Path:
     Returns
     -------
     Path
-        Path of the wrapper's close-started marker.
+        Path of the wrapper's close-started marker, whose content is the close
+        process identifier.
     """
     return root / CLOSE_STARTED_NAME
 
@@ -218,7 +219,7 @@ if "close" in args:
     log("ROOT_AT_CLOSE=" + ("1" if Path.cwd().parent.is_dir() else "0"))
     marker_tmp = CLOSE_STARTED + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
-        handle.write("%.6f" % started_at)
+        handle.write(str(os.getpid()))
     os.replace(marker_tmp, CLOSE_STARTED)
     if CLOSE_GATE:
         gate = Path(CLOSE_GATE)

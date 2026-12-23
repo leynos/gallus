@@ -1,8 +1,8 @@
 """Identity-safe process handles for Python test cleanup.
 
-Saving a PID and signalling it later can race PID reuse after cleanup already
-terminated the process. A pidfd stays bound to the original process, so the
-fallback signal cannot reach an unrelated replacement.
+A process identifier (PID) is only a number and can be reused after a process
+exits. A process-handle descriptor is an operating-system pidfd bound to the
+original process, so saving one avoids signalling an unrelated replacement.
 """
 
 from __future__ import annotations
@@ -13,7 +13,25 @@ import signal
 
 
 def open_process(pid: int) -> int | None:
-    """Returns a pidfd bound to ``pid``, or ``None`` when it is already gone."""
+    """Opens a process-handle descriptor for a live PID.
+
+    Parameters
+    ----------
+    pid : int
+        Process identifier that is known to be alive when the handle is opened.
+
+    Returns
+    -------
+    int | None
+        A process-handle descriptor bound to the original process, or ``None``
+        when that process has already exited.
+
+    Raises
+    ------
+    OSError
+        If the operating system refuses the handle for any reason other than
+        the process being gone.
+    """
     try:
         return os.pidfd_open(pid, 0)
     except ProcessLookupError:
@@ -21,7 +39,19 @@ def open_process(pid: int) -> int | None:
 
 
 def process_exited(pidfd: int | None) -> bool:
-    """Reports whether the process bound to ``pidfd`` has exited."""
+    """Reports whether the process bound to a handle has exited.
+
+    Parameters
+    ----------
+    pidfd : int | None
+        Process-handle descriptor from :func:`open_process`, or ``None`` when
+        the process was already gone.
+
+    Returns
+    -------
+    bool
+        ``True`` when the process has exited or no handle was available.
+    """
     if pidfd is None:
         return True
     readable, _, _ = select.select([pidfd], [], [], 0)
@@ -29,7 +59,19 @@ def process_exited(pidfd: int | None) -> bool:
 
 
 def kill_process(pidfd: int | None) -> None:
-    """Kills the process bound to ``pidfd`` and closes the handle."""
+    """Kills the process bound to a handle and consumes the descriptor.
+
+    Parameters
+    ----------
+    pidfd : int | None
+        Process-handle descriptor from :func:`open_process`, or ``None`` for no
+        process. The descriptor is closed even when the process already exited.
+
+    Raises
+    ------
+    OSError
+        If closing the descriptor fails.
+    """
     if pidfd is None:
         return
     try:
