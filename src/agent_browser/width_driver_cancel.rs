@@ -36,6 +36,7 @@ use crate::{
         trace::SystemClock,
     },
     case::{
+        BatchOutcome,
         CancellationToken,
         CaseRequest,
         CaseResult,
@@ -62,6 +63,18 @@ fn cancelling_a_blocked_readiness_wait_returns_promptly_with_session_evidence() 
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached");
+    // Snapshot the partial report while the readiness gate still holds the
+    // supervisor: setup has succeeded, so an intermediate publication that
+    // treated any zero exit as the aggregate outcome would already claim a
+    // completed batch before readiness and probe have finished.
+    let in_flight = run
+        .cancellation_report()
+        .expect("a leased run must expose a partial report");
+    assert_eq!(
+        in_flight.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Unobserved),
+        "an in-flight readiness wait cannot report a completed batch: {in_flight:?}"
+    );
     let cancelled_at = Instant::now();
     token.cancel();
     let result = run.wait_until_result(Duration::from_secs(2));

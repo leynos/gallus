@@ -91,6 +91,14 @@ fn cancelling_a_blocked_probe_returns_promptly_without_a_measurement() {
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the probe stage must be reached");
+    let in_flight = run
+        .cancellation_report()
+        .expect("a leased run must expose a partial report");
+    assert_eq!(
+        in_flight.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Unobserved),
+        "an in-flight probe cannot report a completed batch: {in_flight:?}"
+    );
     let cancelled_at = Instant::now();
     token.cancel();
     let partial = run.wait_until_result(Duration::from_secs(2));

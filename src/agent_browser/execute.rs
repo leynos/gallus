@@ -82,6 +82,18 @@ impl BatchProgress {
         self.all_succeeded = false;
     }
 
+    /// Returns the outcome that may be published before the probe stage has
+    /// finished. Only an observed non-zero exit is final at this point; a
+    /// sequence whose later stages are still pending or were cancelled reads
+    /// as unobserved rather than completed.
+    const fn interim_outcome(&self) -> BatchOutcome {
+        if self.observed_nonzero.is_some() {
+            BatchOutcome::Failed
+        } else {
+            BatchOutcome::Unobserved
+        }
+    }
+
     const fn outcome(&self) -> BatchOutcome {
         if self.observed_nonzero.is_some() {
             BatchOutcome::Failed
@@ -123,7 +135,7 @@ impl<'a> StageContext<'a> {
         let budget = self.adapter.measurement_remaining_at(self.started);
         let rows = self.run_stage(&commands, Stage::Setup, budget)?;
         let mobile = self.check_result(rows::setup_mobile(&rows))?;
-        self.publish_batch();
+        self.publish_batch(self.progress.interim_outcome());
         Ok(mobile)
     }
 
@@ -133,7 +145,7 @@ impl<'a> StageContext<'a> {
         let commands = commands::readiness(request, timeout)?;
         let rows = self.run_stage(&commands, Stage::Readiness, remaining)?;
         self.check_result(rows::readiness_ok(&rows))?;
-        self.publish_batch();
+        self.publish_batch(self.progress.interim_outcome());
         Ok(())
     }
 
@@ -141,7 +153,7 @@ impl<'a> StageContext<'a> {
         let budget = self.adapter.measurement_remaining_at(self.started);
         let result = self.run_probe_stage(request, budget, mobile);
         let batch = self.progress.outcome();
-        self.publish_batch();
+        self.publish_batch(batch);
         match result {
             Ok(measurement) => Execution {
                 batch,
@@ -301,7 +313,7 @@ impl<'a> StageContext<'a> {
         result
     }
 
-    fn publish_batch(&self) { self.run.update_batch(self.progress.outcome()); }
+    fn publish_batch(&self, batch: BatchOutcome) { self.run.update_batch(batch); }
 }
 
 /// The inputs shared by the three stages of one measurement.

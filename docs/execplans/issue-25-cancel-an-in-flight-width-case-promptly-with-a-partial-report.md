@@ -139,6 +139,12 @@ means prose guides and ADRs excluding ExecPlans.
   cleanup, per-case metric deltas, panic guards with cleanup tests, module
   splits, Python teardown/marker fixes); round 4 returned no findings. Draft PR
   #44 opened.
+- [x] (2026-12-23 03:10Z) PR #44 marked ready; Codex review on `3ac46cb`
+  raised one P2 finding: an intermediate stage publication could report the
+  aggregate batch as `completed` before the probe finished. Fixed by publishing
+  only an observed non-zero exit or `unobserved` between stages
+  (`BatchProgress::interim_outcome`), with in-flight snapshot assertions in the
+  readiness and probe cancellation tests.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 
 ## Surprises & discoveries
@@ -210,8 +216,11 @@ means prose guides and ADRs excluding ExecPlans.
   to keep every module under 400 lines; `width_driver` test helpers moved to
   `width_driver_fixture.rs` and `width_driver_support.rs`.
 - D10. A stage that fails or is cancelled without an observed exit status
-  marks the aggregate batch outcome `unobserved` (`BatchProgress::mark_failed`)
-  so a cancelled readiness wait never reports a completed batch.
+  marks the aggregate batch outcome `unobserved`
+  (`BatchProgress::mark_failed`), and intermediate stage publications use
+  `BatchProgress::interim_outcome` (only an observed non-zero exit is final
+  before the probe finishes) so a partial report taken during readiness or
+  probe never claims a completed batch.
 - D12. Measurement and cleanup panics are caught inside the supervisor
   (`run_supervisor.rs`) so a held lease is still cleaned up, quarantined on
   failure and published to completion; an outer guard remains as a backstop.

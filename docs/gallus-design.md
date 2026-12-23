@@ -1099,10 +1099,12 @@ capabilities remain proposals.
   flags. A per-invocation cancellation token stops a waiting or draining
   process group promptly, and the supervisor thread owns the slot and admission
   until cleanup is verified; `CaseRun` exposes the latest validated snapshot
-  and a bounded completion wait. Cleanup still attempts `close`, verified
-  survivor termination, and directory removals within a five-second reserve;
-  teardown already started can finish after the deadline. Cleanup failure
-  quarantines the adapter; there is no queue, retry, or warm reuse.
+  and a bounded completion wait. Aggregate batch evidence stays `unobserved`
+  until the probe stage finishes, so a partial report taken during readiness or
+  probe never claims a completed batch. Cleanup still attempts `close`,
+  verified survivor termination, and directory removals within a five-second
+  reserve; teardown already started can finish after the deadline. Cleanup
+  failure quarantines the adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
