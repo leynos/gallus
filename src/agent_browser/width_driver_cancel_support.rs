@@ -161,25 +161,14 @@ pub(super) fn session_of(result: &CaseResult) -> Option<String> {
     result.evidence().map(|evidence| evidence.session.clone())
 }
 
-pub(super) fn scenario_request() -> (
-    crate::contract::Contract,
-    crate::case::Scenario,
-    crate::case::Dpr,
-) {
-    let contract = super::fake::contract();
-    let scenario = super::fake::scenario();
-    let dpr = crate::case::Dpr::new(1.0).expect("1.0 is admitted");
-    (contract, scenario, dpr)
-}
-
 /// Measures an adapter through the ordinary port without a `CaseRun` handle.
 pub(super) fn measure_on(adapter: &AgentBrowserAdapter) -> CaseResult {
-    let (contract, scenario, dpr) = scenario_request();
-    let viewport = crate::case::Viewport::new(1280, 800, dpr).expect("the viewport is admitted");
+    let contract = super::fake::contract();
+    let scenario = super::fake::scenario();
     let request = CaseRequest {
         contract: &contract,
         scenario: &scenario,
-        viewport,
+        viewport: super::fake::viewport(),
     };
     crate::case::check(adapter, &request)
 }

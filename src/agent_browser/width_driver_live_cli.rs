@@ -91,12 +91,19 @@ def spawn_owned_survivor():
     # Inherits this process's environment, so the lease values the adapter wrote
     # (session namespace, home and runtime paths) are carried, which is exactly
     # what makes the process verified-owned. It ignores TERM, so only the KILL
-    # after the survivor grace can end it.
-    child = subprocess.Popen(
-        ["/usr/bin/setsid", "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"],
+    # after the survivor grace can end it. The child publishes its own pid only
+    # after it has completed setsid and installed the TERM trap, so a test that
+    # waits for `survivor.pid` knows TERM cannot stop it before cleanup runs.
+    pid_file = os.path.join(HANDOFF, "survivor.pid")
+    init = (
+        "trap '' TERM; "
+        "printf '%s' \"$$\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; "
+        "while :; do sleep 1; done"
+    )
+    subprocess.Popen(
+        ["/usr/bin/setsid", "/bin/sh", "-c", init, "sh", pid_file],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL)
-    record("survivor.pid", child.pid)
 
 def rows(commands):
     out = []

@@ -370,3 +370,7 @@ fn batch_input(commands: &[CommandArgs]) -> Result<Vec<u8>, MeasurementFailure> 
     }
     Ok(input)
 }
+
+#[cfg(test)]
+#[path = "execute_tests.rs"]
+mod tests;

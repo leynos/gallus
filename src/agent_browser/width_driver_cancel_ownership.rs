@@ -18,6 +18,7 @@ use super::cancel_support::{
     Gate,
     GatedDirectories,
     GatedRunner,
+    READINESS,
     gated_adapter,
     measure_on,
     owned_request,
@@ -187,6 +188,99 @@ fn a_close_in_flight_observes_a_later_cancellation() {
         finished.measured(),
         Some(720),
         "the measured width must be retained: {finished:?}"
+    );
+}
+
+#[test]
+fn cleanup_started_after_cancellation_gives_close_no_cancellation_token() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(READINESS);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let token = CancellationToken::new();
+    let run = CaseRun::start(adapter, owned_request(), token.clone());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the readiness stage must be reached");
+    token.cancel();
+    release.send(()).ok();
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.reason().name(),
+        "cancelled",
+        "the cancelled case must keep its cancellation reason: {finished:?}"
+    );
+    let records = inner.records();
+    let close = records
+        .iter()
+        .find(|record| {
+            record
+                .arguments
+                .iter()
+                .any(|argument| argument == std::ffi::OsStr::new("close"))
+        })
+        .expect("the cancelled case must still attempt a graceful close");
+    assert_eq!(
+        close.cancellation_set, None,
+        "cleanup started after cancellation must give close no cancellation token so it is not \
+         cut short: {close:?}"
+    );
+}
+
+#[test]
+fn drain_waits_for_an_outstanding_supervisor_to_finish_cleanup() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
+    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    let run = CaseRun::start(adapter.clone(), owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached");
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let draining = adapter.clone();
+    let drainer = std::thread::spawn(move || {
+        started_tx
+            .send(())
+            .expect("the drain thread start signal should be received");
+        draining.drain();
+        done_tx
+            .send(())
+            .expect("the drain completion signal should be received");
+    });
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the drain thread must start");
+    assert!(
+        matches!(
+            done_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "drain must wait while the close gate holds the supervisor's cleanup"
+    );
+    release.send(()).expect("the close gate should release");
+    done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("drain must return once cleanup verifies");
+    drainer.join().expect("the drain thread should finish");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "the drained supervisor must finish its case cleanly: {finished:?}"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the drained supervisor must remove the scratch directory"
     );
 }
 

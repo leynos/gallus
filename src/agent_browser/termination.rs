@@ -98,7 +98,7 @@ fn process_vanished(pid: u32) -> bool {
 
 /// Reports whether any process belongs to the process group `pgid`, or whether
 /// that absence could not be established reliably.
-fn process_group_exists(pgid: u32) -> bool {
+pub(super) fn process_group_exists(pgid: u32) -> bool {
     let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
         return true;
     };

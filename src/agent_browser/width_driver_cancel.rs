@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{
@@ -48,19 +49,51 @@ use crate::{
     },
 };
 
-#[test]
-fn cancelling_a_blocked_readiness_wait_returns_promptly_with_session_evidence() {
+/// A gated readiness seam shared by tests that cancel a blocked wait.
+///
+/// Keeping the release sender inside the fixture means dropping it opens the
+/// gate, so a test cannot accidentally hold the supervisor forever.
+struct GatedReadiness {
+    root: TempDir,
+    inner: Arc<FakeRunner>,
+    runner: Arc<dyn ProcessRunner>,
+    reached: std::sync::mpsc::Receiver<()>,
+    _release: Option<std::sync::mpsc::Sender<()>>,
+}
+
+#[rstest::fixture]
+fn gated_readiness() -> GatedReadiness {
     let root = TempDir::new().expect("the scratch root should exist");
     let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
-    let (gate, reached, _release) = Gate::new(READINESS);
+    let (gate, reached, release) = Gate::new(READINESS);
     let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
         inner: Arc::clone(&inner),
         gate,
     });
-    let adapter = gated_adapter(runner, Arc::new(OpenAdmission), short_config(&root));
+    GatedReadiness {
+        root,
+        inner,
+        runner,
+        reached,
+        _release: Some(release),
+    }
+}
+
+#[rstest]
+fn cancelling_a_blocked_readiness_wait_returns_promptly_with_session_evidence(
+    gated_readiness: GatedReadiness,
+) {
+    let root = &gated_readiness.root;
+    let inner = &gated_readiness.inner;
+    let adapter = gated_adapter(
+        Arc::clone(&gated_readiness.runner),
+        Arc::new(OpenAdmission),
+        short_config(root),
+    );
     let token = CancellationToken::new();
     let run = CaseRun::start(adapter.clone(), owned_request(), token.clone());
-    reached
+    gated_readiness
+        .reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached");
     // Snapshot the partial report while the readiness gate still holds the
@@ -103,7 +136,7 @@ fn cancelling_a_blocked_readiness_wait_returns_promptly_with_session_evidence() 
         "cancelled",
         "cleanup must not replace the cancellation reason"
     );
-    assert_readiness_stopped_without_probe(&inner);
+    assert_readiness_stopped_without_probe(inner);
     assert!(
         super::fake::is_empty(root.path()),
         "the cancelled case must still remove its scratch directory"
@@ -173,24 +206,17 @@ fn cancellation_before_a_lease_invents_no_session() {
     );
 }
 
-#[test]
-fn a_cancelled_cleanup_still_terminates_verified_survivors() {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
-    let (gate, reached, _release) = Gate::new(READINESS);
-    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
-        inner: Arc::clone(&inner),
-        gate,
-    });
+#[rstest]
+fn a_cancelled_cleanup_still_terminates_verified_survivors(gated_readiness: GatedReadiness) {
     let table = Arc::new(super::table_tests::FakeProcessTable::new(vec![
         Ok(super::table_tests::FakeProcessTable::owned(vec![42])),
         Ok(super::table_tests::FakeProcessTable::owned(Vec::new())),
     ]));
-    let config = short_config(&root);
+    let config = short_config(&gated_readiness.root);
     let adapter = AgentBrowserAdapter::with_support(
         config,
         Support {
-            runner,
+            runner: Arc::clone(&gated_readiness.runner),
             processes: table.clone(),
             directories: Arc::new(SystemDirectoryOps),
             clock: Arc::new(SystemClock),
@@ -199,7 +225,8 @@ fn a_cancelled_cleanup_still_terminates_verified_survivors() {
     );
     let token = CancellationToken::new();
     let run = CaseRun::start(adapter, owned_request(), token.clone());
-    reached
+    gated_readiness
+        .reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached");
     token.cancel();
@@ -217,6 +244,10 @@ fn a_cancelled_cleanup_still_terminates_verified_survivors() {
             .collect::<Vec<_>>(),
         vec![vec![42]],
         "cancellation must still terminate verified-owned survivors"
+    );
+    assert!(
+        super::fake::is_empty(gated_readiness.root.path()),
+        "the cancelled case must still remove its scratch directory"
     );
 }
 

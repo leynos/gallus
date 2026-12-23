@@ -224,34 +224,6 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
 }
 
 #[test]
-fn a_cancelled_child_is_terminated_promptly() {
-    let token = crate::case::CancellationToken::new();
-    let cancel_token = token.clone();
-    // A long-deadline child would block for the whole budget; cancellation
-    // must end the wait quickly and terminate the process group.
-    let mut spec = process_spec("/bin/sh", &["-c", "sleep 30"], Duration::from_secs(20));
-    spec.cancellation = Some(token);
-    let canceller = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(100));
-        cancel_token.cancel();
-    });
-    let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
-    canceller
-        .join()
-        .expect("the canceller thread should finish");
-    assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
-        "a cancelled wait must report cancellation, not a timeout: {outcome:?}"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "cancellation must end a long wait promptly, took {:?}",
-        started.elapsed()
-    );
-}
-
-#[test]
 fn a_cancellation_with_failed_teardown_is_not_reported_as_clean() {
     use super::super::process_outcome::{Collection, WaitOutcome, resolve};
 
@@ -289,39 +261,5 @@ fn a_cancelled_drain_reports_cancellation() {
         matches!(outcome, Err(MeasurementFailure::Cancelled)),
         "a cancelled collection must not turn a completed child into a transport error: \
          {outcome:?}"
-    );
-}
-
-#[test]
-fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
-    let token = crate::case::CancellationToken::new();
-    let cancel_token = token.clone();
-    // The direct child exits at once, but a descendant keeps the output pipes
-    // open for thirty seconds. Without cancellation this would wait for the
-    // collection grace; cancellation must end the drain promptly and terminate
-    // the process group.
-    let mut spec = process_spec(
-        "/bin/sh",
-        &["-c", "(sleep 30) & exit 0"],
-        Duration::from_secs(20),
-    );
-    spec.cancellation = Some(token);
-    let canceller = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(100));
-        cancel_token.cancel();
-    });
-    let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
-    canceller
-        .join()
-        .expect("the canceller thread should finish");
-    assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled)),
-        "a cancelled drain must report cancellation, not wait out its grace: {outcome:?}"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "cancellation must stop drain collection promptly, took {:?}",
-        started.elapsed()
     );
 }

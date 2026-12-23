@@ -1103,8 +1103,15 @@ capabilities remain proposals.
   until the probe stage finishes, so a partial report taken during readiness or
   probe never claims a completed batch. Cleanup still attempts `close`,
   verified survivor termination, and directory removals within a five-second
-  reserve; teardown already started can finish after the deadline. Cleanup
-  failure quarantines the adapter; there is no queue, retry, or warm reuse.
+  reserve; teardown already started can finish after the deadline. A
+  cancellation already requested before cleanup starts caps the graceful close
+  at one second without forwarding that cancelled token, while a later
+  cancellation still stops an in-flight close; survivor verification still runs
+  after the whole-case deadline with a fresh bounded allowance. A bounded
+  `measure` that returns with cleanup pending requires callers to run
+  `AgentBrowserAdapter::drain` before process exit so no owned browser tree or
+  scratch directory outlives the process. Cleanup failure quarantines the
+  adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1128,8 +1135,8 @@ capabilities remain proposals.
   with the GIL released, requests cancellation on a signal, and raises
   `RunCancelled` without joining the supervisor; `close()` and `__exit__` wait
   for outstanding supervisors with the GIL released before removing an owned
-  scratch root, and `Drop` drains them. The core library does not depend on
-  PyO3.
+  scratch root, `Drop` drains outstanding runs, and a closed pool rejects
+  further checks. The core library does not depend on PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,

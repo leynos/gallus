@@ -31,6 +31,9 @@ pub(super) const CENTRAL: &str = "@objects\n    checkout css #checkout\n\n= Chec
 pub(super) struct Recorded {
     pub(super) arguments: Vec<OsString>,
     pub(super) stdin: Vec<u8>,
+    /// `None` when the request carried no cancellation token; otherwise
+    /// whether that token was already cancelled when the request was built.
+    pub(super) cancellation_set: Option<bool>,
 }
 
 /// How the runner should answer one batch.
@@ -140,6 +143,10 @@ impl ProcessRunner for FakeRunner {
             records.push(Recorded {
                 arguments: spec.arguments.clone(),
                 stdin: spec.stdin.clone(),
+                cancellation_set: spec
+                    .cancellation
+                    .as_ref()
+                    .map(crate::case::CancellationToken::is_cancelled),
             });
         }
         let stage = FakeStage::classify(spec);

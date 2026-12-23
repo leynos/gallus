@@ -52,8 +52,9 @@ pub(crate) struct ProcessSpec {
     pub(crate) deadline: Duration,
     /// An optional per-invocation cancellation token.
     ///
-    /// Cleanup passes `None` so teardown is never cut short by the
-    /// cancellation that started it.
+    /// Cleanup passes `None` when the cancellation that started it is already
+    /// set, so teardown is never cut short by that cancellation. A later
+    /// cancellation still stops an in-flight close.
     pub(crate) cancellation: Option<CancellationToken>,
     /// An optional event emitted once the child has started and its pipes are
     /// draining, used to signal an observable readiness wait start.

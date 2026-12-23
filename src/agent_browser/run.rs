@@ -104,6 +104,10 @@ impl CaseRun {
             shared: Arc::clone(&shared),
         };
         let supervisor_run = run.clone();
+        // The registration is owned by the spawned closure, so a panic or a
+        // failed thread spawn still decrements the outstanding count and lets
+        // `drain` return.
+        let registration = adapter.register_supervisor();
         // The supervisor runs on a new thread, which does not inherit tracing
         // context, so capture the caller's current span to keep its events
         // attributable to the case's caller.
@@ -124,8 +128,11 @@ impl CaseRun {
                     ))
                 });
                 supervisor_run.finish(outcome);
+                drop(registration);
             });
         if let Err(error) = spawned {
+            // The guard moved into the closure and is dropped with the failed
+            // spawn attempt, so a failed start cannot hold `drain` open.
             run.finish(rows::failure_outcome(MeasurementFailure::Transport(
                 format!("cannot start the case supervisor: {error}"),
             )));
@@ -164,7 +171,11 @@ impl CaseRun {
     #[must_use]
     pub fn is_finished(&self) -> bool { lock_state(&self.shared).is_finished }
 
-    /// Waits for the whole-case deadline and returns the case result.
+    /// Waits up to `budget` and returns the case result.
+    ///
+    /// # Parameters
+    ///
+    /// - `budget`: the longest time that the caller waits.
     ///
     /// # Returns
     ///

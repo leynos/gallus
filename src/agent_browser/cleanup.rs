@@ -258,7 +258,11 @@ impl AgentBrowserAdapter {
                 remaining_close
             }
         });
-        let close = self.close_session(lease, close_budget, cancellation.cloned());
+        // A cancellation that has already been requested must not cut the
+        // graceful close short; only a cancellation arriving while the close
+        // runs stops it promptly.
+        let close_cancellation = cancellation.filter(|token| !token.is_cancelled()).cloned();
+        let close = self.close_session(lease, close_budget, close_cancellation);
         let verification_deadline = self.verification_deadline(deadline);
         let survivors = self.inspect_survivors_within(&lease.ownership(), verification_deadline);
         let scratch = self.remove_case(lease);
@@ -274,12 +278,29 @@ impl AgentBrowserAdapter {
     /// is still running), verification continues with one fresh bounded
     /// allowance of the cleanup budget, so a live tree cannot escape the scan.
     fn verification_deadline(&self, deadline: Option<Instant>) -> Option<Instant> {
-        let now = self.support.clock.now();
-        match deadline {
-            Some(limit) if now < limit => Some(limit),
-            Some(_) => now.checked_add(self.config.cleanup_budget),
-            None => None,
-        }
+        select_verification_deadline(
+            self.support.clock.now(),
+            deadline,
+            self.config.cleanup_budget,
+        )
+    }
+}
+
+/// Selects the deadline passed to verified survivor inspection.
+///
+/// Inspection always runs; this only bounds it. A future whole-case deadline
+/// is used as-is. A deadline already reached gets one fresh bounded allowance
+/// so an overdue cleanup still has a finite scan budget; with no deadline the
+/// scan stays unbounded.
+fn select_verification_deadline(
+    now: Instant,
+    deadline: Option<Instant>,
+    allowance: Duration,
+) -> Option<Instant> {
+    match deadline {
+        Some(limit) if now < limit => Some(limit),
+        Some(_) => now.checked_add(allowance),
+        None => None,
     }
 }
 
@@ -291,3 +312,7 @@ fn emit_cleanup(
 ) {
     CleanupEvent::new(failure).emit(adapter_id, generation, elapsed);
 }
+
+#[cfg(test)]
+#[path = "cleanup_tests.rs"]
+mod tests;

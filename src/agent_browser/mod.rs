@@ -14,6 +14,7 @@ mod admission;
 mod cleanup;
 mod close;
 mod commands;
+mod drain;
 mod execute;
 mod fs;
 mod lease;
@@ -48,6 +49,7 @@ use std::{
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 
 use admission::{Admission, GlobalAdmission};
+use drain::{Outstanding, Registration};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
 /// Verified ownership of a case's process tree.
@@ -163,6 +165,7 @@ pub struct AgentBrowserAdapter {
     support: Support,
     config: AgentBrowserConfig,
     slot: Arc<Mutex<Slot>>,
+    outstanding: Arc<Outstanding>,
     id: u64,
     serial: Arc<AtomicU64>,
 }
@@ -199,10 +202,21 @@ impl AgentBrowserAdapter {
             support,
             config,
             slot: Arc::new(Mutex::new(Slot::default())),
+            outstanding: Arc::new(Outstanding::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
             serial: Arc::new(AtomicU64::new(0)),
         }
     }
+
+    /// Blocks until every supervisor started by this adapter has finished
+    /// cleanup and released its slot and admission.
+    ///
+    /// A bounded `measure` can return before its supervisor finishes cleanup;
+    /// callers that are about to exit the process should call `drain` first,
+    /// so no owned browser tree or scratch directory outlives the process.
+    pub fn drain(&self) { self.outstanding.wait_idle(); }
+
+    pub(crate) fn register_supervisor(&self) -> Registration { self.outstanding.register() }
 }
 
 impl MeasurementPort for AgentBrowserAdapter {

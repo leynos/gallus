@@ -34,18 +34,35 @@ try:
         scratch_root=os.environ["GALLUS_SCRATCH"],
     ) as pool:
         print("READY", flush=True)
-        result = pool.check(
-            scenario=scenario,
-            contract=contract,
-            viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
-        )
-    # A never-ready page yields an error result, not an exception; printing the
-    # status distinguishes a completed case from a cancellation.
-    print("RETURNED=" + result.status, flush=True)
+        try:
+            result = pool.check(
+                scenario=scenario,
+                contract=contract,
+                viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
+            )
+        except gallus.RunCancelled as error:
+            # Timestamp before leaving the pool scope: `__exit__` calls `close()`
+            # and waits for native cleanup, so measuring after the `with` block
+            # would conflate prompt cancellation with cleanup duration.
+            was_cancelled = True
+            print("CANCELLED_AT=%.6f" % time.monotonic(), flush=True)
+            print(type(error).__name__, flush=True)
+            report = getattr(error, "report", None)
+            if report is not None:
+                evidence = report.evidence or {{}}
+                session = evidence.get("session")
+                if isinstance(session, str) and session:
+                    print("SESSION=" + session, flush=True)
+                else:
+                    print("SESSION_MISSING", flush=True)
+            else:
+                print("SESSION_MISSING", flush=True)
+        else:
+            # A never-ready page yields an error result, not an exception;
+            # printing the status distinguishes a completed case from a
+            # cancellation.
+            print("RETURNED=" + result.status, flush=True)
 except BaseException as error:
-    was_cancelled = isinstance(error, gallus.RunCancelled)
-    if was_cancelled:
-        print("CANCELLED_AT=%.6f" % time.monotonic(), flush=True)
     print(type(error).__name__, flush=True)
     report = getattr(error, "report", None)
     if report is not None:
@@ -78,14 +95,56 @@ if was_cancelled:
 """
 
 
-def readiness_wrapper(root: Path, real_agent_browser: str) -> tuple[Path, Path, Path]:
+WRAPPER_LOG_NAME = "wrapper.log"
+CLOSE_STARTED_NAME = "close.started"
+
+
+def wrapper_log(root: Path) -> Path:
+    """Returns the invocation log written by the readiness wrapper.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path of the wrapper's invocation log.
+    """
+    return root / WRAPPER_LOG_NAME
+
+
+def close_started_path(root: Path) -> Path:
+    """Returns the marker written when the wrapper's close begins.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path of the wrapper's close-started marker.
+    """
+    return root / CLOSE_STARTED_NAME
+
+
+def readiness_wrapper(
+    root: Path, real_agent_browser: str, close_delay: float = 0.0
+) -> tuple[Path, Path, Path]:
     """Writes a wrapper that blocks the first readiness wait positively.
 
-    Every other invocation is forwarded to the real CLI. The first `wait`
-    batch records its process, spawns a detached TERM-ignoring descendant that
-    inherits the lease environment, and then blocks until cancelled. The marker
-    is published atomically last, so its appearance proves both the readiness
-    wait is in flight and the owned survivor exists.
+    Every other invocation is forwarded to the real CLI, and each invocation is
+    recorded in the log returned by :func:`wrapper_log`. The first `wait` batch
+    records its process, spawns a detached TERM-ignoring descendant that
+    inherits the lease environment, and then blocks until cancelled. The
+    descendant publishes its own PID only after `setsid` and the TERM trap are
+    in place, and the marker is published atomically last, so its appearance
+    proves both the readiness wait is in flight and the owned survivor exists.
+    A `close` invocation optionally sleeps for `close_delay` seconds before it
+    is forwarded, so tests can observe that cleanup has not completed yet.
 
     Parameters
     ----------
@@ -93,6 +152,8 @@ def readiness_wrapper(root: Path, real_agent_browser: str) -> tuple[Path, Path, 
         Directory that receives the wrapper script and handoff files.
     real_agent_browser : str
         Path to the pinned agent-browser executable to forward to.
+    close_delay : float
+        Seconds a `close` invocation sleeps before forwarding.
 
     Returns
     -------
@@ -102,6 +163,8 @@ def readiness_wrapper(root: Path, real_agent_browser: str) -> tuple[Path, Path, 
     """
     marker = root / "readiness.marker"
     survivor = root / "readiness.survivor"
+    log_path = wrapper_log(root)
+    close_started = close_started_path(root)
     script = root / "readiness-wrapper"
     script.write_text(
         f"""#!/usr/bin/env python3
@@ -114,9 +177,31 @@ import time
 REAL = {real_agent_browser!r}
 MARKER = {str(marker)!r}
 SURVIVOR = {str(survivor)!r}
+LOG = {str(log_path)!r}
+CLOSE_STARTED = {str(close_started)!r}
+CLOSE_DELAY = {close_delay!r}
+
+def log(message):
+    with open(LOG, "a", encoding="utf-8") as handle:
+        handle.write(message + "\\n")
 
 args = sys.argv[1:]
+log("INVOKE " + " ".join(args))
 data = sys.stdin.buffer.read() if "close" not in args else b""
+if "close" in args:
+    started_at = time.monotonic()
+    log("CLOSE_START %.6f" % started_at)
+    marker_tmp = CLOSE_STARTED + ".tmp"
+    with open(marker_tmp, "w", encoding="utf-8") as handle:
+        handle.write("%.6f" % started_at)
+    os.replace(marker_tmp, CLOSE_STARTED)
+    if CLOSE_DELAY > 0:
+        time.sleep(CLOSE_DELAY)
+    completed = subprocess.run([REAL, *args])
+    log("CLOSE_END %.6f" % time.monotonic())
+    root = os.path.dirname(os.getcwd())
+    log("ROOT_AFTER_CLOSE=" + ("1" if os.path.isdir(root) else "0"))
+    sys.exit(completed.returncode)
 commands = []
 if data:
     try:
@@ -132,16 +217,16 @@ is_readiness = (
     and commands[0][0] == "wait"
 )
 if is_readiness and not os.path.exists(MARKER):
-    child = subprocess.Popen(
-        ["/usr/bin/setsid", "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"],
+    init = r'''trap '' TERM; printf '%s' "$$" > "$1.tmp" && mv "$1.tmp" "$1"; while :; do sleep 1; done'''
+    subprocess.Popen(
+        ["/usr/bin/setsid", "/bin/sh", "-c", init, "sh", SURVIVOR],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    survivor_tmp = SURVIVOR + ".tmp"
-    with open(survivor_tmp, "w", encoding="utf-8") as handle:
-        handle.write(str(child.pid))
-    os.replace(survivor_tmp, SURVIVOR)
+    deadline = time.monotonic() + 5.0
+    while not os.path.exists(SURVIVOR) and time.monotonic() < deadline:
+        time.sleep(0.01)
     marker_tmp = MARKER + ".tmp"
     with open(marker_tmp, "w", encoding="utf-8") as handle:
         handle.write(str(os.getpid()))

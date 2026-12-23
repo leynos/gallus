@@ -308,9 +308,12 @@ the slot must stay quarantined. A close that blocks for 40 s proves the default
 `make width-browser`, which proves the same adapter against a real browser.
 
 The adapter emits bounded `tracing` spans named `agent_browser.case`,
-`agent_browser.batch` and `agent_browser.cleanup`, plus events for lease
-acquisition and failure, busy rejection, batch and cleanup outcome, quarantine
-entry and survivor-scan failures. It also emits the counters
+`agent_browser.batch`, and `agent_browser.cleanup`, plus events for lease
+acquisition and failure, busy rejection, batch start, batch and cleanup
+outcome, quarantine entry, and survivor-scan failures. Each batch span and its
+start and outcome events carry the bounded `phase` identity (`setup`,
+`readiness`, or `probe`), so a readiness wait has an observable start before it
+completes or is cancelled. It also emits the counters
 `gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
 `gallus.browser.busy` and `gallus.browser.survivor_scan.failures`, and the
 `gallus.browser.{case,batch,cleanup}.duration_ms` histograms. Labels are
@@ -322,7 +325,13 @@ waited for until the budget less a reserved teardown, and the reap and the
 post-exit drain are both capped by the same deadline, so a `close` that times
 out returns inside the whole-case budget rather than adding its own graces on
 top. A killed child keeps a small drain floor so a timeout is still reported as
-a timeout. See [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
+a timeout. Cleanup after a cancellation caps the graceful close at one second
+(`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when the
+cancellation was already requested; a cancellation that arrives while the close
+is running still stops it promptly. Survivor verification runs even after the
+whole-case deadline, with one fresh bounded allowance of the cleanup budget so
+a delayed cleanup cannot skip the scan. See
+[design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
@@ -348,12 +357,15 @@ selection, presentation and width rules; and `result.rs` defines the status,
 reason and diagnostic surface, including the `cancelled` reason.
 `width_case.rs` and its support module exercise the algebra with an injected
 port, while `src/agent_browser/` is the production adapter that turns process
-output into the same measurements. `run.rs` owns the `CaseRun` supervisor and
-snapshot state; `execute.rs` owns the staged setup, readiness and probe batches;
-`process_wait.rs` polls child waits and stream drains in cancellation-bounded
-slices; and the `width_driver*.rs` test modules cover staging, prompt
-cancellation, admission retention, delayed removal and quarantine with injected
-seams and a stand-in CLI.
+output into the same measurements. `run.rs` owns the `CaseRun` supervisor
+handle and snapshot state; `run_supervisor.rs` owns the supervisor phase order
+and panic guards; `execute.rs` owns the staged setup, readiness and probe
+batches; `process_wait.rs` polls child waits and stream drains in
+cancellation-bounded slices; `process_outcome.rs` resolves wait and collection
+outcomes; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
+`drain` can wait for them before process exit; and the `width_driver*.rs` test
+modules cover staging, prompt cancellation, admission retention, delayed
+removal and quarantine with injected seams and a stand-in CLI.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -376,12 +388,13 @@ browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 scratch-root paths, consulting the working directory only for relative values,
 `cancellation.rs` owns pending-signal polling and exception mapping, and
 `pool_state.rs` records the closed flag and outstanding supervised runs so
-`close()` and `Drop` can drain them before an owned scratch root is removed.
+`check()` rejects a closed pool, `close()`/`__exit__` wait for verified cleanup
+before removing an owned scratch root, and `Drop` drains outstanding runs.
 `check()` starts the core `CaseRun` supervisor, requests cancellation on a
 signal and returns `RunCancelled` with the latest partial report without
-joining; `close()` waits with the GIL released. The `pyo3` dependency omits the
-deprecated `extension-module` Cargo feature: maturin 1.16 sets
-`PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+joining; `close()` and `__exit__` wait with the GIL released. The `pyo3`
+dependency omits the deprecated `extension-module` Cargo feature: maturin 1.16
+sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
 test binary can run the scratch-root, path-resolution and pool-construction
 unit tests using fake environments and working directories.

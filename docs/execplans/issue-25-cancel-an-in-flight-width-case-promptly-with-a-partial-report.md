@@ -145,6 +145,20 @@ means prose guides and ADRs excluding ExecPlans.
   only an observed non-zero exit or `unobserved` between stages
   (`BatchProgress::interim_outcome`), with in-flight snapshot assertions in the
   readiness and probe cancellation tests.
+- [x] (2026-12-23 17:00Z) CodeRabbit review round 4 findings addressed:
+  cancelled cleanup passes no token to an already-cancelled graceful close and
+  documents the exception; `AgentBrowserAdapter::drain` tracks outstanding
+  supervisors with a registration guard; property tests cover `BatchProgress`,
+  `PoolState` and survivor-scan deadline selection; live and Python waiters
+  publish survivor PIDs only after `setsid` and the TERM trap; cancellation and
+  metrics tests assert observable teardown and non-zero metric values; Python
+  lifecycle tests cover closed-pool rejection, close waiting for verified
+  cleanup, and Drop draining an outstanding run.
+- [x] (2026-12-23 17:30Z) The four Python lifecycle tests pass, and the
+  official `make width-python` lane passes all 23 Python tests with the pinned
+  tools and Python 3.14 venv. The close-delay fixture was shortened to 0.05 s
+  so the wrapper forwards the real close inside the process runner's wait
+  budget for a 1 s close allowance.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 
 ## Surprises & discoveries
@@ -162,6 +176,13 @@ means prose guides and ADRs excluding ExecPlans.
   cleanup allowance. Evidence: `src/agent_browser/cleanup.rs`. Impact: a
   cancelled case's close is graceful for at most one second before cleanup
   proceeds.
+- Observation: the process runner reserves half of a short budget for its
+  child wait (`wait_budget = (budget / 2).max(budget - teardown)`), so a 1 s
+  cancelled-close allowance gives the close wrapper a 0.5 s wait before the
+  runner terminates it. Evidence: `src/agent_browser/process.rs`. Impact: the
+  lifecycle wrapper's artificial close delay must leave room for the real CLI
+  close inside that 0.5 s; the test uses 0.05 s, and an earlier 0.4 s delay
+  made the runner kill the wrapper before it could log `CLOSE_END`.
 - Observation: the Python control code named in issue #25
   (`python/src/pool.rs`) moved into `python/src/cancellation.rs` during PR #18
   review; the scoped worker join is in `interrupted_outcome`. Evidence:
@@ -197,8 +218,12 @@ means prose guides and ADRs excluding ExecPlans.
   cleanup-pending failure; it never claims verified cleanup. If cleanup later
   verifies clean the slot becomes reusable; if it fails the slot is quarantined.
 - D5. After a cancellation the cleanup's graceful `close` gets a short bounded
-  attempt (one second cap) so the survivor scan and directory removals retain
-  their allowance; cleanup ignores the cancelled token.
+  attempt (one second cap, `CANCELLED_CLOSE_GRACE`) so the survivor scan and
+  directory removals retain their allowance. When a cancellation is already set
+  at cleanup start, `close` receives no cancellation token, so that earlier
+  request cannot cut the graceful close short; a cancellation arriving while
+  `close` runs is still forwarded and stops it promptly. Verified survivor
+  termination, rescan and directory removals always run.
 - D6. `MeasurementFailure::Cancelled` / `CaseReason::Cancelled` ("cancelled",
   status `error`) represent cancellation in the existing report shape. A
   partial snapshot before measurement carries `cancelled` plus session
@@ -227,6 +252,21 @@ means prose guides and ADRs excluding ExecPlans.
 - D11. `CaseRun::cancellation_report` returns `None` when neither evidence nor
   a measurement has been published, so a cancellation before lease acquisition
   never invents a session.
+- D13. `AgentBrowserAdapter::drain` waits for every registered supervisor to
+  release its slot and admission, using a registration guard owned by the
+  supervisor thread rather than locking the slot (which would race a supervisor
+  that has not yet acquired it). Callers that let a bounded `measure` return
+  with pending cleanup must call `drain` before process exit. The Python pool
+  uses its own `CaseRun` handles for close and Drop and therefore does not need
+  a separate adapter drain.
+- D14. Property tests cover the pure combinatorial invariants: `BatchProgress`
+  stage aggregation, `PoolState` register/close/drain operation sequences over
+  an injected `TrackedRun` test double, and survivor-scan deadline selection
+  across elapsed times and budgets. Deterministic integration tests cover the
+  process and lifecycle sequencing, including Python checks after close,
+  `close()` waiting for verified cleanup before scratch-root removal, and
+  `Drop` waiting for an outstanding supervisor. The `python/` manifest adds
+  `proptest` only as a development dependency, matching the root crate.
 
 ## Outcomes & retrospective
 
@@ -239,17 +279,20 @@ Entry points and owners (baseline `d2a82db`):
 - `python/src/pool.rs` exports `BrowserViewPool` and owns the scratch root;
   `python/src/cancellation.rs` polls signals and joins the worker;
   `python/src/result.rs` and `python/src/errors.rs` map results and exceptions.
-- `src/case/` holds the pure algebra: `CancellationToken` will live in
-  `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/owned.rs`, and
+- `src/case/` holds the pure algebra: `CancellationToken` lives in
+  `src/case/cancellation.rs`, `OwnedCaseRequest` in `src/case/owned.rs`, and the
   `MeasurementFailure`/`CaseReason` variants in `measurement.rs`/`result.rs`.
-  `outcome::outcome_case` maps an outcome to `CaseResult`; expose a
-  `pub(crate)` helper for adapter snapshots.
-- `src/agent_browser/` owns process execution. `mod.rs` owns slot/quarantine,
-  `lease.rs` creates the exclusive session/namespace/directories, `commands.rs`
-  builds the batch, `protocol.rs` validates rows, `rows.rs` turns rows into
-  measurements, `execute.rs` runs the batch, `process.rs` runs and bounds one
-  subprocess, `cleanup.rs`/`close.rs`/`ownership.rs`/`fs.rs` tear down, and
-  `run.rs` (new) will own `CaseRun` snapshots and the supervisor thread.
+  `outcome::outcome_case` maps an outcome to `CaseResult`; the adapter
+  snapshots use its `pub(crate)` helper.
+- `src/agent_browser/` owns process execution. `mod.rs` owns slot/quarantine
+  and exports `drain`, `lease.rs` creates the exclusive
+  session/namespace/directories, `commands.rs` builds the staged batches,
+  `protocol.rs` validates rows, `rows.rs` turns rows into measurements,
+  `execute.rs` runs the stages, `process.rs` runs and bounds one subprocess,
+  `process_wait.rs` polls waits and drains, `process_outcome.rs` resolves wait
+  and collection outcomes, `cleanup.rs`/`close.rs`/`ownership.rs`/`fs.rs` tear
+  down, `run.rs` owns `CaseRun` snapshots and the supervisor thread, and
+  `run_supervisor.rs` owns the supervisor's phase order and panic guards.
 - `tests/python/test_width_isolation.py` and `tests/python/interrupt_support.py`
   exercise the interrupted Python child; `src/agent_browser/width_driver*.rs`
   are adapter tests with `FakeRunner` and `width_driver_live.rs` is the ignored
@@ -314,11 +357,14 @@ finishes.
   cleanup completes; foreground return never releases them; after
   verified-clean completion the slot is reusable, after failure it is
   quarantined and unsafe reuse blocked.
-- `INV-CLEANUP-INDEPENDENT`: cleanup does not observe the cancelled token and
-  always attempts close, verified survivor termination/rescan, and removals;
-  argument-only labels are never signalled.
+- `INV-CLEANUP-INDEPENDENT`: cleanup always attempts close, verified survivor
+  termination/rescan, and removals; argument-only labels are never signalled.
+  Graceful close gets the one-second cap after cancellation without the
+  already-cancelled token, and a cancellation arriving during close stops it
+  promptly.
 - `INV-PYTHON-HANDOFF`: `BrowserViewPool.close`/context exit waits for
-  outstanding runs with the GIL released before removing an owned scratch root.
+  outstanding runs with the GIL released before removing an owned scratch root;
+  `Drop` waits for outstanding runs; a closed pool rejects further checks.
 
 ### Axioms
 
@@ -333,16 +379,24 @@ finishes.
 
 - Obligation: `INV-CANCEL-PROMPT` and `INV-CLEANUP-INDEPENDENT`.
   Method: parameterized and fake-clock adapter tests plus a live stand-in CLI
-  lane; Python SIGINT test. Rationale: process timing needs real child
-  processes and deterministic handoffs. Artefacts:
-  `src/agent_browser/width_driver_process.rs` (blocked child cancelled with a
-  handoff file), `width_driver_live.rs` (blocked readiness with recorded
-  handoff; cancellation leaves no survivor),
-  `tests/python/test_width_isolation.py`. Evidence: cancellation returns under
+  lane; Python SIGINT and lifecycle tests; property test for deadline
+  selection. Rationale: process timing needs real child processes and
+  deterministic handoffs. Artefacts:
+  `src/agent_browser/width_driver_process_cancel.rs` (blocked child and
+  lingering descendant cancelled with handoff files and post-run teardown
+  assertions), `width_driver_live.rs` and `width_driver_live_cancel.rs`
+  (blocked readiness with recorded handoff; cancellation leaves no survivor),
+  `width_driver_cancel_ownership.rs` (already-cancelled close receives no
+  token; in-flight close observes later cancellation; drain waits),
+  `width_driver_metrics.rs` (non-zero recorded metric values),
+  `tests/python/test_width_isolation.py`, and
+  `tests/python/test_width_lifecycle.py`. Evidence: cancellation returns under
   two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
-  no owned survivor remains. Non-vacuity: handoff proves the child is running
-  before cancel; an uncancelled control completes; removing the polling loop
-  must make the timeout test fail.
+  no owned survivor remains, close waits for cleanup before scratch-root
+  removal, Drop waits, and metrics record non-zero samples. Non-vacuity:
+  handoffs prove the child or survivor is running and TERM-armed before cancel;
+  an uncancelled control completes; removing polling, teardown assertions or
+  the close wait makes the relevant test fail.
 - Obligation: `INV-STAGE-ISOLATION`.
   Method: existing `FakeRunner` and stand-in CLI extended per stage with
   targeted fault modes; table tests. Artefacts: `width_driver.rs`,
@@ -358,16 +412,23 @@ finishes.
   malformed partial JSON yields protocol failure not measurement.
 - Obligation: `INV-ADMISSION-OWNED` and `INV-PYTHON-HANDOFF`.
   Method: deterministic gate tests with injected `DirectoryOps`/runner and a
-  short-budget companion plus live default-budget delayed removal. Artefacts:
-  `width_driver_*` tests and Python isolation tests. Evidence: result returns
-  within 30 s while delayed removal is gated; admission remains unavailable;
-  release gate yields eventual removal and verified reuse; failed scan
-  quarantines. Non-vacuity: gate asserts the removal started and is blocked at
-  the deadline; admission probe during hold is rejected.
+  short-budget companion plus live default-budget delayed removal; property
+  test over `PoolState` operation sequences; Python lifecycle subprocess tests.
+  Artefacts: `width_driver_*` tests, `python/src/pool_state.rs`,
+  `tests/python/test_width_isolation.py`, and
+  `tests/python/test_width_lifecycle.py`. Evidence: result returns within 30 s
+  while delayed removal is gated; admission remains unavailable; release gate
+  yields eventual removal and verified reuse; failed scan quarantines; a closed
+  pool rejects checks; close waits for verified cleanup before removing the
+  owned scratch root; Drop waits for an outstanding supervisor. Non-vacuity:
+  gate asserts the removal started and is blocked at the deadline; admission
+  probe during hold is rejected; lifecycle tests assert ordering against the
+  wrapper's recorded close end and surviving-process scan.
 - Formal verification decision: no new proof kernel or model checker is
   justified; the properties are concurrent/process lifecycle invariants
   discharged by deterministic integration tests and live lanes, not arithmetic
-  kernels.
+  kernels. The finite state and aggregation invariants use `proptest` property
+  tests.
 
 ### Suggested BDD features
 

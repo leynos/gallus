@@ -155,7 +155,10 @@ or probe process group is terminated promptly, and `check()` raises
 owned session, or with no report when the interrupt arrived before a session
 was leased. Cleanup continues in the native supervisor after `RunCancelled` is
 raised, and `BrowserViewPool.close()` (or leaving the `with` block) waits for
-that verified cleanup before removing an owned scratch root. A follow-up case
+that verified cleanup before removing an owned scratch root. Dropping a pool
+with an outstanding run waits for the supervisor's cleanup but does not remove
+an owned scratch root; close the pool or leave its scope for root removal. A
+closed pool rejects further `check()` calls with `RunError`. A follow-up case
 is admitted only after verified-clean completion; failed verification
 quarantines the adapter and rejects further checks.
 

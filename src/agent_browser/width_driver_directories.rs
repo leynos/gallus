@@ -282,68 +282,6 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
     );
 }
 
-static METRICS: std::sync::OnceLock<metrics_util::debugging::Snapshotter> =
-    std::sync::OnceLock::new();
-
-fn global_metrics_snapshotter() -> &'static metrics_util::debugging::Snapshotter {
-    METRICS.get_or_init(|| {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        recorder
-            .install()
-            .expect("no other test installs a global metrics recorder");
-        snapshotter
-    })
-}
-
-#[test]
-fn the_adapter_records_bounded_metrics() {
-    // `make test` uses nextest, which runs each test in its own process, so
-    // this global recorder observes only this case's metrics. Compare deltas
-    // rather than presence so a case that emits nothing cannot pass on another
-    // case's samples.
-    let snapshotter = global_metrics_snapshotter();
-    let before = snapshot_names(snapshotter);
-    let root = TempDir::new().expect("the scratch root should exist");
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-    let table = Arc::new(FakeProcessTable::new(Vec::new()));
-    let (adapter, _config) = adapter_with_table(&root, runner, table);
-    let result = measure(&adapter);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Passed,
-        "the metrics sample must complete a passing case"
-    );
-    let after = snapshot_names(snapshotter);
-    for expected in [
-        "gallus.browser.case.outcomes",
-        "gallus.browser.case.duration_ms",
-        "gallus.browser.batch.duration_ms",
-        "gallus.browser.cleanup.duration_ms",
-    ] {
-        let delta = after
-            .get(expected)
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(before.get(expected).copied().unwrap_or(0));
-        assert!(
-            delta >= 1,
-            "the adapter must record {expected} during this case; delta={delta}, \
-             before={before:?}, after={after:?}"
-        );
-    }
-}
-
-fn snapshot_names(
-    snapshotter: &metrics_util::debugging::Snapshotter,
-) -> std::collections::BTreeMap<String, usize> {
-    let mut names = std::collections::BTreeMap::new();
-    for (key, ..) in snapshotter.snapshot().into_vec() {
-        *names.entry(key.key().name().to_owned()).or_insert(0) += 1;
-    }
-    names
-}
-
 #[test]
 fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
     let root = TempDir::new().expect("the scratch root should exist");

@@ -31,8 +31,12 @@ mod live;
 mod live_cancel;
 #[path = "width_driver_live_cli.rs"]
 mod live_cli;
+#[path = "width_driver_metrics.rs"]
+mod metrics;
 #[path = "width_driver_ownership.rs"]
 mod ownership_tests;
+#[path = "width_driver_process_cancel.rs"]
+mod process_cancel_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
 #[path = "width_driver_support.rs"]
