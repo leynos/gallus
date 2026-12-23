@@ -132,8 +132,14 @@ means prose guides and ADRs excluding ExecPlans.
   follow-up case. ADR 0002 amendment, design §§9/11, user guide, developer
   guide, repository layout and contents updated. `make width-adapter`,
   `make width-python` (19 passed) and `make verify-width` (14 verified) pass.
-- [ ] `EP-M3` remaining: deterministic commit gates, CodeRabbit review, draft
-  PR and merge.
+- [x] (2026-12-23 02:30Z) `EP-M3` deterministic gates green on `3cadf2b`
+  (307 nextest tests, 4 doctests, lint incl. Whitaker, Markdown, spelling,
+  scripts, Python crate, UI no-op, workflow contracts). CodeRabbit review
+  rounds 1-3 addressed (live cancellation in close, cancellation-report
+  cleanup, per-case metric deltas, panic guards with cleanup tests, module
+  splits, Python teardown/marker fixes); round 4 returned no findings. Draft
+  PR #44 opened.
+- [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [ ] `EP-M3` Readiness-gated Python test, delayed-removal deadline test,
   signal-handler and contention coverage, documentation updates, full gates,
   CodeRabbit reviews, draft PR and merge.
