@@ -27,7 +27,7 @@ use crate::{
         process::{ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
         width_driver::fake::{FakeRunner, Mode},
     },
-    case::CancellationToken,
+    case::{BatchOutcome, CancellationToken},
 };
 
 /// The runner announces a stage's start once the child and its pipes are live,
@@ -102,6 +102,11 @@ fn cancelling_a_blocked_probe_returns_promptly_without_a_measurement() {
     assert!(
         session_of(&partial).is_some_and(|session| session.starts_with("gallus-")),
         "the partial report must retain the lease session: {partial:?}"
+    );
+    assert_eq!(
+        partial.evidence().map(|evidence| evidence.batch),
+        Some(BatchOutcome::Unobserved),
+        "a cancelled probe cannot report a completed batch: {partial:?}"
     );
     assert_eq!(
         partial.measured(),

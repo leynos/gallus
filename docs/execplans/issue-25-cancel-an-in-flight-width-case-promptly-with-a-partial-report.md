@@ -117,16 +117,40 @@ means prose guides and ADRs excluding ExecPlans.
   continuation past the deadline, and deterministic gate tests
   (`width_driver_cancel.rs`, `width_driver_cancel_ownership.rs`). All 190
   library tests and clippy pass.
-- [ ] `EP-M1` remaining: live stand-in CLI cancellation test and focused
-  readiness-start observation coverage.
-- [ ] `EP-M2` remaining: Python prompt cancellation and close handoff.
-- [ ] `EP-M3` Acceptance evidence, docs and delivery.
+- [x] (2026-12-23 01:00Z) `EP-M1` remaining: live stand-in CLI cancellation
+  lane (`width_driver_live_cancel.rs`, `BlockReadiness` stand-in behaviour),
+  runner start-event tracing test, probe-cancel test, and cancelled-drain test.
+  All library tests and clippy pass.
+- [x] (2026-12-23 01:15Z) `EP-M2`: `python/src/cancellation.rs` now waits on
+  `CaseRun` with GIL-released signal polling, cancels and returns the partial
+  report without joining; `python/src/pool_state.rs` tracks closed state and
+  outstanding runs; `close`/`__exit__` wait for them with the GIL released and
+  `Drop` drains them. Python crate tests and clippy pass.
+- [x] (2026-12-23 01:30Z) `EP-M3` docs and acceptance evidence: readiness
+  wrapper gates the Python interruption test, asserting `RunCancelled` within
+  two seconds of SIGINT with the same real session, no survivor, and a passing
+  follow-up case. ADR 0002 amendment, design §§9/11, user guide, developer
+  guide, repository layout and contents updated. `make width-adapter`,
+  `make width-python` (19 passed) and `make verify-width` (14 verified) pass.
+- [ ] `EP-M3` remaining: deterministic commit gates, CodeRabbit review, draft
+  PR and merge.
 - [ ] `EP-M3` Readiness-gated Python test, delayed-removal deadline test,
   signal-handler and contention coverage, documentation updates, full gates,
   CodeRabbit reviews, draft PR and merge.
 
 ## Surprises & discoveries
 
+- Observation: `BrowserViewPool::drop` cannot release the GIL through PyO3
+  during interpreter shutdown reliably; draining supervisors in `Drop` uses
+  `CaseRun::wait_completed` directly because the supervisor thread never needs
+  the GIL. Evidence: `python/src/pool.rs` `Drop` impl. Impact: drop is bounded
+  by the cleanup budget and only blocks Python when the pool is destroyed with
+  an outstanding run.
+- Observation: the Python `close` cap of one second for a cancelled case
+  (`CANCELLED_CLOSE_GRACE`) keeps the survivor scan and removals inside the
+  cleanup allowance. Evidence: `src/agent_browser/cleanup.rs`. Impact: a
+  cancelled case's close is graceful for at most one second before cleanup
+  proceeds.
 - Observation: the Python control code named in issue #25
   (`python/src/pool.rs`) moved into `python/src/cancellation.rs` during PR #18
   review; the scoped worker join is in `interrupted_outcome`. Evidence:
@@ -176,6 +200,16 @@ means prose guides and ADRs excluding ExecPlans.
   CLI that positively acknowledges the readiness-only `wait` invocation before
   SIGINT; timing starts at SIGINT and asserts `RunCancelled` under two seconds,
   with separate bounded checks for eventual cleanup and a clean follow-up case.
+- D9. `OwnedCaseRequest` moved to `src/case/owned.rs` and `wait_for_child` /
+  `receive_stream` to `src/agent_browser/process_wait.rs` during the milestone
+  to keep every module under 400 lines; `width_driver` test helpers moved to
+  `width_driver_fixture.rs` and `width_driver_support.rs`.
+- D10. A stage that fails or is cancelled without an observed exit status
+  marks the aggregate batch outcome `unobserved` (`BatchProgress::mark_failed`)
+  so a cancelled readiness wait never reports a completed batch.
+- D11. `CaseRun::cancellation_report` returns `None` when neither evidence nor
+  a measurement has been published, so a cancellation before lease acquisition
+  never invents a session.
 
 ## Outcomes & retrospective
 

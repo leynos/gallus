@@ -225,6 +225,11 @@ fn cancelling_a_blocked_readiness_wait_returns_promptly_with_session_evidence() 
         "the partial report must carry the real session: {result:?}"
     );
     assert_eq!(
+        result.evidence().map(|evidence| evidence.batch),
+        Some(crate::case::BatchOutcome::Unobserved),
+        "a cancelled readiness wait cannot report a completed batch: {result:?}"
+    );
+    assert_eq!(
         result.measured(),
         None,
         "an unfinished probe must not invent a measurement: {result:?}"

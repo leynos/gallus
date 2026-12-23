@@ -75,6 +75,13 @@ impl BatchProgress {
         self.all_succeeded = self.all_succeeded && succeeded && status == Some(0);
     }
 
+    /// Records a stage that did not complete, such as a cancellation or a
+    /// process error, without an observed exit status.
+    const fn mark_failed(&mut self) {
+        self.saw_stage = true;
+        self.all_succeeded = false;
+    }
+
     const fn outcome(&self) -> BatchOutcome {
         if self.observed_nonzero.is_some() {
             BatchOutcome::Failed
@@ -172,6 +179,7 @@ impl<'a> StageContext<'a> {
         budget: Duration,
     ) -> Result<Vec<Row>, MeasurementFailure> {
         if self.run.is_cancelled() {
+            self.progress.mark_failed();
             let failure = MeasurementFailure::Cancelled;
             self.run.publish_failure(&failure);
             return Err(failure);
@@ -188,6 +196,7 @@ impl<'a> StageContext<'a> {
         let output = match self.run_batched(&spec, stage) {
             Ok(output) => output,
             Err(failure) => {
+                self.progress.mark_failed();
                 self.run.publish_failure(&failure);
                 return Err(failure);
             }
