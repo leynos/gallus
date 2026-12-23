@@ -27,7 +27,7 @@ use super::{
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
 };
-use crate::case::{CancellationToken, MeasurementFailure};
+use crate::case::{BatchOutcome, CancellationToken, MeasurementFailure};
 
 /// The byte cap for each standard stream.
 pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
@@ -85,9 +85,43 @@ pub(crate) struct ProcessOutput {
     pub(crate) is_truncated: bool,
 }
 
+/// A process failure paired with the aggregate batch outcome observed before
+/// the failure, so a non-zero exit is not lost during output collection.
+#[derive(Debug)]
+pub(crate) struct ProcessFailure {
+    failure: MeasurementFailure,
+    observed_batch: BatchOutcome,
+}
+
+impl ProcessFailure {
+    pub(crate) const fn new(failure: MeasurementFailure, observed_batch: BatchOutcome) -> Self {
+        Self {
+            failure,
+            observed_batch,
+        }
+    }
+
+    pub(crate) const fn unobserved(failure: MeasurementFailure) -> Self {
+        Self::new(failure, BatchOutcome::Unobserved)
+    }
+
+    pub(crate) const fn failure(&self) -> &MeasurementFailure { &self.failure }
+
+    pub(crate) const fn observed_batch(&self) -> BatchOutcome { self.observed_batch }
+
+    pub(crate) fn into_failure(self) -> MeasurementFailure { self.failure }
+}
+
 /// Runs one bounded subprocess.
 pub(crate) trait ProcessRunner: Send + Sync {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure>;
+
+    /// Runs one bounded subprocess while retaining the observed batch outcome
+    /// alongside any failure. Runners without separate observation fall back to
+    /// `Unobserved`.
+    fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
+        self.run(spec).map_err(ProcessFailure::unobserved)
+    }
 }
 
 /// The production runner.
@@ -129,10 +163,15 @@ fn build_command(spec: &ProcessSpec) -> Command {
 
 impl ProcessRunner for SystemRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        self.run_observed(spec)
+            .map_err(ProcessFailure::into_failure)
+    }
+
+    fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
         let clock = self.clock.as_ref();
         let mut child = build_command(spec)
             .spawn()
-            .map_err(|error| spawn_failure(spec, &error))?;
+            .map_err(|error| ProcessFailure::unobserved(spawn_failure(spec, &error)))?;
         // One absolute deadline bounds the waits, reap and drain. The teardown
         // graces are reserved from the budget in advance, so their waits cannot
         // spend the budget and then add a fresh grace on top; synchronous
@@ -160,9 +199,9 @@ impl ProcessRunner for SystemRunner {
                 // retained alongside the setup failure rather than silently
                 // discarded.
                 return Err(match terminate(&mut child, deadline, clock) {
-                    Ok(()) => failure,
-                    Err(cleanup) => MeasurementFailure::Transport(format!(
-                        "{failure}; teardown failed: {cleanup}"
+                    Ok(()) => ProcessFailure::unobserved(failure),
+                    Err(cleanup) => ProcessFailure::unobserved(MeasurementFailure::Transport(
+                        format!("{failure}; teardown failed: {cleanup}"),
                     )),
                 });
             }
@@ -183,7 +222,9 @@ impl ProcessRunner for SystemRunner {
         if wait.is_unsettled()
             && let Err(cleanup) = terminate(&mut child, deadline, clock)
         {
-            return Err(termination_failure(&wait, &cleanup));
+            return Err(ProcessFailure::unobserved(termination_failure(
+                &wait, &cleanup,
+            )));
         }
         // The drain shares the absolute deadline. A timed-out or cancelled
         // child was killed, so its output is irrelevant, but a teardown failure

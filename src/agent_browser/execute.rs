@@ -14,7 +14,7 @@ use super::{
     Lease,
     commands::{self, as_json},
     lease::environment,
-    process::{ProcessOutput, ProcessSpec, StartedEvent},
+    process::{ProcessFailure, ProcessOutput, ProcessSpec, StartedEvent},
     protocol::{self, CommandArgs, Row},
     rows,
     trace::{duration_millis, duration_millis_f64, failure_category, record_stage_cancellation},
@@ -150,8 +150,9 @@ impl<'a> StageContext<'a> {
         let output = match self.run_batched(&spec, stage) {
             Ok(output) => output,
             Err(failure) => {
-                self.progress.record_failure(&failure);
-                return Err(failure);
+                self.progress
+                    .record_failure(failure.failure(), failure.observed_batch());
+                return Err(failure.into_failure());
             }
         };
         let exit = output.status;
@@ -201,9 +202,9 @@ impl<'a> StageContext<'a> {
         &self,
         spec: &ProcessSpec,
         stage: Stage,
-    ) -> Result<ProcessOutput, MeasurementFailure> {
+    ) -> Result<ProcessOutput, ProcessFailure> {
         let started = self.adapter.support.clock.now();
-        match self.adapter.support.runner.run(spec) {
+        match self.adapter.support.runner.run_observed(spec) {
             Ok(output) => {
                 let elapsed = self.elapsed_since(started);
                 self.emit_completed(stage, output.status, elapsed);
@@ -211,7 +212,7 @@ impl<'a> StageContext<'a> {
             }
             Err(error) => {
                 let elapsed = self.elapsed_since(started);
-                self.emit_failure(stage, &error, elapsed);
+                self.emit_failure(stage, error.failure(), elapsed);
                 Err(error)
             }
         }
@@ -261,7 +262,8 @@ impl<'a> StageContext<'a> {
         result: Result<T, MeasurementFailure>,
     ) -> Result<T, MeasurementFailure> {
         if let Err(failure) = &result {
-            self.progress.record_failure(failure);
+            self.progress
+                .record_failure(failure, BatchOutcome::Unobserved);
         }
         result
     }

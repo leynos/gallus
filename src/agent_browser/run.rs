@@ -72,6 +72,7 @@ struct RunState {
     progress: Progress,
     outcome: Option<MeasurementOutcome>,
     is_finished: bool,
+    has_unverified_cleanup: bool,
 }
 
 /// A handle to one supervised native case run.
@@ -170,6 +171,14 @@ impl CaseRun {
     #[must_use]
     pub fn is_cancelled(&self) -> bool { self.shared.cancellation.is_cancelled() }
 
+    /// Reports whether the supervisor finished with cleanup ownership
+    /// unverified.
+    ///
+    /// Returns `false` while unfinished and when a cleanup failure was
+    /// accompanied by a clean survivor rescan that verified ownership.
+    #[must_use]
+    pub fn has_unverified_cleanup(&self) -> bool { lock_state(&self.shared).has_unverified_cleanup }
+
     /// Returns a clone of this run's per-invocation cancellation token.
     ///
     /// # Returns
@@ -226,7 +235,8 @@ impl CaseRun {
         state.progress.failure = Some(failure.clone());
     }
 
-    fn finish(&self, outcome: MeasurementOutcome) {
+    fn finish(&self, outcome: MeasurementOutcome, is_ownership_verified: bool) {
+        let has_unverified_cleanup = outcome.cleanup.is_some() && !is_ownership_verified;
         let mut state = lock_state(&self.shared);
         if outcome.measurement.is_some() {
             state.progress.measurement.clone_from(&outcome.measurement);
@@ -238,6 +248,7 @@ impl CaseRun {
             state.progress.evidence.clone_from(&outcome.evidence);
         }
         state.outcome = Some(outcome);
+        state.has_unverified_cleanup = has_unverified_cleanup;
         state.is_finished = true;
         drop(state);
         self.shared.completion.notify_all();

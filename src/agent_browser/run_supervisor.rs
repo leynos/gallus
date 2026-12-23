@@ -27,12 +27,17 @@ struct PreparedCase<'a> {
     generation: u64,
 }
 
-/// Runs one supervised case and returns the final outcome.
-pub(super) fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> MeasurementOutcome {
+/// Runs one supervised case and returns the final outcome and whether cleanup
+/// ownership was verified.
+pub(super) fn supervise(
+    adapter: &AgentBrowserAdapter,
+    run: &CaseRun,
+) -> (MeasurementOutcome, bool) {
     let started = adapter.support.clock.now();
     match prepare_case(adapter, run, started) {
         Ok(prepared) => run_prepared(adapter, run, prepared, started),
-        Err(outcome) => *outcome,
+        // A case rejected before a lease has no cleanup ownership to verify.
+        Err(outcome) => (*outcome, true),
     }
 }
 
@@ -42,7 +47,7 @@ fn run_prepared(
     run: &CaseRun,
     prepared: PreparedCase<'_>,
     started: Instant,
-) -> MeasurementOutcome {
+) -> (MeasurementOutcome, bool) {
     let PreparedCase {
         mut slot,
         admission,
@@ -56,7 +61,7 @@ fn run_prepared(
     let should_withhold_admission = outcome.cleanup.is_some() && !is_ownership_verified;
     drop(slot);
     release_admission(admission, adapter.id, generation, should_withhold_admission);
-    outcome
+    (outcome, is_ownership_verified)
 }
 
 /// Releases process-wide admission, withholding it after unverified cleanup.

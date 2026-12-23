@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig, CaseRun};
+use gallus_core::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
 use pyo3::{prelude::*, types::PyAny};
 
 use crate::{
@@ -20,8 +20,9 @@ use crate::{
     UnsupportedFeature,
     Viewport,
     cancellation::{CheckOutcome, CheckRequest, interrupted, wait_for_case},
-    clock::{Clock, SharedClock, SystemClock},
+    clock::{SharedClock, SystemClock},
     paths::{resolve_pool_paths, which_agent_browser},
+    pool_runs::wait_for_runs,
     pool_state::PoolState,
     scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
 };
@@ -104,15 +105,17 @@ impl BrowserViewPool {
     /// Removes an owned scratch root explicitly, after waiting for every
     /// outstanding case supervisor to finish its verified cleanup. The pool is
     /// closed even when removal fails, so a half-removed root is never
-    /// re-adopted; ownership stays set so a caller can retry `close`.
+    /// re-adopted; ownership stays set so a caller can retry `close`. If an
+    /// outstanding case's cleanup could not be verified, the scratch root is
+    /// retained and `RunError` is raised; repeated `close` calls keep
+    /// reporting that unverified cleanup without removing the root.
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         let runs = lock_state(&self.state).close();
         let clock = Arc::clone(&self.clock);
         // Wait for the supervisors with the GIL released so their cleanup can
         // proceed without deadlocking any Python thread that needs the GIL.
-        py.detach(|| wait_for_runs(runs, "close", clock.as_ref()));
-        self.scratch
-            .close(self.environment.as_ref())
+        let unverified = py.detach(|| wait_for_runs(runs, "close", clock.as_ref()));
+        self.finish_close(unverified)
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
     }
 
@@ -182,50 +185,33 @@ impl Drop for BrowserViewPool {
         // its verified cleanup. PyO3 may call this destructor while attached to
         // Python, so detach around the wait; a Rust-only drop with no attached
         // interpreter still waits directly.
-        let mut pending = Some(lock_state(&self.state).drain());
+        let (runs, recorded_unverified) = {
+            let mut state = lock_state(&self.state);
+            let runs = state.drain();
+            let recorded = state.unverified_cleanup().map(str::to_owned);
+            (runs, recorded)
+        };
+        let mut pending = Some(runs);
         let clock = Arc::clone(&self.clock);
         let attached = Python::try_attach(|py| {
-            if let Some(runs) = pending.take() {
-                py.detach(|| wait_for_runs(runs, "drop", clock.as_ref()));
-            }
+            pending
+                .take()
+                .map(|runs| py.detach(|| wait_for_runs(runs, "drop", clock.as_ref())))
         });
-        if attached.is_none()
-            && let Some(runs) = pending.take()
-        {
-            wait_for_runs(runs, "drop", clock.as_ref());
+        let waited = match attached {
+            Some(result) => result.flatten(),
+            None => pending
+                .take()
+                .and_then(|runs| wait_for_runs(runs, "drop", clock.as_ref())),
+        };
+        if let Some(detail) = waited.or(recorded_unverified) {
+            tracing::warn!(
+                operation = "drop",
+                category = "cleanup",
+                cleanup = %detail,
+                "dropping browser pool with unverified cleanup; retaining the scratch root"
+            );
         }
-    }
-}
-
-/// Waits for every outstanding case supervisor, logging the bounded count and
-/// elapsed wait for the given lifecycle operation.
-fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str, clock: &dyn Clock) {
-    let outstanding = runs.len();
-    let started = clock.now();
-    tracing::debug!(
-        operation,
-        outstanding_runs = outstanding,
-        "waiting for outstanding browser cases"
-    );
-    for run in runs {
-        drop(run.wait_completed());
-    }
-    let elapsed_ms = u64::try_from(clock.now().saturating_duration_since(started).as_millis())
-        .unwrap_or(u64::MAX);
-    if outstanding > 0 {
-        tracing::info!(
-            operation,
-            outstanding_runs = outstanding,
-            elapsed_ms,
-            "finished waiting for outstanding browser cases"
-        );
-    } else {
-        tracing::debug!(
-            operation,
-            outstanding_runs = outstanding,
-            elapsed_ms,
-            "finished waiting for outstanding browser cases"
-        );
     }
 }
 
@@ -236,6 +222,21 @@ fn lock_state(state: &Mutex<PoolState>) -> MutexGuard<'_, PoolState> {
 }
 
 impl BrowserViewPool {
+    /// Records any awaited unverified cleanup, refuses root removal while one
+    /// is retained, and otherwise removes an owned scratch root.
+    fn finish_close(&mut self, unverified: Option<String>) -> Result<(), String> {
+        if let Some(detail) = unverified {
+            lock_state(&self.state).record_unverified_cleanup(detail);
+        }
+        let unverified = lock_state(&self.state)
+            .unverified_cleanup()
+            .map(str::to_owned);
+        if let Some(detail) = unverified {
+            return Err(format!("browser cleanup was not verified: {detail}"));
+        }
+        self.scratch.close(self.environment.as_ref())
+    }
+
     /// Builds one pool from resolved paths and an injected environment.
     fn construct(
         environment: Arc<dyn ScratchEnvironment>,
@@ -271,97 +272,5 @@ struct SuppliedPaths {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for lazy working-directory resolution during pool construction.
-
-    use std::{
-        path::{Path, PathBuf},
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
-
-    use super::{BrowserViewPool, SuppliedPaths};
-    use crate::{clock::SystemClock, scratch::ScratchEnvironment};
-
-    /// An environment whose working directory no longer exists.
-    struct MissingWorkingDirectory {
-        current_dir_called: AtomicBool,
-    }
-
-    impl MissingWorkingDirectory {
-        fn new() -> Self {
-            Self {
-                current_dir_called: AtomicBool::new(false),
-            }
-        }
-
-        fn current_dir_called(&self) -> bool { self.current_dir_called.load(Ordering::Relaxed) }
-    }
-
-    impl ScratchEnvironment for MissingWorkingDirectory {
-        fn current_dir(&self) -> Result<PathBuf, String> {
-            self.current_dir_called.store(true, Ordering::Relaxed);
-            Err("the working directory is gone".to_owned())
-        }
-
-        fn temp_dir(&self) -> PathBuf { PathBuf::from("/tmp") }
-
-        fn process_id(&self) -> u32 { 4242 }
-
-        fn claim_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
-
-        fn create_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
-
-        fn remove_root(&self, _root: &Path) -> Result<(), String> { Ok(()) }
-    }
-
-    #[test]
-    fn absolute_paths_construct_a_pool_without_the_working_directory() {
-        let environment = Arc::new(MissingWorkingDirectory::new());
-        let pool = BrowserViewPool::construct(
-            environment.clone(),
-            std::sync::Arc::new(SystemClock),
-            SuppliedPaths {
-                executable: Some("/tools/agent-browser".to_owned()),
-                chrome: Some("/browsers/chrome".to_owned()),
-                scratch_root: Some("/scratch/pool".to_owned()),
-            },
-        )
-        .expect("absolute paths must not require the working directory");
-        assert_eq!(
-            pool.scratch_root(),
-            "/scratch/pool",
-            "the absolute scratch root must be retained"
-        );
-        assert!(
-            !environment.current_dir_called(),
-            "absolute paths must not consult the working directory"
-        );
-    }
-
-    #[test]
-    fn a_relative_path_reports_a_missing_working_directory() {
-        let environment = Arc::new(MissingWorkingDirectory::new());
-        let Err(error) = BrowserViewPool::construct(
-            environment.clone(),
-            std::sync::Arc::new(SystemClock),
-            SuppliedPaths {
-                executable: Some("bin/agent-browser".to_owned()),
-                chrome: None,
-                scratch_root: None,
-            },
-        ) else {
-            panic!("a relative executable must need the working directory");
-        };
-        assert!(
-            error.contains("cannot resolve the working directory"),
-            "the missing working directory must be reported: {error}"
-        );
-        assert!(
-            environment.current_dir_called(),
-            "a relative path must consult the working directory"
-        );
-    }
-}
+#[path = "pool_tests.rs"]
+mod tests;

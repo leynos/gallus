@@ -1153,31 +1153,34 @@ capabilities remain proposals.
   byte-cap failure, never claims a completed batch. A non-zero exit status
   observed before cancellation stops output collection is classified at the
   adapter boundary into a failed batch on the cancellation failure, while
-  cancellation before any observed exit stays unobserved; raw exit codes remain
-  adapter telemetry. Cleanup still attempts `close`, verified survivor
-  termination, and directory removals within a five-second reserve; teardown
-  already started can finish after the deadline. A cancellation already
-  requested before cleanup starts caps the graceful close at one second without
-  forwarding that cancelled token, while a later cancellation still stops an
-  in-flight close; stopping at that cap is not itself a cleanup failure, and
-  the survivor scan decides whether the tree was terminated, quarantining the
-  slot on any owned or unverified survivor. Survivor verification still runs
-  after the whole-case deadline with a fresh bounded allowance; a termination
-  that crosses the deadline starts that one allowance for the required rescan,
-  while an allowance already started is reused exactly and never renewed. A
-  bounded `measure` that returns with cleanup pending requires callers to run
-  `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
-  from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
-  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
-  scratch directory outlives the process. Cleanup failure quarantines the
-  adapter; a cleanup that fails verification (a failed or truncated survivor
-  scan, a surviving owned process, or an unverified process) also withholds
-  process-wide admission until the process ends. Ownership verification comes
-  from the survivor rescan alone: a close, removal, or termination failure
-  whose rescan is clean releases admission, although the failure is still
-  reported and the owning adapter remains quarantined. The adapter's own
-  quarantine is checked before admission, so it still reports `Quarantined`
-  while other adapters report `Busy`. There is no queue, retry, or warm reuse.
+  cancellation before any observed exit stays unobserved; a non-zero exit
+  observed before output collection fails through a transport or teardown error
+  is likewise retained and still classifies the aggregate batch as failed; raw
+  exit codes remain adapter telemetry. Cleanup still attempts `close`, verified
+  survivor termination, and directory removals within a five-second reserve;
+  teardown already started can finish after the deadline. A cancellation
+  already requested before cleanup starts caps the graceful close at one second
+  without forwarding that cancelled token, while a later cancellation still
+  stops an in-flight close; stopping at that cap is not itself a cleanup
+  failure, and the survivor scan decides whether the tree was terminated,
+  quarantining the slot on any owned or unverified survivor. Survivor
+  verification still runs after the whole-case deadline with a fresh bounded
+  allowance; a termination that crosses the deadline starts that one allowance
+  for the required rescan, while an allowance already started is reused exactly
+  and never renewed. A bounded `measure` that returns with cleanup pending
+  requires callers to run `AgentBrowserAdapter::drain` before process exit, or
+  hold the `DrainGuard` from `AgentBrowserAdapter::drain_guard` across
+  unwinding assertions and call `DrainGuard::drain` before survivor inspection,
+  so no owned browser tree or scratch directory outlives the process. Cleanup
+  failure quarantines the adapter; a cleanup that fails verification (a failed
+  or truncated survivor scan, a surviving owned process, or an unverified
+  process) also withholds process-wide admission until the process ends.
+  Ownership verification comes from the survivor rescan alone: a close,
+  removal, or termination failure whose rescan is clean releases admission,
+  although the failure is still reported and the owning adapter remains
+  quarantined. The adapter's own quarantine is checked before admission, so it
+  still reports `Quarantined` while other adapters report `Busy`. There is no
+  queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1205,8 +1208,10 @@ capabilities remain proposals.
   and message, with the partial report attached when available. Cancellation
   returns without joining the supervisor; `close()` and `__exit__` wait for
   outstanding supervisors with the GIL released before removing an owned
-  scratch root, `Drop` drains outstanding runs, and a closed pool rejects
-  further checks. The core library does not depend on PyO3.
+  scratch root, retaining the root and raising `RunError` while any cleanup is
+  unverified, including on repeated close calls; `Drop` drains outstanding runs
+  and logs unverified cleanup while leaving the root in place, and a closed
+  pool rejects further checks. The core library does not depend on PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,

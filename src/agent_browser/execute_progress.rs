@@ -56,14 +56,21 @@ impl BatchProgress {
     }
 
     /// Records a failed stage or failure, retaining a batch that was already
-    /// observed failed before cancellation stopped output collection.
-    pub(super) const fn record_failure(&mut self, failure: &MeasurementFailure) {
-        if matches!(
-            failure,
-            MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Failed
-            }
-        ) {
+    /// observed failed before output collection failed or cancellation stopped
+    /// collection.
+    pub(super) const fn record_failure(
+        &mut self,
+        failure: &MeasurementFailure,
+        observed_batch: BatchOutcome,
+    ) {
+        if matches!(observed_batch, BatchOutcome::Failed)
+            || matches!(
+                failure,
+                MeasurementFailure::Cancelled {
+                    batch: BatchOutcome::Failed
+                }
+            )
+        {
             self.stages = StageState::ObservedFailure;
         } else {
             self.mark_failed();

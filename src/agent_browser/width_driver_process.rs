@@ -16,7 +16,7 @@ use crate::{
         StartedEvent,
         SystemRunner,
     },
-    case::MeasurementFailure,
+    case::{BatchOutcome, MeasurementFailure},
 };
 
 fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> ProcessSpec {
@@ -109,6 +109,31 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "stream collection must stay within its bounded grace period"
+    );
+}
+
+#[test]
+fn a_nonzero_exit_with_open_streams_retains_the_failed_batch() {
+    let spec = process_spec(
+        "/bin/sh",
+        &["-c", "(sleep 10) & exit 7"],
+        Duration::from_secs(5),
+    );
+    let outcome = SystemRunner::default().run_observed(&spec);
+    let Err(failure) = outcome else {
+        panic!("a child leaving its streams open must fail: {outcome:?}");
+    };
+    assert_eq!(
+        failure.observed_batch(),
+        BatchOutcome::Failed,
+        "a non-zero exit must survive a collection failure: {failure:?}"
+    );
+    assert!(
+        matches!(
+            failure.failure(),
+            MeasurementFailure::Transport(detail) if detail.contains("output streams")
+        ),
+        "the collection failure must remain a transport failure: {failure:?}"
     );
 }
 
@@ -243,13 +268,16 @@ fn a_cancellation_with_failed_teardown_is_not_reported_as_clean() {
             cancelled: true,
         },
     );
+    let Err(failure) = outcome else {
+        panic!("an unconfirmed teardown after cancellation must fail: {outcome:?}");
+    };
     assert!(
         matches!(
-            outcome,
-            Err(MeasurementFailure::Transport(ref detail))
+            failure.failure(),
+            MeasurementFailure::Transport(detail)
                 if detail.contains("cancellation") && detail.contains("kill denied")
         ),
-        "an unconfirmed teardown after cancellation must stay a transport failure: {outcome:?}"
+        "an unconfirmed teardown after cancellation must stay a transport failure: {failure:?}"
     );
 }
 
@@ -265,10 +293,13 @@ fn a_cancelled_drain_reports_cancellation() {
             cancelled: true,
         },
     );
+    let Err(failure) = outcome else {
+        panic!("a cancelled collection must report cancellation: {outcome:?}");
+    };
     assert!(
-        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
+        matches!(failure.failure(), MeasurementFailure::Cancelled { .. }),
         "a cancelled collection must not turn a completed child into a transport error: \
-         {outcome:?}"
+         {failure:?}"
     );
 }
 

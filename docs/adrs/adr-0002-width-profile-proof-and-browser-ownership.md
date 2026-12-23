@@ -140,8 +140,13 @@ outcome in one state update so a snapshot cannot pair a failure with a stale
 batch outcome. The Python boundary preserves a non-`KeyboardInterrupt`
 signal-handler exception's type and message, attaches the partial report when
 one exists, and raises `RunCancelled` without a report or invented session when
-interrupted before lease evidence exists. The original decisions remain
-accepted.
+interrupted before lease evidence exists. Python `BrowserViewPool.close()`
+gates scratch-root removal on verified cleanup: an unverified cleanup record is
+preserved across register pruning and repeated close calls, `close` returns an
+error without removing the root, and `Drop` logs the unverified cleanup while
+leaving the root in place. A process failure carries the observed aggregate
+batch outcome so a non-zero exit followed by output-collection failure still
+reports a failed batch. The original decisions remain accepted.
 
 ## Amendment (2026-12-23): caller-boundary telemetry and injected timing
 

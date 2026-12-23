@@ -154,6 +154,7 @@ mod tests {
             },
         )
         .err()
+        .map(super::super::process::ProcessFailure::into_failure)
     }
 
     #[test]

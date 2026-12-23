@@ -158,16 +158,19 @@ was leased. A signal handler that raises an exception other than
 report attached when one is available. Cleanup continues in the native
 supervisor after `RunCancelled` is raised, and `BrowserViewPool.close()` (or
 leaving the `with` block) waits for that verified cleanup before removing an
-owned scratch root. Dropping a pool with an outstanding run waits for the
-supervisor's cleanup but does not remove an owned scratch root; close the pool
-or leave its scope for root removal. A closed pool rejects further `check()`
-calls with `RunError`. A follow-up case is admitted only after verified-clean
-completion; failed verification quarantines the adapter and rejects further
-checks, and withholds process-wide browser admission so other pools in the same
-process report a busy rejection until the process ends. A close, removal, or
-termination failure whose survivor rescan is clean remains ownership-verified:
-the owning adapter still reports quarantine, but another pool is not blocked by
-the process-wide gate.
+owned scratch root. If an outstanding case's cleanup cannot be verified,
+`close()` retains the scratch root and raises `RunError`; repeated `close()`
+calls keep reporting the unverified cleanup without removing the root. Dropping
+a pool with an outstanding run waits for the supervisor's cleanup but does not
+remove an owned scratch root; close the pool or leave its scope for root
+removal. A closed pool rejects further `check()` calls with `RunError`. A
+follow-up case is admitted only after verified-clean completion; failed
+verification quarantines the adapter and rejects further checks, and withholds
+process-wide browser admission so other pools in the same process report a busy
+rejection until the process ends. A close, removal, or termination failure
+whose survivor rescan is clean remains ownership-verified: the owning adapter
+still reports quarantine, but another pool is not blocked by the process-wide
+gate.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result; the budget starts before dispatch

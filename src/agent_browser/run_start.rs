@@ -53,11 +53,12 @@ pub(super) fn start(
             // Measurement panics are handled inside `supervise` so the
             // lease is still cleaned up; this outer guard only keeps a
             // terminal outcome for an unexpected panic elsewhere.
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                supervisor::supervise(&adapter, &supervisor_run)
-            }))
-            .unwrap_or_else(|_| supervisor_panic_outcome(&adapter));
-            supervisor_run.finish(outcome);
+            let (outcome, is_ownership_verified) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    supervisor::supervise(&adapter, &supervisor_run)
+                }))
+                .unwrap_or_else(|_| (supervisor_panic_outcome(&adapter), false));
+            supervisor_run.finish(outcome, is_ownership_verified);
             drop(registration);
         });
     if let Err(error) = spawned {
@@ -69,7 +70,7 @@ pub(super) fn start(
         record_spawn_failure(adapter_id);
         let started = metrics_adapter.support.clock.now();
         metrics_adapter.record_outcome_metrics(&outcome, started);
-        run.finish(outcome);
+        run.finish(outcome, true);
     }
     run
 }

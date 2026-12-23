@@ -6,7 +6,7 @@
 
 use std::process::ExitStatus;
 
-use super::process::ProcessOutput;
+use super::process::{ProcessFailure, ProcessOutput};
 use crate::case::{BatchOutcome, MeasurementFailure};
 
 /// The outcome of waiting for the child to exit.
@@ -86,19 +86,26 @@ pub(super) enum Collection {
     },
 }
 
-/// Combines the wait and collection observations with failure precedence.
+/// Combines the wait and collection observations with failure precedence,
+/// retaining any observed non-zero exit for the batch progress tracker.
 pub(super) fn resolve(
     wait: WaitOutcome,
     collected: Collection,
-) -> Result<ProcessOutput, MeasurementFailure> {
+) -> Result<ProcessOutput, ProcessFailure> {
+    let observed = observed_batch(wait.status);
     if let Some(detail) = wait.wait_error {
-        return Err(wait_error_failure(&detail, &collected));
+        return Err(ProcessFailure::new(
+            wait_error_failure(&detail, &collected),
+            observed,
+        ));
     }
     if wait.is_cancelled {
-        return cancellation_outcome(collected, wait.status);
+        return cancellation_outcome(collected, wait.status)
+            .map_err(|failure| ProcessFailure::new(failure, observed));
     }
     if wait.is_timed_out {
-        return timeout_outcome(collected);
+        return timeout_outcome(collected)
+            .map_err(|failure| ProcessFailure::new(failure, observed));
     }
     match collected {
         Collection::Complete {
@@ -112,27 +119,37 @@ pub(super) fn resolve(
         Collection::Open {
             teardown: Ok(()),
             cancelled: true,
-        } => Err(MeasurementFailure::Cancelled {
-            batch: observed_batch(wait.status),
-        }),
+        } => Err(ProcessFailure::new(
+            MeasurementFailure::Cancelled { batch: observed },
+            observed,
+        )),
         Collection::Open {
             teardown: Ok(()),
             cancelled: false,
-        } => Err(MeasurementFailure::Transport(
-            "the measurement process left its output streams open".to_owned(),
+        } => Err(ProcessFailure::new(
+            MeasurementFailure::Transport(
+                "the measurement process left its output streams open".to_owned(),
+            ),
+            observed,
         )),
         Collection::Open {
             teardown: Err(error),
             cancelled: true,
-        } => Err(MeasurementFailure::Transport(format!(
-            "cannot confirm termination after cancellation; teardown failed: {error}"
-        ))),
+        } => Err(ProcessFailure::new(
+            MeasurementFailure::Transport(format!(
+                "cannot confirm termination after cancellation; teardown failed: {error}"
+            )),
+            observed,
+        )),
         Collection::Open {
             teardown: Err(error),
             cancelled: false,
-        } => Err(MeasurementFailure::Transport(format!(
-            "the measurement process left its output streams open; teardown failed: {error}"
-        ))),
+        } => Err(ProcessFailure::new(
+            MeasurementFailure::Transport(format!(
+                "the measurement process left its output streams open; teardown failed: {error}"
+            )),
+            observed,
+        )),
     }
 }
 

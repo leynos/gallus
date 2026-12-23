@@ -91,9 +91,13 @@ configuration lines. Documentation remains within its 450-line ceiling.
 At head `433ca04`, the comparison against the same base has 79 non-ExecPlan
 files, 9,016 net code lines, 168 net configuration lines and 276 net
 documentation lines. The 16-line code overrun comes from the review-required
-recorder-pairing guard and isolated metrics child-process scenarios. Under the
-same owner instruction and direction to action all requested review changes,
-continuation is recorded with the code ceiling revised from 9,000 to 9,100 net
+recorder-pairing guard and isolated metrics child-process scenarios. The
+review-required repair rounds that followed (thirteenth round: unverified
+cleanup retained across pool close, and observed non-zero exits preserved when
+output collection fails) bring the comparison to 79 non-ExecPlan files, 9,298
+net code lines, 168 net configuration lines and 300 net documentation lines.
+Under the same owner instruction and direction to action all requested review
+changes, continuation is recorded with the code ceiling revised to 9,400 net
 code lines; the file, configuration and documentation ceilings are unchanged.
 
 ### Dependency escalation (recorded 2026-12-23)
@@ -382,6 +386,27 @@ single development-only addition, consistent with the budget escalation above.
   and child-process isolation concerns are resolved. Validation: `make fmt`,
   `make check-fmt`, `make markdownlint` (27 files, 0 issues) and
   `make spelling` pass; CI on `433ca04` reports `build-test` and Gecko pass.
+- [x] (2026-12-23 20:20Z) Thirteenth repair round, addressing the hosted
+  CodeRabbit review at `042c69c`: `CaseRun` now records whether cleanup
+  ownership was verified, and `BrowserViewPool.close()` retains any unverified
+  cleanup detail across register pruning and repeated close calls, keeps the
+  scratch root, and raises `RunError`; `Drop` logs unverified cleanup and
+  leaves the root in place. `ProcessFailure` carries the observed aggregate
+  batch outcome with a runner failure so a non-zero exit followed by
+  output-collection failure still reports `BatchOutcome::Failed`. The
+  cancellation test accepts a disconnected release channel, the cancel-close
+  test asserts the unverified PID was never terminated, and the close-gating
+  and process-outcome behaviour has focused unit and property coverage.
+  Validation: `make check-fmt`, `make lint` (including Python Clippy and
+  Whitaker), `make test` (357 passed, 23 skipped, 6 doctests),
+  `make test TEST_CMD=test` (lib 245 passed and 13 ignored; conformance 112
+  passed and 10 ignored; 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (27 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (25
+  passed), `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -721,6 +746,17 @@ single development-only addition, consistent with the budget escalation above.
   child-process scenarios. Under the same owner instruction and direction to
   action all requested review changes, the code ceiling is revised to 9,100 net
   code lines; the other ceilings are unchanged.
+- D31. The thirteenth repair round preserves cleanup ownership for Python
+  callers and batch evidence across collection failures. `CaseRun` records
+  whether cleanup ownership was verified, `BrowserViewPool.close()` retains any
+  unverified cleanup detail across register pruning and repeated close calls,
+  keeps the scratch root, and raises `RunError`, while `Drop` logs the
+  unverified cleanup and leaves the root in place. `ProcessFailure` carries the
+  observed aggregate batch outcome with a runner failure so a non-zero exit
+  followed by output-collection failure still reports `BatchOutcome::Failed`.
+  The comparison against the base is now 79 non-ExecPlan files, 9,298 net code
+  lines, 168 net configuration lines and 300 net documentation lines; the code
+  ceiling is revised to 9,400 net code lines under the same owner authorization.
 
 ## Outcomes & retrospective
 

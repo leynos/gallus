@@ -206,6 +206,7 @@ fn a_cancelled_close_timeout_quarantines_an_unverified_process() {
         owned: Vec::new(),
         unverified: vec![99],
     })]));
+    let observed_table = Arc::clone(&table);
     let adapter = AgentBrowserAdapter::with_support(
         short_config(&root),
         Support {
@@ -223,6 +224,15 @@ fn a_cancelled_close_timeout_quarantines_an_unverified_process() {
         .expect("the readiness stage must be reached");
     token.cancel();
     let finished = run.wait_completed_result();
+    assert!(
+        observed_table.terminated().is_empty(),
+        "cleanup must never terminate an unverified process: {:?}",
+        observed_table.terminated()
+    );
+    assert!(
+        run.has_unverified_cleanup(),
+        "an unverified survivor must be reported for later pool close"
+    );
     assert!(
         timed_out.load(Ordering::Relaxed),
         "the already-cancelled cleanup must have hit the capped close timeout"

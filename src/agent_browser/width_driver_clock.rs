@@ -80,7 +80,9 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
     let supervisor_was_running = !run.is_finished();
 
     run.cancel();
-    release.send(()).expect("the readiness gate should release");
+    // Cancellation may already have released the gate and completed cleanup,
+    // dropping the receiver; a disconnected release channel is harmless.
+    let _ = release.send(()).ok();
     let finished = run.wait_completed_result();
     waiter
         .join()

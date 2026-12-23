@@ -100,22 +100,55 @@ fn completion_requires_a_validated_probe_and_successful_stages() {
         BatchOutcome::Failed,
         "an observed non-zero exit remains Failed in the interim outcome"
     );
+}
+
+/// A failure carrying an observed failed batch, whether through cancellation
+/// or output-collection failure, keeps the aggregate `Failed`; a failure with
+/// no observed non-zero exit stays `Unobserved`.
+#[test]
+fn a_failure_with_an_observed_failed_batch_keeps_the_batch_failed() {
     let mut cancelled_failed = BatchProgress::new();
-    cancelled_failed.record_failure(&MeasurementFailure::Cancelled {
-        batch: BatchOutcome::Failed,
-    });
+    cancelled_failed.record_failure(
+        &MeasurementFailure::Cancelled {
+            batch: BatchOutcome::Failed,
+        },
+        BatchOutcome::Unobserved,
+    );
     assert_eq!(
         cancelled_failed.interim_outcome(),
         BatchOutcome::Failed,
         "a cancellation carrying a failed batch must remain Failed"
     );
     let mut cancelled_unobserved = BatchProgress::new();
-    cancelled_unobserved.record_failure(&MeasurementFailure::Cancelled {
-        batch: BatchOutcome::Unobserved,
-    });
+    cancelled_unobserved.record_failure(
+        &MeasurementFailure::Cancelled {
+            batch: BatchOutcome::Unobserved,
+        },
+        BatchOutcome::Unobserved,
+    );
     assert_eq!(
         cancelled_unobserved.outcome(),
         BatchOutcome::Unobserved,
         "a cancellation without a failed batch must stay Unobserved"
+    );
+    let mut transport_failed = BatchProgress::new();
+    transport_failed.record_failure(
+        &MeasurementFailure::Transport("output streams remained open".to_owned()),
+        BatchOutcome::Failed,
+    );
+    assert_eq!(
+        transport_failed.outcome(),
+        BatchOutcome::Failed,
+        "an observed non-zero exit must remain Failed when collection fails"
+    );
+    let mut transport_unobserved = BatchProgress::new();
+    transport_unobserved.record_failure(
+        &MeasurementFailure::Transport("output streams remained open".to_owned()),
+        BatchOutcome::Unobserved,
+    );
+    assert_eq!(
+        transport_unobserved.outcome(),
+        BatchOutcome::Unobserved,
+        "a transport failure without an observed non-zero exit must stay Unobserved"
     );
 }
