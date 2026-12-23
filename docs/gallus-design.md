@@ -819,12 +819,18 @@ Deadline accounting includes queueing, setup, readiness, measurement, evidence,
 and cleanup. A timed-out command may still run in the daemon. Quarantine its
 slot, terminate or replace it, and await bounded cleanup before granting
 another lease. Cancelled work preserves the last confirmed counterexample and
-records incomplete coverage. After bounded cleanup, the synchronous API raises
-`RunCancelled`, a `KeyboardInterrupt` subclass whose `report` attribute exposes
-the partial `RunReport`. That report records cancellation as an execution
-error, retains established violations, and never claims complete coverage. An
-eventual asynchronous facade must specify equivalent retrieval alongside its
-cancellation mechanism before it becomes public.
+records incomplete coverage. The synchronous Python call returns promptly with
+`RunCancelled`, a `KeyboardInterrupt` subclass, without waiting for
+supervisor-owned cleanup. When a lease established a partial case, the
+exception's `report` attribute exposes the latest validated partial
+`CaseResult`; before lease evidence exists it raises `RunCancelled` without a
+report or an invented session. This `check()` case result is distinct from a
+future run-level `RunReport`. The detached supervisor continues bounded cleanup
+and verified survivor inspection, quarantining the slot and withholding
+admission if verification fails. The run's recorded report marks cancellation
+as an execution error, retains established violations, and never claims
+complete coverage. An eventual asynchronous facade must specify equivalent
+retrieval alongside its cancellation mechanism before it becomes public.
 
 Declarative expansion is the default language path. Any later JavaScript
 support must distinguish spec-evaluation JavaScript from scripts executed in a

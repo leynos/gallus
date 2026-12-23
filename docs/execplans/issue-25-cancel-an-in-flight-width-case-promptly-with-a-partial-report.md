@@ -88,6 +88,14 @@ recorded here with the owner's decision to continue rather than re-scope, and
 the ceilings are revised to 90 files, 9,000 net code lines and 200 net
 configuration lines. Documentation remains within its 450-line ceiling.
 
+At head `433ca04`, the comparison against the same base has 79 non-ExecPlan
+files, 9,016 net code lines, 168 net configuration lines and 276 net
+documentation lines. The 16-line code overrun comes from the review-required
+recorder-pairing guard and isolated metrics child-process scenarios. Under the
+same owner instruction and direction to action all requested review changes,
+continuation is recorded with the code ceiling revised from 9,000 to 9,100 net
+code lines; the file, configuration and documentation ceilings are unchanged.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -363,6 +371,17 @@ single development-only addition, consistent with the budget escalation above.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
+- [x] (2026-12-23 16:34Z) Twelfth repair round, addressing the hosted ExecPlan
+  and original-issue assessments at head `433ca04`: `docs/gallus-design.md` now
+  distinguishes the synchronous call's prompt `RunCancelled` return and partial
+  `CaseResult` from supervisor-owned cleanup and a future run-level
+  `RunReport`; the budget escalation record and D30 record the final comparison
+  of 79 non-ExecPlan files, 9,016 net code lines, 168 configuration lines and
+  276 documentation lines, revising the code ceiling to 9,100 under the same
+  owner authorization. Both assessments confirmed the gauge recorder-pairing
+  and child-process isolation concerns are resolved. Validation: `make fmt`,
+  `make check-fmt`, `make markdownlint` (27 files, 0 issues) and
+  `make spelling` pass; CI on `433ca04` reports `build-test` and Gecko pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -695,6 +714,13 @@ single development-only addition, consistent with the budget escalation above.
   cannot create a negative gauge. Metrics scenarios run as ignored child tests
   spawned by their parent test, giving each a fresh process with exclusive
   global recorder ownership under both nextest and the `cargo test` fallback.
+- D30. The final comparison at head `433ca04` has 79 non-ExecPlan files, 9,016
+  net code lines, 168 net configuration lines and 276 net documentation lines,
+  exceeding the revised 9,000-line code ceiling by 16 lines. The overrun comes
+  from the review-required recorder-pairing guard and isolated metrics
+  child-process scenarios. Under the same owner instruction and direction to
+  action all requested review changes, the code ceiling is revised to 9,100 net
+  code lines; the other ceilings are unchanged.
 
 ## Outcomes & retrospective
 
