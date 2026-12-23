@@ -143,9 +143,11 @@ means prose guides and ADRs excluding ExecPlans.
 - Observation: `BrowserViewPool::drop` cannot release the GIL through PyO3
   during interpreter shutdown reliably; draining supervisors in `Drop` uses
   `CaseRun::wait_completed` directly because the supervisor thread never needs
-  the GIL. Evidence: `python/src/pool.rs` `Drop` impl. Impact: drop is bounded
-  by the cleanup budget and only blocks Python when the pool is destroyed with
-  an outstanding run.
+  the GIL. Evidence: `python/src/pool.rs` `Drop` impl. Impact: `Drop` calls
+  `CaseRun::wait_completed`, so it waits for the supervisor even when recursive
+  removal or synchronous termination exceeds the cleanup budget; dropping a
+  pool with an outstanding run can therefore block Python beyond both the
+  cleanup and whole-case budgets.
 - Observation: the Python `close` cap of one second for a cancelled case
   (`CANCELLED_CLOSE_GRACE`) keeps the survivor scan and removals inside the
   cleanup allowance. Evidence: `src/agent_browser/cleanup.rs`. Impact: a
