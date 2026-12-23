@@ -241,6 +241,27 @@ means prose guides and ADRs excluding ExecPlans.
   `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
   allowed unmaintained warning) all pass.
+- [x] (2026-12-23 17:05Z) Seventh repair round, addressing hosted assessment
+  findings: survivor-scan deadlines are scheduled by `VerificationAllowance`,
+  which reuses a live whole-case deadline, starts one fresh bounded allowance
+  when the initial scan begins after that deadline, and grants that same
+  allowance to the post-termination rescan when synchronous termination crosses
+  the deadline without an allowance already started. An allowance already
+  started is reused exactly and never renewed, so an expired rescan still fails
+  closed. The gated termination fake now rejects expired scan deadlines; one
+  test holds termination past the original deadline and verifies the fresh
+  allowance, scratch removal, slot reuse and admission release, while another
+  holds termination past a started allowance and verifies exact reuse,
+  quarantine, withheld admission and scratch removal. Property and witness
+  tests cover deadline selection and no-renewal in `cleanup_tests.rs`.
+  Validation: `make check-fmt`, `make lint` (including Python clippy and
+  Whitaker), `make test` (351 passed, 18 skipped, 6 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (27 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (20
+  passed), `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (26 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified), and `make audit` (no vulnerabilities; one
+  allowed unmaintained warning) all pass.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -517,6 +538,17 @@ means prose guides and ADRs excluding ExecPlans.
   quarantined; a rescan that fails or finds an owned or unverified process
   withholds admission. Rationale: a failed signal attempt does not imply a live
   owned process when the independent rescan proves none remains.
+- D26. Survivor verification deadlines are scheduled across the initial scan
+  and the required post-termination rescan by one `VerificationAllowance`
+  state. While the whole-case deadline is live it bounds the scan; when the
+  initial scan starts after that deadline it starts one fresh allowance of the
+  cleanup budget; when synchronous termination crosses the original deadline
+  before any allowance started, the rescan starts that one allowance. A started
+  allowance is reused exactly even after it expires, so the rescan fails closed
+  rather than renewing an unbounded sequence of allowances. Rationale: an
+  expired original deadline previously reached the rescan after termination,
+  causing an owned tree terminated cleanly in time to be reported as an
+  unverified survivor and withholding admission permanently.
 
 ## Outcomes & retrospective
 

@@ -1,11 +1,20 @@
-//! Tests for verified survivor-scan deadline selection and close requests.
+//! Tests for verified survivor-scan deadline scheduling and close requests.
 
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 
-use super::{CANCELLED_CLOSE_GRACE, close_request, select_verification_deadline};
+use super::{super::cleanup_deadline::VerificationAllowance, CANCELLED_CLOSE_GRACE, close_request};
 use crate::case::CancellationToken;
+
+/// Returns the deadline selected for a fresh allowance schedule.
+fn selected_deadline(
+    now: Instant,
+    deadline: Option<Instant>,
+    allowance: Duration,
+) -> Option<Instant> {
+    VerificationAllowance::new(deadline, allowance).deadline_at(now)
+}
 
 proptest! {
     /// Verified survivor inspection always receives a bounded deadline when
@@ -22,7 +31,7 @@ proptest! {
             .expect("a bounded elapsed duration is representable");
         let deadline = base.checked_add(Duration::from_millis(budget_ms));
         let allowance = Duration::from_millis(allowance_ms);
-        let selected = select_verification_deadline(now, deadline, allowance);
+        let selected = selected_deadline(now, deadline, allowance);
         match deadline {
             None => prop_assert!(
                 selected.is_none(),
@@ -47,30 +56,110 @@ proptest! {
             }
         }
     }
+
+    /// Once a fresh allowance has started it is reused for the rescan exactly,
+    /// even when the rescan occurs after that allowance has expired.
+    #[test]
+    fn a_started_fresh_allowance_is_reused_exactly(
+        elapsed_ms in 0u64..86_400_000,
+        allowance_ms in 0u64..86_400_000,
+        delay_ms in 0u64..86_400_000,
+    ) {
+        let base = Instant::now();
+        let now = base.checked_add(Duration::from_millis(elapsed_ms))
+            .expect("a bounded elapsed duration is representable");
+        let allowance = Duration::from_millis(allowance_ms);
+        let mut schedule =
+            VerificationAllowance::new(Some(now), allowance);
+        let fresh = schedule.deadline_at(now);
+        let later = now.checked_add(Duration::from_millis(delay_ms))
+            .expect("a bounded delay is representable");
+        let rescan = schedule.deadline_at(later);
+        prop_assert_eq!(
+            fresh,
+            now.checked_add(allowance),
+            "the first overdue scan must start the fresh allowance"
+        );
+        prop_assert_eq!(
+            rescan,
+            fresh,
+            "the post-termination rescan must reuse the started allowance"
+        );
+    }
 }
 
-/// The fresh allowance is finite and does not extend a future deadline:
-/// witnesses for the three selection cases.
+/// Deadline selection witnesses: no deadline stays unbounded, a future
+/// deadline is reused unchanged, and a passed deadline starts one allowance.
 #[test]
 fn deadline_selection_witnesses_cover_each_case() {
     let base = Instant::now();
     let allowance = Duration::from_secs(5);
     assert_eq!(
-        select_verification_deadline(base, None, allowance),
+        selected_deadline(base, None, allowance),
         None,
         "no deadline must leave the scan unbounded"
     );
     let future = base.checked_add(Duration::from_secs(10));
     assert_eq!(
-        select_verification_deadline(base, future, allowance),
+        selected_deadline(base, future, allowance),
         future,
         "a future deadline must be reused unchanged"
     );
     let past = base.checked_sub(Duration::from_secs(10));
     assert_eq!(
-        select_verification_deadline(base, past, allowance),
+        selected_deadline(base, past, allowance),
         base.checked_add(allowance),
         "a passed deadline must receive a fresh bounded allowance"
+    );
+}
+
+/// A termination crossing the original case deadline starts one fresh
+/// allowance for the rescan, and later scans never renew it.
+#[test]
+fn rescan_after_a_crossed_deadline_uses_one_fresh_allowance() {
+    let base = Instant::now();
+    let allowance = Duration::from_secs(5);
+    let original = base.checked_add(Duration::from_secs(1));
+    let after_termination = base.checked_add(Duration::from_secs(2));
+    let much_later = base.checked_add(Duration::from_secs(30));
+    let mut schedule = VerificationAllowance::new(original, allowance);
+    assert_eq!(
+        schedule.deadline_at(base),
+        original,
+        "a live original deadline must bound the initial scan"
+    );
+    let fresh = after_termination.and_then(|now| now.checked_add(allowance));
+    assert_eq!(
+        schedule.deadline_at(after_termination.expect("the crossed time must be representable")),
+        fresh,
+        "termination crossing the original deadline must start a fresh allowance"
+    );
+    assert_eq!(
+        schedule.deadline_at(much_later.expect("the later time must be representable")),
+        fresh,
+        "an allowance that has already started must not be renewed"
+    );
+}
+
+/// An already-expired original deadline starts the fresh allowance at the
+/// initial scan, and the post-termination rescan reuses that exact deadline.
+#[test]
+fn an_expired_initial_deadline_starts_the_allowance_for_the_rescan() {
+    let base = Instant::now();
+    let allowance = Duration::from_secs(5);
+    let original = base.checked_sub(Duration::from_secs(1));
+    let after_termination = base.checked_add(Duration::from_secs(2));
+    let mut schedule = VerificationAllowance::new(original, allowance);
+    let fresh = base.checked_add(allowance);
+    assert_eq!(
+        schedule.deadline_at(base),
+        fresh,
+        "an expired initial deadline must start the allowance before the scan"
+    );
+    assert_eq!(
+        schedule.deadline_at(after_termination.expect("the later time must be representable")),
+        fresh,
+        "the rescan must reuse the allowance started by the initial scan"
     );
 }
 

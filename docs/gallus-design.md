@@ -1146,8 +1146,10 @@ capabilities remain proposals.
   in-flight close; stopping at that cap is not itself a cleanup failure, and
   the survivor scan decides whether the tree was terminated, quarantining the
   slot on any owned or unverified survivor. Survivor verification still runs
-  after the whole-case deadline with a fresh bounded allowance. A bounded
-  `measure` that returns with cleanup pending requires callers to run
+  after the whole-case deadline with a fresh bounded allowance; a termination
+  that crosses the deadline starts that one allowance for the required rescan,
+  while an allowance already started is reused exactly and never renewed. A
+  bounded `measure` that returns with cleanup pending requires callers to run
   `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
   from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
   `DrainGuard::drain` before survivor inspection, so no owned browser tree or

@@ -109,11 +109,13 @@ synchronous termination commands still have no interruptible form and remain
 the accepted residual: cleanup already started can finish after the 30-second
 budget. The `SteppingClock` contract changes accordingly - once the deadline
 has passed, verified survivor inspection still runs with one fresh bounded
-cleanup allowance instead of being skipped. The adapter classifies raw exit
-status into `BatchOutcome` before constructing the domain cancellation failure,
-and injects its monotonic clock into the supervised caller wait and system
-runner so deadline paths share one clock. The original decisions remain
-accepted.
+cleanup allowance instead of being skipped. A termination that crosses the
+deadline starts that one allowance for the required post-termination rescan; an
+allowance already started is reused exactly and never renewed. The adapter
+classifies raw exit status into `BatchOutcome` before constructing the domain
+cancellation failure, and injects its monotonic clock into the supervised
+caller wait and system runner so deadline paths share one clock. The original
+decisions remain accepted.
 
 ## Amendment (2026-12-23): admission withdrawal and caller accounting
 

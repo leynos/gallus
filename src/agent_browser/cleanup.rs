@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     AgentBrowserAdapter,
+    cleanup_deadline::VerificationAllowance,
     close::CloseRequest,
     lease::Lease,
     ownership::{CaseOwnership, OwnershipScan},
@@ -114,12 +115,13 @@ impl AgentBrowserAdapter {
         &self,
         ownership: &CaseOwnership,
         generation: u64,
-        deadline: Option<Instant>,
+        verification: &mut VerificationAllowance,
     ) -> SurvivorInspection {
-        // The scan itself is bounded by `deadline`: a `/proc` walk can outlast
+        // The scan itself is bounded by `initial_deadline`: a `/proc` walk can outlast
         // the budget under load, and a truncated walk is a failure, not a clean
         // result, so an unvisited process is never assumed absent.
-        let scan = match self.scan_survivors_before(ownership, generation, deadline) {
+        let initial_deadline = verification.deadline_at(self.support.clock.now());
+        let scan = match self.scan_survivors_before(ownership, generation, initial_deadline) {
             Ok(scan) => scan,
             Err(failure) => return SurvivorInspection::unverified(Some(failure)),
         };
@@ -129,7 +131,7 @@ impl AgentBrowserAdapter {
         // the budget, never the whole remainder: `terminate` sleeps the grace,
         // so passing the remainder would let a TERM-ignoring survivor consume
         // the case budget before KILL and the removals even run.
-        let remaining = deadline.map_or(Duration::MAX, |limit| {
+        let remaining = initial_deadline.map_or(Duration::MAX, |limit| {
             limit.saturating_duration_since(self.support.clock.now())
         });
         let had_owned = !scan.owned.is_empty();
@@ -157,8 +159,10 @@ impl AgentBrowserAdapter {
         }
         // Ownership is verified by the rescan alone: a termination error is
         // reported, but a clean rescan proves no owned process remains and
-        // releases process-wide admission.
-        let rescan = self.remaining_survivors(ownership, generation, deadline);
+        // releases process-wide admission. A termination that crosses the case
+        // deadline starts the one fresh allowance here, once.
+        let rescan_deadline = verification.deadline_at(self.support.clock.now());
+        let rescan = self.remaining_survivors(ownership, generation, rescan_deadline);
         let is_ownership_verified = rescan.is_none();
         SurvivorInspection {
             failure: termination.or(rescan),
@@ -295,24 +299,21 @@ impl AgentBrowserAdapter {
         // cancellation or caller-deadline return, so once the deadline has
         // passed verification gets one fresh bounded allowance rather than
         // skipping: a live or unverified tree must still be detected and the
-        // slot quarantined. The recursive directory removals run
-        // unconditionally so scratch state is not leaked; they have no
-        // interruptible form and can start after or overrun the deadline (the
-        // accepted residual in issue #25).
+        // slot quarantined. A termination crossing the deadline starts that one
+        // allowance for the required rescan, never renewing one already started.
+        // The recursive directory removals run unconditionally so scratch state
+        // is not leaked; they have no interruptible form and can start after or
+        // overrun the deadline (the accepted residual in issue #25).
         let deadline = case_started.checked_add(self.config.case_budget);
         let remaining = self.cleanup_remaining_at(case_started);
         let remaining_close = remaining.saturating_sub(CLEANUP_TAIL);
         let request = close_request(remaining_close, cancellation);
         let close = self.close_session(lease, &request);
-        let verification_deadline = self.verification_deadline(deadline);
+        let mut verification = VerificationAllowance::new(deadline, self.config.cleanup_budget);
         let SurvivorInspection {
             failure: survivors,
             is_ownership_verified,
-        } = self.inspect_survivors_within(
-            &lease.ownership(),
-            lease.generation,
-            verification_deadline,
-        );
+        } = self.inspect_survivors_within(&lease.ownership(), lease.generation, &mut verification);
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);
@@ -320,20 +321,6 @@ impl AgentBrowserAdapter {
             failure: close.or(survivors).or(scratch).or(browser).or(runtime),
             is_ownership_verified,
         }
-    }
-
-    /// Returns the deadline for verified survivor inspection.
-    ///
-    /// While the whole-case deadline has not passed, the scan is bounded by it
-    /// as before. Once it has passed (a cancelled or overdue case whose cleanup
-    /// is still running), verification continues with one fresh bounded
-    /// allowance of the cleanup budget, so a live tree cannot escape the scan.
-    fn verification_deadline(&self, deadline: Option<Instant>) -> Option<Instant> {
-        select_verification_deadline(
-            self.support.clock.now(),
-            deadline,
-            self.config.cleanup_budget,
-        )
     }
 }
 
@@ -363,24 +350,6 @@ fn close_request(
             cancellation: cancellation.cloned(),
             is_cancellation_capped: false,
         }
-    }
-}
-
-/// Selects the deadline passed to verified survivor inspection.
-///
-/// Inspection always runs; this only bounds it. A future whole-case deadline
-/// is used as-is. A deadline already reached gets one fresh bounded allowance
-/// so an overdue cleanup still has a finite scan budget; with no deadline the
-/// scan stays unbounded.
-fn select_verification_deadline(
-    now: Instant,
-    deadline: Option<Instant>,
-    allowance: Duration,
-) -> Option<Instant> {
-    match deadline {
-        Some(limit) if now < limit => Some(limit),
-        Some(_) => now.checked_add(allowance),
-        None => None,
     }
 }
 
