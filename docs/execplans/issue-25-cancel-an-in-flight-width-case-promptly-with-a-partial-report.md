@@ -232,6 +232,25 @@ means prose guides and ADRs excluding ExecPlans.
   handle made the lifecycle wait test fail, so the new close-process evidence
   still detects a missing close wait.
 
+- [x] (2026-12-23 12:02Z) Fourth local review and hosted pre-merge repair:
+  `MeasurementFailure::Cancelled` now carries the domain `BatchOutcome` instead
+  of a raw exit status, with exit classification moved to `process_outcome.rs`;
+  `BatchProgress` uses an explicit stage state instead of correlated booleans;
+  `RunShared` and `SystemRunner` receive the adapter clock, and a
+  `SteppingClock` test expires a `CaseRun` caller wait without real sleeps;
+  cleanup survivor warnings carry `adapter_id`/`generation`; Python
+  interruption logs `elapsed_ms` and `cancellation_return_ms`, the pool logs
+  closed rejections and outstanding close/drop completion at info, and an
+  `outstanding_supervisors` gauge is asserted by the metrics test. Validation:
+  `make check-fmt`, `make lint`, `make test` (336 passed, 17 skipped, 6
+  doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make markdownlint` (27 files, 0 issues, including spelling),
+  `make test-scripts` (54 passed), Python crate tests (20 passed),
+  `ruff check tests/python`, `make width-adapter` (7 passed),
+  `make width-python` (23 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning) all pass.
+
 ## Surprises & discoveries
 
 - Observation: `BrowserViewPool::drop` cannot release the GIL through PyO3
@@ -376,11 +395,13 @@ means prose guides and ADRs excluding ExecPlans.
   child exit before the assertion. The gated wrapper ends its close invocation
   without forwarding the real CLI because those tests intercept the readiness
   wait, so the handshake completes inside the process runner's half-budget wait.
-- D18. Cancellation keeps the observed exit status in
-  `MeasurementFailure::Cancelled { observed_exit }`. A non-zero status observed
-  before cancellation stops collection is retained through `BatchProgress` so
-  the batch stays `Failed` while the case reason remains `Cancelled`; a
-  cancellation before any observed exit keeps `None` and remains `Unobserved`.
+- D18. Cancellation carries only the domain `BatchOutcome` in
+  `MeasurementFailure::Cancelled { batch }`. The adapter classifies a raw
+  non-zero exit observed before cancellation stops collection into
+  `BatchOutcome::Failed` at `process_outcome.rs`, keeping raw exit codes in
+  adapter telemetry; `BatchProgress` keeps the batch `Failed` while the case
+  reason remains `Cancelled`, and cancellation before any observed non-zero
+  exit records `Unobserved`.
 - D19. Python lifecycle fallback cleanup uses pidfd handles opened while the
   readiness wrapper and its survivor are known alive, so a late cleanup signal
   cannot reach a reused PID. The lifecycle gate opens a separate pidfd handle
@@ -395,6 +416,13 @@ means prose guides and ADRs excluding ExecPlans.
   a non-empty numeric value followed by a boundary. Thus required
   `adapter_id=7`, `generation=1` and `elapsed_ms=` evidence cannot be satisfied
   by `adapter_id=70`, `generation=10` or a differently named elapsed field.
+- D21. Deadline paths use one injected monotonic clock: `RunShared` derives
+  its pending-wait deadline from the adapter's clock, and `SystemRunner` passes
+  its clock into child waits, stream drains and reap bounds. The Python
+  interruption event logs both wait-to-interrupt `elapsed_ms` and
+  cancellation-to-return `cancellation_return_ms`; the process-wide
+  `gallus.browser.case.outstanding_supervisors` gauge is unlabelled and updated
+  on supervisor registration and completion.
 
 ## Outcomes & retrospective
 

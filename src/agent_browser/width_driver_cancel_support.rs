@@ -23,7 +23,14 @@ use crate::{
         process::{ProcessOutput, ProcessRunner, ProcessSpec},
         trace::SystemClock,
     },
-    case::{CancellationToken, CaseRequest, CaseResult, MeasurementFailure, OwnedCaseRequest},
+    case::{
+        BatchOutcome,
+        CancellationToken,
+        CaseRequest,
+        CaseResult,
+        MeasurementFailure,
+        OwnedCaseRequest,
+    },
 };
 
 pub(super) const READINESS: &str = "readiness";
@@ -85,7 +92,7 @@ fn wait_for_release(
             .is_some_and(CancellationToken::is_cancelled)
         {
             return Err(MeasurementFailure::Cancelled {
-                observed_exit: None,
+                batch: BatchOutcome::Unobserved,
             });
         }
         match receiver.recv_timeout(Duration::from_millis(10)) {

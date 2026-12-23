@@ -53,7 +53,7 @@ pub(super) fn adapter_with(
     Ok(AgentBrowserAdapter::with_support(
         config,
         Support {
-            runner: std::sync::Arc::new(SystemRunner),
+            runner: std::sync::Arc::new(SystemRunner::default()),
             processes: std::sync::Arc::new(SystemProcessTable),
             directories: std::sync::Arc::new(SystemDirectoryOps),
             clock: std::sync::Arc::new(SystemClock),

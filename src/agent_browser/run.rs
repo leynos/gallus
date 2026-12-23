@@ -35,7 +35,7 @@ use std::{
 
 use super::{
     AgentBrowserAdapter,
-    trace::{record_cancellation_request, record_pending_expiry},
+    trace::{Clock, record_cancellation_request, record_pending_expiry},
 };
 use crate::case::{
     BatchOutcome,
@@ -84,6 +84,7 @@ struct RunShared {
     completion: Condvar,
     cancellation: CancellationToken,
     case_budget: Duration,
+    clock: Arc<dyn Clock>,
 }
 
 impl CaseRun {
@@ -202,7 +203,8 @@ impl CaseRun {
     /// The final outcome, or the best available partial result marked pending.
     #[must_use]
     pub fn wait_until(&self, budget: Duration) -> MeasurementOutcome {
-        let started = Instant::now();
+        let clock = self.shared.clock.as_ref();
+        let started = clock.now();
         let deadline = started.checked_add(budget);
         let mut state = lock_state(&self.shared);
         loop {
@@ -210,25 +212,26 @@ impl CaseRun {
                 return outcome;
             }
             let Some(remaining) =
-                deadline.map(|limit| limit.saturating_duration_since(Instant::now()))
+                deadline.map(|limit| limit.saturating_duration_since(clock.now()))
             else {
                 state = wait_state(&self.shared, state);
                 continue;
             };
             if remaining.is_zero() {
-                self.emit_pending_expiry(started.elapsed());
+                self.emit_pending_expiry(started, clock);
                 return pending_outcome(&state.progress);
             }
             let (next, waited) = wait_for_state(&self.shared, state, remaining);
             state = next;
             if state.outcome.is_none() && waited.timed_out() {
-                self.emit_pending_expiry(started.elapsed());
+                self.emit_pending_expiry(started, clock);
                 return pending_outcome(&state.progress);
             }
         }
     }
 
-    fn emit_pending_expiry(&self, elapsed: Duration) {
+    fn emit_pending_expiry(&self, started: Instant, clock: &dyn Clock) {
+        let elapsed = clock.now().saturating_duration_since(started);
         record_pending_expiry(self.shared.adapter_id, self.generation_value(), elapsed);
     }
 
@@ -272,7 +275,7 @@ impl CaseRun {
             .failure
             .clone()
             .unwrap_or(MeasurementFailure::Cancelled {
-                observed_exit: None,
+                batch: BatchOutcome::Unobserved,
             });
         let cleanup = state
             .outcome

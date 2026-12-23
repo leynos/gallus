@@ -11,7 +11,7 @@ use std::{
 
 use wait_timeout::ChildExt;
 
-use super::process_outcome::WaitOutcome;
+use super::{process_outcome::WaitOutcome, trace::Clock};
 use crate::case::CancellationToken;
 
 /// The wait and drain poll slice, bounding cancellation latency.
@@ -25,11 +25,12 @@ pub(super) fn wait_for_child(
     child: &mut Child,
     budget: Duration,
     cancellation: Option<&CancellationToken>,
+    clock: &dyn Clock,
 ) -> WaitOutcome {
-    let deadline = Instant::now().checked_add(budget);
+    let deadline = clock.now().checked_add(budget);
     loop {
         let remaining = deadline.map_or(Duration::MAX, |limit| {
-            limit.saturating_duration_since(Instant::now())
+            limit.saturating_duration_since(clock.now())
         });
         if remaining.is_zero() {
             return WaitOutcome::classify(Ok(None), false);
@@ -53,12 +54,13 @@ pub(super) fn receive_stream(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     deadline: Instant,
     cancellation: Option<&CancellationToken>,
+    clock: &dyn Clock,
 ) -> Option<(bool, Vec<u8>, bool)> {
     loop {
         if cancellation.is_some_and(CancellationToken::is_cancelled) {
             return None;
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(clock.now());
         if remaining.is_zero() {
             return None;
         }

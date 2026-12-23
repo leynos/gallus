@@ -146,6 +146,11 @@ impl BrowserViewPool {
             // A closed pool must not run a case: its scratch root is gone, and
             // a fresh lease would recreate it as if the scope were still open.
             if state.is_closed() {
+                tracing::info!(
+                    operation = "check",
+                    category = "pool_closed",
+                    "python width check rejected because the pool is closed"
+                );
                 return Err(RunError::new_err("the pool is closed"));
             }
             let request = CheckRequest {
@@ -189,12 +194,21 @@ fn wait_for_runs(runs: Vec<CaseRun>, operation: &'static str) {
         drop(run.wait_completed());
     }
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    tracing::debug!(
-        operation,
-        outstanding_runs = outstanding,
-        elapsed_ms,
-        "finished waiting for outstanding browser cases"
-    );
+    if outstanding > 0 {
+        tracing::info!(
+            operation,
+            outstanding_runs = outstanding,
+            elapsed_ms,
+            "finished waiting for outstanding browser cases"
+        );
+    } else {
+        tracing::debug!(
+            operation,
+            outstanding_runs = outstanding,
+            elapsed_ms,
+            "finished waiting for outstanding browser cases"
+        );
+    }
 }
 
 fn lock_state(state: &Mutex<PoolState>) -> MutexGuard<'_, PoolState> {

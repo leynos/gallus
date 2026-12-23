@@ -187,7 +187,7 @@ impl AgentBrowserAdapter {
         Self::with_support(
             config,
             Support {
-                runner: Arc::new(SystemRunner),
+                runner: Arc::new(SystemRunner::default()),
                 processes: Arc::new(SystemProcessTable),
                 directories: Arc::new(SystemDirectoryOps),
                 clock: Arc::new(SystemClock),

@@ -11,6 +11,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use super::AgentBrowserAdapter;
 
+/// The process-wide count of outstanding supervisors for the gauge.
+static OUTSTANDING_SUPERVISORS: Mutex<usize> = Mutex::new(0);
+
 /// A guard that waits for an adapter's outstanding supervisors when dropped.
 ///
 /// Hold this guard across assertions that may unwind after a bounded case
@@ -63,6 +66,7 @@ impl Outstanding {
     pub(crate) fn register(self: &Arc<Self>) -> Registration {
         let mut active = lock(&self.active);
         *active = active.saturating_add(1);
+        record_registered_supervisor();
         Registration {
             outstanding: Arc::clone(self),
         }
@@ -92,7 +96,28 @@ impl Drop for Registration {
         if *active == 0 {
             self.outstanding.idle.notify_all();
         }
+        record_finished_supervisor();
     }
+}
+
+/// Records one newly registered supervisor in the process-wide gauge.
+fn record_registered_supervisor() { adjust_outstanding_supervisors(true); }
+
+/// Records one finished supervisor in the process-wide gauge.
+fn record_finished_supervisor() { adjust_outstanding_supervisors(false); }
+
+/// Updates the bounded gauge without adapter or request labels.
+fn adjust_outstanding_supervisors(is_starting: bool) {
+    let mut count = OUTSTANDING_SUPERVISORS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *count = if is_starting {
+        count.saturating_add(1)
+    } else {
+        count.saturating_sub(1)
+    };
+    let bounded = u32::try_from(*count).unwrap_or(u32::MAX);
+    metrics::gauge!("gallus.browser.case.outstanding_supervisors").set(f64::from(bounded));
 }
 
 fn lock(active: &Mutex<usize>) -> MutexGuard<'_, usize> {

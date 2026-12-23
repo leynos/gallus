@@ -1,7 +1,7 @@
 //! Tests for wait and drain failure precedence.
 
 use super::{Collection, WaitOutcome, resolve, termination_failure};
-use crate::case::MeasurementFailure;
+use crate::case::{BatchOutcome, MeasurementFailure};
 
 fn completed(status: Option<i32>) -> WaitOutcome {
     WaitOutcome {
@@ -92,7 +92,7 @@ fn a_cancelled_wait_with_successful_teardown_is_cancelled() {
 }
 
 #[test]
-fn cancellation_during_collection_keeps_an_observed_nonzero_exit() {
+fn cancellation_during_collection_reports_a_failed_batch_for_a_nonzero_exit() {
     let outcome = resolve(
         completed(Some(7)),
         Collection::Open {
@@ -104,15 +104,35 @@ fn cancellation_during_collection_keeps_an_observed_nonzero_exit() {
         matches!(
             outcome,
             Err(MeasurementFailure::Cancelled {
-                observed_exit: Some(7)
+                batch: BatchOutcome::Failed
             })
         ),
-        "cancellation after a non-zero exit must retain the observed status: {outcome:?}"
+        "cancellation after a non-zero exit must report a failed batch: {outcome:?}"
     );
 }
 
 #[test]
-fn cancellation_before_an_observed_exit_keeps_no_status() {
+fn cancellation_during_collection_keeps_a_zero_exit_unobserved() {
+    let outcome = resolve(
+        completed(Some(0)),
+        Collection::Open {
+            teardown: Ok(()),
+            cancelled: true,
+        },
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Cancelled {
+                batch: BatchOutcome::Unobserved
+            })
+        ),
+        "a zero exit before cancellation must not complete or fail the batch: {outcome:?}"
+    );
+}
+
+#[test]
+fn cancellation_before_an_observed_exit_keeps_the_batch_unobserved() {
     let outcome = resolve(
         cancelled(),
         Collection::Open {
@@ -124,10 +144,10 @@ fn cancellation_before_an_observed_exit_keeps_no_status() {
         matches!(
             outcome,
             Err(MeasurementFailure::Cancelled {
-                observed_exit: None
+                batch: BatchOutcome::Unobserved
             })
         ),
-        "cancellation before any observed exit must not invent a status: {outcome:?}"
+        "cancellation before any observed exit must keep the batch unobserved: {outcome:?}"
     );
 }
 

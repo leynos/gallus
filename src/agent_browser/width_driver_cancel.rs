@@ -302,7 +302,7 @@ fn a_cancelled_readiness_with_an_observed_nonzero_exit_reports_a_failed_batch() 
         fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
             if super::support::stage_of(spec) == "readiness" {
                 return Err(MeasurementFailure::Cancelled {
-                    observed_exit: Some(7),
+                    batch: BatchOutcome::Failed,
                 });
             }
             self.inner.run(spec)
@@ -365,7 +365,7 @@ fn the_partial_report_keeps_request_metadata_and_session() {
     let outcome = MeasurementOutcome {
         measurement: None,
         failure: Some(MeasurementFailure::Cancelled {
-            observed_exit: None,
+            batch: BatchOutcome::Unobserved,
         }),
         cleanup: None,
         evidence: Some(shared),

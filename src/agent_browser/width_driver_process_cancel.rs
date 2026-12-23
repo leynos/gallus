@@ -120,7 +120,7 @@ fn a_cancelled_child_is_terminated_promptly() {
         pid
     });
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     let child_pid = canceller
         .join()
         .expect("the canceller thread should finish");
@@ -172,7 +172,7 @@ fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
         descendant_pid
     });
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     let descendant_pid = canceller
         .join()
         .expect("the canceller thread should finish");

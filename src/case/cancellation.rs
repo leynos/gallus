@@ -1,9 +1,9 @@
 //! Per-invocation cancellation for one width case.
 //!
 //! A token is a small shared flag, created for exactly one case run. Setting it
-//! asks the adapter to stop the active browser work; it never disturbs another
-//! invocation because each case owns its own token. The flag is checked with
-//! relaxed ordering: it carries control intent only, and every effectful
+//! requests cancellation of that run's in-progress work; it never disturbs
+//! another invocation because each case owns its own token. The flag is checked
+//! with relaxed ordering: it carries control intent only, and every effectful
 //! observation that follows it (a child exit, a directory removal) has its own
 //! synchronisation.
 //!

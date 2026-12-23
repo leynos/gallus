@@ -17,7 +17,7 @@ pub(super) fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> Measure
     let started = adapter.support.clock.now();
     if run.is_cancelled() {
         let outcome = rows::failure_outcome(MeasurementFailure::Cancelled {
-            observed_exit: None,
+            batch: BatchOutcome::Unobserved,
         });
         adapter.record_outcome_metrics(&outcome, started);
         return outcome;
@@ -37,7 +37,7 @@ pub(super) fn supervise(adapter: &AgentBrowserAdapter, run: &CaseRun) -> Measure
     run.publish_generation(generation);
     if run.is_cancelled() {
         let outcome = rows::failure_outcome(MeasurementFailure::Cancelled {
-            observed_exit: None,
+            batch: BatchOutcome::Unobserved,
         });
         adapter.record_outcome_metrics(&outcome, started);
         return outcome;

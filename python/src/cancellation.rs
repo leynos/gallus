@@ -73,17 +73,20 @@ pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
         if let Err(signal) = py.check_signals() {
             let adapter_id = run.adapter_id();
             let generation = run.generation().unwrap_or(0);
+            let elapsed_ms = duration_millis(started.elapsed());
+            let cancelled_at = Instant::now();
             run.cancel();
+            let report = run.cancellation_report();
+            let cancellation_return_ms = duration_millis(cancelled_at.elapsed());
             tracing::info!(
                 adapter_id,
                 generation,
                 category = "cancelled",
-                "python width check interrupted; cancellation requested"
+                elapsed_ms,
+                cancellation_return_ms,
+                "python width check interrupted; returning RunCancelled"
             );
-            return CheckOutcome::Interrupted {
-                signal,
-                report: run.cancellation_report(),
-            };
+            return CheckOutcome::Interrupted { signal, report };
         }
         if run.is_finished() {
             return CheckOutcome::Finished(run.wait_completed_result());
@@ -98,6 +101,11 @@ pub(crate) fn wait_for_case(py: Python<'_>, run: &CaseRun) -> CheckOutcome {
         // supervisor proceeds.
         py.detach(|| thread::sleep(slice));
     }
+}
+
+/// Converts a duration to whole milliseconds for bounded event fields.
+fn duration_millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Builds the exported error for a cancelled case, keeping any partial report.

@@ -69,7 +69,7 @@ fn the_runner_emits_a_start_event_with_its_stage_name() {
             stage: "readiness",
         }),
     };
-    let output = SystemRunner
+    let output = SystemRunner::default()
         .run(&spec)
         .expect("the short shell command should succeed");
     assert_eq!(

@@ -36,7 +36,9 @@ fn the_process_runner_bounds_each_stream() {
         &["-c", "head -c 70000 /dev/zero"],
         Duration::from_secs(5),
     );
-    let output = SystemRunner.run(&spec).expect("the shell should run");
+    let output = SystemRunner::default()
+        .run(&spec)
+        .expect("the shell should run");
     assert!(
         output.is_truncated,
         "a stream above the cap must be reported as truncated"
@@ -52,7 +54,7 @@ fn the_process_runner_bounds_each_stream() {
 fn the_process_runner_reaps_a_timeout() {
     let spec = process_spec("/bin/sh", &["-c", "sleep 5"], Duration::from_millis(100));
     let started = std::time::Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     let message = format!("a sleeping child must time out: {outcome:?}");
     assert!(
         matches!(
@@ -74,7 +76,7 @@ fn a_missing_program_is_unavailable() {
     let spec = process_spec("/no/such/program", &[], Duration::from_secs(1));
     assert!(
         matches!(
-            SystemRunner.run(&spec),
+            SystemRunner::default().run(&spec),
             Err(MeasurementFailure::Unavailable(_))
         ),
         "a missing executable is an unavailable runtime"
@@ -89,7 +91,7 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
         Duration::from_secs(5),
     );
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     assert!(
         matches!(
             outcome,
@@ -115,7 +117,7 @@ fn a_lingering_descendant_is_bounded_by_the_collection_grace() {
         Duration::from_secs(20),
     );
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     assert!(
         matches!(
             outcome,

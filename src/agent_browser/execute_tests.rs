@@ -100,22 +100,22 @@ fn completion_requires_a_validated_probe_and_successful_stages() {
         BatchOutcome::Failed,
         "an observed non-zero exit remains Failed in the interim outcome"
     );
-    let mut cancelled_nonzero = BatchProgress::new();
-    cancelled_nonzero.record_failure(&MeasurementFailure::Cancelled {
-        observed_exit: Some(7),
+    let mut cancelled_failed = BatchProgress::new();
+    cancelled_failed.record_failure(&MeasurementFailure::Cancelled {
+        batch: BatchOutcome::Failed,
     });
     assert_eq!(
-        cancelled_nonzero.interim_outcome(),
+        cancelled_failed.interim_outcome(),
         BatchOutcome::Failed,
-        "a cancellation that retained a non-zero exit must remain Failed"
+        "a cancellation carrying a failed batch must remain Failed"
     );
-    let mut cancelled_clean = BatchProgress::new();
-    cancelled_clean.record_failure(&MeasurementFailure::Cancelled {
-        observed_exit: Some(0),
+    let mut cancelled_unobserved = BatchProgress::new();
+    cancelled_unobserved.record_failure(&MeasurementFailure::Cancelled {
+        batch: BatchOutcome::Unobserved,
     });
     assert_eq!(
-        cancelled_clean.outcome(),
+        cancelled_unobserved.outcome(),
         BatchOutcome::Unobserved,
-        "a cancellation before any non-zero exit must stay Unobserved"
+        "a cancellation without a failed batch must stay Unobserved"
     );
 }

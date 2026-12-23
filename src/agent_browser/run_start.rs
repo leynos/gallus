@@ -31,6 +31,7 @@ pub(super) fn start(
         completion: std::sync::Condvar::new(),
         cancellation,
         case_budget: adapter.config.case_budget,
+        clock: Arc::clone(&adapter.support.clock),
     });
     let run = CaseRun {
         shared: Arc::clone(&shared),

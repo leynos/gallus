@@ -15,6 +15,8 @@ mod cancel_ownership;
 mod cancel_probe;
 #[path = "width_driver_cancel_support.rs"]
 mod cancel_support;
+#[path = "width_driver_clock.rs"]
+mod clock_tests;
 #[path = "width_driver_directories.rs"]
 mod directory_tests;
 #[path = "width_driver_drain_guard.rs"]

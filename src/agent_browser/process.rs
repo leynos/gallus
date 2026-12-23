@@ -16,7 +16,7 @@ use std::{
     io::{Read, Write as _},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -26,6 +26,7 @@ use wait_timeout::ChildExt;
 use super::{
     process_outcome::{Collection, resolve, termination_failure},
     process_wait::{receive_stream, wait_for_child},
+    trace::{Clock, SystemClock},
 };
 use crate::case::{CancellationToken, MeasurementFailure};
 
@@ -89,7 +90,18 @@ pub(crate) trait ProcessRunner: Send + Sync {
 }
 
 /// The production runner.
-pub(crate) struct SystemRunner;
+pub(crate) struct SystemRunner {
+    clock: Arc<dyn Clock>,
+}
+
+impl SystemRunner {
+    /// Builds a runner whose waits and deadlines follow the injected clock.
+    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self { Self { clock } }
+}
+
+impl Default for SystemRunner {
+    fn default() -> Self { Self::new(Arc::new(SystemClock)) }
+}
 
 /// Builds the child command with its environment and, on Unix, its own group.
 fn build_command(spec: &ProcessSpec) -> Command {
@@ -116,6 +128,7 @@ fn build_command(spec: &ProcessSpec) -> Command {
 
 impl ProcessRunner for SystemRunner {
     fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        let clock = self.clock.as_ref();
         let mut child = build_command(spec)
             .spawn()
             .map_err(|error| spawn_failure(spec, &error))?;
@@ -126,7 +139,7 @@ impl ProcessRunner for SystemRunner {
         // (the accepted residual in issue #25). A short budget instead keeps
         // half of itself for the wait, because killing a child that had almost
         // finished is worse than a brief overrun.
-        let started = Instant::now();
+        let started = clock.now();
         let (deadline, budget) = representable_deadline(started, spec.deadline);
         let teardown = REAP_GRACE + COLLECT_GRACE;
         let wait_budget = (budget / 2).max(budget.saturating_sub(teardown));
@@ -140,7 +153,7 @@ impl ProcessRunner for SystemRunner {
             // The child has started, so it must be terminated and reaped even
             // though its pipes are incomplete; a teardown failure is retained
             // alongside the setup failure rather than silently discarded.
-            return Err(match terminate(&mut child, deadline) {
+            return Err(match terminate(&mut child, deadline, clock) {
                 Ok(()) => failure,
                 Err(cleanup) => {
                     MeasurementFailure::Transport(format!("{failure}; teardown failed: {cleanup}"))
@@ -148,16 +161,24 @@ impl ProcessRunner for SystemRunner {
             });
         }
         emit_started(spec.started_event);
-        let wait = wait_for_child(&mut child, wait_budget, spec.cancellation.as_ref());
+        let wait = wait_for_child(&mut child, wait_budget, spec.cancellation.as_ref(), clock);
         if wait.is_unsettled()
-            && let Err(cleanup) = terminate(&mut child, deadline)
+            && let Err(cleanup) = terminate(&mut child, deadline, clock)
         {
             return Err(termination_failure(&wait, &cleanup));
         }
         // The drain shares the absolute deadline. A timed-out or cancelled
         // child was killed, so its output is irrelevant, but a teardown failure
         // that leaves termination unconfirmed must still outrank either.
-        let collected = collect(&receiver, &mut child, deadline, spec.cancellation.as_ref());
+        let collected = collect(
+            &receiver,
+            &mut child,
+            CollectionBudget {
+                absolute: deadline,
+                cancellation: spec.cancellation.as_ref(),
+                clock,
+            },
+        );
         resolve(wait, collected)
     }
 }
@@ -271,24 +292,37 @@ impl Read for ChildStream {
     }
 }
 
+/// The deadline, cancellation and clock shared by stream collection.
+#[derive(Clone, Copy)]
+struct CollectionBudget<'a> {
+    absolute: Instant,
+    cancellation: Option<&'a CancellationToken>,
+    clock: &'a dyn Clock,
+}
+
 fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
     child: &mut Child,
-    absolute: Instant,
-    cancellation: Option<&CancellationToken>,
+    budget: CollectionBudget<'_>,
 ) -> Collection {
+    let CollectionBudget {
+        absolute,
+        cancellation,
+        clock,
+    } = budget;
     // The drain is capped by a short post-exit grace but never past the run's
     // absolute deadline, so neither a lingering descendant nor a timed-out
     // close can keep the reader open beyond the run budget.
-    let deadline = (Instant::now() + COLLECT_GRACE).min(absolute);
+    let deadline = (clock.now() + COLLECT_GRACE).min(absolute);
     let mut stdout = None;
     let mut stderr_truncated = false;
     for _ in 0..2 {
-        let Some((is_stderr, bytes, truncated)) = receive_stream(receiver, deadline, cancellation)
+        let Some((is_stderr, bytes, truncated)) =
+            receive_stream(receiver, deadline, cancellation, clock)
         else {
             let cancelled = cancellation.is_some_and(CancellationToken::is_cancelled);
             return Collection::Open {
-                teardown: terminate(child, deadline),
+                teardown: terminate(child, deadline, clock),
                 cancelled,
             };
         };
@@ -327,7 +361,7 @@ fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
 /// (the accepted residual in issue #25). A child already reaped by the wait
 /// still has its process group signalled so lingering descendants release the
 /// output pipes.
-fn terminate(child: &mut Child, absolute: Instant) -> Result<(), String> {
+fn terminate(child: &mut Child, absolute: Instant, clock: &dyn Clock) -> Result<(), String> {
     let mut failures = Vec::new();
     let is_reaped = child.try_wait().ok().flatten().is_some();
     // The subprocess runner owns this direct group signal because it signals
@@ -341,7 +375,7 @@ fn terminate(child: &mut Child, absolute: Instant) -> Result<(), String> {
         if let Err(error) = child.kill() {
             failures.push(format!("cannot kill child: {error}"));
         }
-        let reap = REAP_GRACE.min(absolute.saturating_duration_since(Instant::now()));
+        let reap = REAP_GRACE.min(absolute.saturating_duration_since(clock.now()));
         match child.wait_timeout(reap.max(Duration::from_millis(1))) {
             Ok(Some(_)) => {}
             Ok(None) => failures.push("the child was not reaped within its grace".to_owned()),

@@ -176,7 +176,7 @@ impl<'a> StageContext<'a> {
         }
         self.progress.mark_failed();
         let failure = MeasurementFailure::Cancelled {
-            observed_exit: None,
+            batch: BatchOutcome::Unobserved,
         };
         record_stage_cancellation(self.adapter.id, self.lease.generation, stage.name());
         self.run.publish_failure(&failure);

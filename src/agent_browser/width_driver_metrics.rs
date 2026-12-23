@@ -36,6 +36,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq)]
 enum RecordedValue {
     Counter(u64),
+    Gauge(f64),
     Histogram(usize),
 }
 
@@ -46,9 +47,10 @@ enum RecordedValue {
 /// recorded data are absent from the map.
 fn snapshot_values(snapshotter: &Snapshotter) -> BTreeMap<String, RecordedValue> {
     let mut values = BTreeMap::new();
-    for (key, _, _, value) in snapshotter.snapshot().into_vec() {
-        let recorded = match value {
+    for (key, _, _, metric) in snapshotter.snapshot().into_vec() {
+        let recorded = match metric {
             DebugValue::Counter(count) if count > 0 => RecordedValue::Counter(count),
+            DebugValue::Gauge(gauge) => RecordedValue::Gauge(gauge.into_inner()),
             DebugValue::Histogram(samples) if !samples.is_empty() => {
                 RecordedValue::Histogram(samples.len())
             }
@@ -83,8 +85,9 @@ fn recording_adapter(root: &TempDir) -> AgentBrowserAdapter {
 fn assert_nonzero(samples: &BTreeMap<String, RecordedValue>, expected: &[&str]) {
     for name in expected {
         assert!(
-            samples.get(*name).is_some_and(|value| match value {
+            samples.get(*name).is_some_and(|recorded| match recorded {
                 RecordedValue::Counter(count) => *count >= 1,
+                RecordedValue::Gauge(gauge) => *gauge > 0.0,
                 RecordedValue::Histogram(count) => *count >= 1,
             }),
             "the adapter must record a non-zero value for {name}; samples={samples:?}"
@@ -118,8 +121,10 @@ fn assert_histogram(samples: &BTreeMap<String, RecordedValue>, name: &str) {
 fn assert_early_cancellation_is_counted(snapshotter: &Snapshotter, adapter: AgentBrowserAdapter) {
     let cancelled_token = CancellationToken::new();
     cancelled_token.cancel();
+    let watcher = adapter.clone();
     let early = CaseRun::start(adapter, owned_request(), cancelled_token);
     let early_result = early.wait_completed_result();
+    watcher.drain();
     assert_eq!(
         early_result.reason().name(),
         "cancelled",
@@ -143,10 +148,19 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         Arc::new(OpenAdmission),
         short_config(&gated_root),
     );
-    let pending_run = CaseRun::start(pending_adapter, owned_request(), CancellationToken::new());
+    let pending_run = CaseRun::start(
+        pending_adapter.clone(),
+        owned_request(),
+        CancellationToken::new(),
+    );
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the readiness stage must be reached before the pending wait");
+    let active_samples = snapshot_values(snapshotter);
+    assert_nonzero(
+        &active_samples,
+        &["gallus.browser.case.outstanding_supervisors"],
+    );
     let pending = pending_run.wait_until_result(Duration::ZERO);
     assert_eq!(
         pending.reason().name(),
@@ -160,6 +174,7 @@ fn assert_pending_and_cancellation_are_counted(snapshotter: &Snapshotter) {
         "cancelled",
         "the pending wait sample must finish after cancellation: {pending_result:?}"
     );
+    pending_adapter.drain();
     let samples = snapshot_values(snapshotter);
     assert_nonzero(
         &samples,

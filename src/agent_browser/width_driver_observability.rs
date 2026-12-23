@@ -14,6 +14,8 @@ use tempfile::TempDir;
 use super::{
     cancel_support::{Gate, GatedRunner, READINESS, gated_adapter, owned_request, short_config},
     fake::{FakeRunner, Mode},
+    fixture::measure,
+    table_tests::{FakeProcessTable, adapter_with_table},
 };
 use crate::{
     agent_browser::{
@@ -124,6 +126,74 @@ fn a_supervisor_spawn_failure_emits_a_bounded_error() {
     logs_assert(|lines: &[&str]| validate_spawn_failure_event(lines));
 }
 
+#[tracing_test::traced_test]
+#[test]
+fn survivor_warnings_carry_adapter_and_generation() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let table = Arc::new(FakeProcessTable::new(vec![
+        Ok(FakeProcessTable::owned(vec![42])),
+        Ok(FakeProcessTable::owned(vec![42])),
+    ]));
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
+    let adapter_id = adapter.id;
+    let result = measure(&adapter);
+    let generation = result
+        .evidence()
+        .expect("a measured case must publish its session evidence")
+        .generation;
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "a surviving owned process must fail cleanup: {result:?}"
+    );
+    logs_assert(|lines: &[&str]| {
+        validate_event_fields(
+            lines,
+            "owned processes survived close",
+            &[
+                "category=\"survivor_scan\"".to_owned(),
+                "survivors=1".to_owned(),
+                format!("adapter_id={adapter_id}"),
+                format!("generation={generation}"),
+            ],
+        )
+    });
+}
+
+#[tracing_test::traced_test]
+#[test]
+fn survivor_scan_failures_carry_adapter_and_generation() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let runner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let table = Arc::new(FakeProcessTable::new(vec![Err(
+        "proc unavailable".to_owned()
+    )]));
+    let (adapter, _config) = adapter_with_table(&root, runner, table);
+    let adapter_id = adapter.id;
+    let result = measure(&adapter);
+    let generation = result
+        .evidence()
+        .expect("a measured case must publish its session evidence")
+        .generation;
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "an uninspectable process table must fail cleanup: {result:?}"
+    );
+    logs_assert(|lines: &[&str]| {
+        validate_event_fields(
+            lines,
+            "cannot inspect owned processes",
+            &[
+                "category=\"survivor_scan\"".to_owned(),
+                format!("adapter_id={adapter_id}"),
+                format!("generation={generation}"),
+            ],
+        )
+    });
+}
+
 fn validate_pending_event(lines: &[&str], adapter_id: u64, generation: u64) -> Result<(), String> {
     let line = lines
         .iter()
@@ -174,6 +244,14 @@ fn validate_stage_cancellation_events(
             identity[1].clone(),
         ],
     )
+}
+
+fn validate_event_fields(lines: &[&str], message: &str, fields: &[String]) -> Result<(), String> {
+    let line = lines
+        .iter()
+        .find(|line| line.contains(message))
+        .ok_or_else(|| format!("an event containing {message:?} must be emitted"))?;
+    require_fields(line, fields)
 }
 
 fn validate_spawn_failure_event(lines: &[&str]) -> Result<(), String> {

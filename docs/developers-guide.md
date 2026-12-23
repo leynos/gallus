@@ -317,32 +317,39 @@ carry the bounded `phase` identity (`setup`, `readiness`, or `probe`), so a
 readiness wait has an observable start before it completes or is cancelled.
 Cancellation events carry `category = "cancelled"` and the stage `phase` when
 observed at a boundary; pending expiry carries `category = "cleanup_pending"`
-and `elapsed_ms`; spawn failure carries `category = "spawn"`. It also emits the
-counters `gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
+and `elapsed_ms`; spawn failure carries `category = "spawn"`. Survivor warnings
+carry `adapter_id` and `generation`, including the scan-failure and surviving
+owned-process warnings. It also emits the counters
+`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
 `gallus.browser.busy`, `gallus.browser.survivor_scan.failures`,
 `gallus.browser.case.pending_expired` (category `cleanup_pending`),
 `gallus.browser.case.cancellation_requests`, and
 `gallus.browser.case.start_failures` (category `spawn`), plus the
 `gallus.browser.{case,batch,cleanup}.duration_ms` and
-`gallus.browser.case.pending_wait_ms` histograms. Labels are limited to bounded
-categories and phases; event fields add the adapter identity, generation and
-elapsed milliseconds. The Python pool logs `operation`, `outstanding_runs`, and
-`elapsed_ms` while waiting for outstanding cases on close or drop. The library
-uses only the tracing and metrics facades and installs neither a subscriber nor
-a recorder. The process runner bounds every phase by one absolute deadline. A
-subprocess is waited for until the budget less a reserved teardown, and the
-reap and the post-exit drain are both capped by the same deadline, so a `close`
-that times out returns inside the whole-case budget rather than adding its own
-graces on top. A killed child keeps a small drain floor so a timeout is still
-reported as a timeout. Cleanup after a cancellation caps the graceful close at
-one second (`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when
-the cancellation was already requested; a cancellation that arrives while the
-close is running still stops it promptly. A close that reaches that capped
-deadline is not recorded as a cleanup failure: the survivor scan decides
-whether the tree was terminated, quarantining the slot on any owned or
-unverified survivor. Survivor verification runs even after the whole-case
-deadline, with one fresh bounded allowance of the cleanup budget so a delayed
-cleanup cannot skip the scan. See
+`gallus.browser.case.pending_wait_ms` histograms and the
+`gallus.browser.case.outstanding_supervisors` gauge. Labels are limited to
+bounded categories and phases; event fields add the adapter identity,
+generation and elapsed milliseconds. The Python pool logs `operation`,
+`outstanding_runs`, and `elapsed_ms` while waiting for outstanding cases on
+close or drop, raising completion to info when runs were outstanding, and logs
+closed-pool check rejections with `operation = "check"` and
+`category = "pool_closed"`. An interrupted Python check logs `elapsed_ms` from
+the wait start to the interrupt and `cancellation_return_ms` for the request to
+return. The library uses only the tracing and metrics facades and installs
+neither a subscriber nor a recorder. The process runner bounds every phase by
+one absolute deadline. A subprocess is waited for until the budget less a
+reserved teardown, and the reap and the post-exit drain are both capped by the
+same deadline, so a `close` that times out returns inside the whole-case budget
+rather than adding its own graces on top. A killed child keeps a small drain
+floor so a timeout is still reported as a timeout. Cleanup after a cancellation
+caps the graceful close at one second (`CANCELLED_CLOSE_GRACE`) while passing
+no cancellation token when the cancellation was already requested; a
+cancellation that arrives while the close is running still stops it promptly. A
+close that reaches that capped deadline is not recorded as a cleanup failure:
+the survivor scan decides whether the tree was terminated, quarantining the
+slot on any owned or unverified survivor. Survivor verification runs even after
+the whole-case deadline, with one fresh bounded allowance of the cleanup budget
+so a delayed cleanup cannot skip the scan. See
 [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under

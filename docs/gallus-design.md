@@ -887,20 +887,27 @@ cancellation requests, stage-boundary cancellations, pending wait expiry,
 capped close timeouts, and supervisor spawn failures. Cancellation and
 stage-boundary events carry the bounded `phase` when applicable and
 `category = "cancelled"`; pending expiry carries `category = "cleanup_pending"`
-and `elapsed_ms`; spawn failure carries `category = "spawn"`. Each event
-carries the adapter identity and lease generation where one exists; command
-arguments, page content and free-form error text stay out of the fields. Python
-pool close and drop wait events log `operation`, `outstanding_runs`, and
-`elapsed_ms` without case content. Metrics are `gallus.browser.case.outcomes`,
-`gallus.browser.quarantine`, `gallus.browser.busy`,
-`gallus.browser.survivor_scan.failures`, `gallus.browser.case.pending_expired`
-(category `cleanup_pending`), `gallus.browser.case.cancellation_requests`, and
+and `elapsed_ms`; spawn failure carries `category = "spawn"`. Survivor warnings
+carry the adapter identity and lease generation, including scan failures and
+surviving owned processes. Each event carries the adapter identity and lease
+generation where one exists; command arguments, page content and free-form
+error text stay out of the fields. Python pool close and drop wait events log
+`operation`, `outstanding_runs`, and `elapsed_ms` without case content, with
+completion logged at info when runs were outstanding; closed-pool check
+rejections log `operation = "check"` and `category = "pool_closed"`. An
+interrupted Python check logs the wait-to-interrupt `elapsed_ms` and the
+cancellation-to-return `cancellation_return_ms`. Metrics are
+`gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
+`gallus.browser.busy`, `gallus.browser.survivor_scan.failures`,
+`gallus.browser.case.pending_expired` (category `cleanup_pending`),
+`gallus.browser.case.cancellation_requests`, and
 `gallus.browser.case.start_failures` (category `spawn`), plus the
 `gallus.browser.{case,batch,cleanup}.duration_ms` and
-`gallus.browser.case.pending_wait_ms` histograms, labelled only by the bounded
-category or phase. The library installs neither a subscriber nor a metrics
-recorder. Caller-visible phase timing in the result remains with the fixed-case
-result and lifecycle contract in 1.2.2.
+`gallus.browser.case.pending_wait_ms` histograms and the
+`gallus.browser.case.outstanding_supervisors` gauge, labelled only by the
+bounded category or phase. The library installs neither a subscriber nor a
+metrics recorder. Caller-visible phase timing in the result remains with the
+fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 
@@ -1111,25 +1118,25 @@ capabilities remain proposals.
   and a bounded completion wait. Aggregate batch evidence stays `unobserved`
   until the probe stage has completed and its measurement rows have validated,
   so a partial report taken during readiness or probe, or after a probe batch
-  preparation or byte-cap failure, never claims a completed batch. An exit
-  status observed non-zero before cancellation stops output collection is
-  retained in the cancellation failure and still yields a failed batch rather
-  than unobserved, while cancellation before any observed exit stays
-  unobserved. Cleanup still attempts `close`, verified survivor termination,
-  and directory removals within a five-second reserve; teardown already started
-  can finish after the deadline. A cancellation already requested before
-  cleanup starts caps the graceful close at one second without forwarding that
-  cancelled token, while a later cancellation still stops an in-flight close;
-  stopping at that cap is not itself a cleanup failure, and the survivor scan
-  decides whether the tree was terminated, quarantining the slot on any owned
-  or unverified survivor. Survivor verification still runs after the whole-case
-  deadline with a fresh bounded allowance. A bounded `measure` that returns
-  with cleanup pending requires callers to run `AgentBrowserAdapter::drain`
-  before process exit, or hold the `DrainGuard` from
-  `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
-  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
-  scratch directory outlives the process. Cleanup failure quarantines the
-  adapter; there is no queue, retry, or warm reuse.
+  preparation or byte-cap failure, never claims a completed batch. A non-zero
+  exit status observed before cancellation stops output collection is
+  classified at the adapter boundary into a failed batch on the cancellation
+  failure, while cancellation before any observed exit stays unobserved; raw
+  exit codes remain adapter telemetry. Cleanup still attempts `close`, verified
+  survivor termination, and directory removals within a five-second reserve;
+  teardown already started can finish after the deadline. A cancellation
+  already requested before cleanup starts caps the graceful close at one second
+  without forwarding that cancelled token, while a later cancellation still
+  stops an in-flight close; stopping at that cap is not itself a cleanup
+  failure, and the survivor scan decides whether the tree was terminated,
+  quarantining the slot on any owned or unverified survivor. Survivor
+  verification still runs after the whole-case deadline with a fresh bounded
+  allowance. A bounded `measure` that returns with cleanup pending requires
+  callers to run `AgentBrowserAdapter::drain` before process exit, or hold the
+  `DrainGuard` from `AgentBrowserAdapter::drain_guard` across unwinding
+  assertions and call `DrainGuard::drain` before survivor inspection, so no
+  owned browser tree or scratch directory outlives the process. Cleanup failure
+  quarantines the adapter; there is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the

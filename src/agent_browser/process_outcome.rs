@@ -7,7 +7,7 @@
 use std::process::ExitStatus;
 
 use super::process::ProcessOutput;
-use crate::case::MeasurementFailure;
+use crate::case::{BatchOutcome, MeasurementFailure};
 
 /// The outcome of waiting for the child to exit.
 pub(super) struct WaitOutcome {
@@ -113,7 +113,7 @@ pub(super) fn resolve(
             teardown: Ok(()),
             cancelled: true,
         } => Err(MeasurementFailure::Cancelled {
-            observed_exit: wait.status,
+            batch: observed_batch(wait.status),
         }),
         Collection::Open {
             teardown: Ok(()),
@@ -180,9 +180,9 @@ fn timeout_outcome(collected: Collection) -> Result<ProcessOutput, MeasurementFa
 /// Maps an interrupted run to cancellation unless teardown is unconfirmed.
 ///
 /// A clean termination after cancellation is reported as
-/// [`MeasurementFailure::Cancelled`] with any exit status already observed; a
-/// failed teardown outranks it so a live child is never hidden behind a clean
-/// cancellation.
+/// [`MeasurementFailure::Cancelled`] with the domain batch outcome already
+/// observed; a failed teardown outranks it so a live child is never hidden
+/// behind a clean cancellation.
 fn cancellation_outcome(
     collected: Collection,
     observed_exit: Option<i32>,
@@ -191,13 +191,25 @@ fn cancellation_outcome(
         Collection::Complete { .. }
         | Collection::Open {
             teardown: Ok(()), ..
-        } => Err(MeasurementFailure::Cancelled { observed_exit }),
+        } => Err(MeasurementFailure::Cancelled {
+            batch: observed_batch(observed_exit),
+        }),
         Collection::Open {
             teardown: Err(error),
             ..
         } => Err(MeasurementFailure::Transport(format!(
             "cannot confirm termination after cancellation; teardown failed: {error}"
         ))),
+    }
+}
+
+/// Classifies the raw observed exit status into the domain batch outcome at
+/// the port boundary; raw exit codes remain adapter telemetry.
+fn observed_batch(observed_exit: Option<i32>) -> BatchOutcome {
+    if observed_exit.is_some_and(|status| status != 0) {
+        BatchOutcome::Failed
+    } else {
+        BatchOutcome::Unobserved
     }
 }
 

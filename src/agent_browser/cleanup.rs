@@ -81,12 +81,13 @@ impl AgentBrowserAdapter {
     fn inspect_survivors_within(
         &self,
         ownership: &CaseOwnership,
+        generation: u64,
         deadline: Option<Instant>,
     ) -> Option<MeasurementFailure> {
         // The scan itself is bounded by `deadline`: a `/proc` walk can outlast
         // the budget under load, and a truncated walk is a failure, not a clean
         // result, so an unvisited process is never assumed absent.
-        let scan = match self.scan_survivors_before(ownership, deadline) {
+        let scan = match self.scan_survivors_before(ownership, generation, deadline) {
             Ok(scan) => scan,
             Err(failure) => return Some(failure),
         };
@@ -120,7 +121,7 @@ impl AgentBrowserAdapter {
             return termination.or(Some(failure));
         }
         let survivors = had_owned
-            .then(|| self.remaining_survivors(ownership, deadline))
+            .then(|| self.remaining_survivors(ownership, generation, deadline))
             .flatten();
         termination.or(survivors)
     }
@@ -128,6 +129,7 @@ impl AgentBrowserAdapter {
     fn scan_survivors_before(
         &self,
         ownership: &CaseOwnership,
+        generation: u64,
         deadline: Option<Instant>,
     ) -> Result<OwnershipScan, MeasurementFailure> {
         self.support
@@ -141,6 +143,7 @@ impl AgentBrowserAdapter {
                 .increment(1);
                 tracing::warn!(
                     adapter_id = self.id,
+                    generation,
                     category = "survivor_scan",
                     "cannot inspect owned processes"
                 );
@@ -151,16 +154,21 @@ impl AgentBrowserAdapter {
     fn remaining_survivors(
         &self,
         ownership: &CaseOwnership,
+        generation: u64,
         deadline: Option<Instant>,
     ) -> Option<MeasurementFailure> {
-        match self.scan_survivors_before(ownership, deadline) {
-            Ok(scan) => survivor_state(&scan),
+        match self.scan_survivors_before(ownership, generation, deadline) {
+            Ok(scan) => survivor_state(&scan, self.id, generation),
             Err(failure) => Some(failure),
         }
     }
 }
 
-fn survivor_state(scan: &OwnershipScan) -> Option<MeasurementFailure> {
+fn survivor_state(
+    scan: &OwnershipScan,
+    adapter_id: u64,
+    generation: u64,
+) -> Option<MeasurementFailure> {
     if let Some(failure) = unverified_failure(scan) {
         return Some(failure);
     }
@@ -168,6 +176,8 @@ fn survivor_state(scan: &OwnershipScan) -> Option<MeasurementFailure> {
         return None;
     }
     tracing::warn!(
+        adapter_id,
+        generation,
         category = "survivor_scan",
         survivors = scan.owned.len(),
         "owned processes survived close"
@@ -255,7 +265,11 @@ impl AgentBrowserAdapter {
         let request = close_request(remaining_close, cancellation);
         let close = self.close_session(lease, &request);
         let verification_deadline = self.verification_deadline(deadline);
-        let survivors = self.inspect_survivors_within(&lease.ownership(), verification_deadline);
+        let survivors = self.inspect_survivors_within(
+            &lease.ownership(),
+            lease.generation,
+            verification_deadline,
+        );
         let scratch = self.remove_case(lease);
         let browser = self.remove_browser(lease);
         let runtime = self.remove_runtime(lease);

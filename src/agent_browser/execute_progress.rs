@@ -8,48 +8,63 @@
 
 use crate::case::{BatchOutcome, MeasurementFailure};
 
-/// Tracks the observed exit status across stages so the aggregate outcome is
-/// completed only after the whole sequence succeeds.
+/// The aggregate stage state observed so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StageState {
+    /// No stage has been observed.
+    Unseen,
+    /// Every observed stage succeeded with a zero exit.
+    Succeeded,
+    /// A stage failed without a non-zero exit being observed.
+    Failed,
+    /// A non-zero exit was observed before any later failure.
+    ObservedFailure,
+}
+
+/// Tracks the observed stage outcomes so the aggregate outcome is completed
+/// only after the whole sequence succeeds.
 pub(super) struct BatchProgress {
-    saw_stage: bool,
-    observed_nonzero: Option<i32>,
-    all_succeeded: bool,
+    stages: StageState,
     probe_validated: bool,
 }
 
 impl BatchProgress {
     pub(super) const fn new() -> Self {
         Self {
-            saw_stage: false,
-            observed_nonzero: None,
-            all_succeeded: true,
+            stages: StageState::Unseen,
             probe_validated: false,
         }
     }
 
     pub(super) fn observe(&mut self, status: Option<i32>, succeeded: bool) {
-        self.saw_stage = true;
-        if let Some(code) = status
-            && code != 0
-        {
-            self.observed_nonzero = Some(code);
-        }
-        self.all_succeeded = self.all_succeeded && succeeded && status == Some(0);
+        let observed_failure = matches!(status, Some(code) if code != 0);
+        let stage_succeeded = succeeded && status == Some(0);
+        self.stages = match (self.stages, observed_failure, stage_succeeded) {
+            (StageState::ObservedFailure, ..) | (_, true, _) => StageState::ObservedFailure,
+            (StageState::Failed, ..) | (_, _, false) => StageState::Failed,
+            (StageState::Unseen | StageState::Succeeded, _, true) => StageState::Succeeded,
+        };
     }
 
     /// Records a stage that did not complete, such as a cancellation or a
     /// process error, without an observed exit status.
     pub(super) const fn mark_failed(&mut self) {
-        self.saw_stage = true;
-        self.all_succeeded = false;
+        if !matches!(self.stages, StageState::ObservedFailure) {
+            self.stages = StageState::Failed;
+        }
         self.probe_validated = false;
     }
 
-    /// Records a failed stage, retaining any non-zero exit status observed
-    /// before cancellation stopped output collection.
-    pub(super) fn record_failure(&mut self, failure: &MeasurementFailure) {
-        if let Some(status) = failure.observed_nonzero_exit() {
-            self.observe(Some(status), false);
+    /// Records a failed stage or failure, retaining a batch that was already
+    /// observed failed before cancellation stopped output collection.
+    pub(super) const fn record_failure(&mut self, failure: &MeasurementFailure) {
+        if matches!(
+            failure,
+            MeasurementFailure::Cancelled {
+                batch: BatchOutcome::Failed
+            }
+        ) {
+            self.stages = StageState::ObservedFailure;
         } else {
             self.mark_failed();
         }
@@ -63,7 +78,7 @@ impl BatchProgress {
     /// sequence whose later stages are still pending or were cancelled reads
     /// as unobserved rather than completed.
     pub(super) const fn interim_outcome(&self) -> BatchOutcome {
-        if self.observed_nonzero.is_some() {
+        if matches!(self.stages, StageState::ObservedFailure) {
             BatchOutcome::Failed
         } else {
             BatchOutcome::Unobserved
@@ -71,18 +86,13 @@ impl BatchProgress {
     }
 
     pub(super) const fn outcome(&self) -> BatchOutcome {
-        if self.observed_nonzero.is_some() {
-            BatchOutcome::Failed
-        } else if self.is_complete() {
-            BatchOutcome::Completed
-        } else {
-            BatchOutcome::Unobserved
+        match self.stages {
+            StageState::ObservedFailure => BatchOutcome::Failed,
+            StageState::Succeeded if self.probe_validated => BatchOutcome::Completed,
+            StageState::Unseen | StageState::Succeeded | StageState::Failed => {
+                BatchOutcome::Unobserved
+            }
         }
-    }
-
-    /// Reports whether every stage succeeded and the probe validated.
-    const fn is_complete(&self) -> bool {
-        self.probe_validated && self.saw_stage && self.all_succeeded
     }
 }
 
