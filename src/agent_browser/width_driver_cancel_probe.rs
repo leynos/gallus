@@ -16,15 +16,20 @@ use super::cancel_support::{
     GatedRunner,
     PROBE,
     gated_adapter,
+    measure_on,
     owned_request,
     session_of,
     short_config,
 };
 use crate::{
     agent_browser::{
+        AgentBrowserAdapter,
         CaseRun,
+        Support,
         admission::OpenAdmission,
+        fs::DirectoryOps,
         process::{ProcessOutput, ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
+        trace::SystemClock,
         width_driver::fake::{FakeRunner, Mode},
     },
     case::{BatchOutcome, CancellationToken, MeasurementFailure},
@@ -182,5 +187,61 @@ fn a_supervisor_panic_publishes_a_transport_failure() {
     assert!(
         super::fake::is_empty(root.path()),
         "cleanup must still remove the scratch root after a measurement panic"
+    );
+}
+
+/// A directory seam whose removal panics, so cleanup itself panics while the
+/// measurement completes normally.
+struct PanickingDirectories;
+
+impl DirectoryOps for PanickingDirectories {
+    fn remove(&self, _root: &std::path::Path, _name: &str) -> Result<(), String> {
+        panic_during_cleanup()
+    }
+}
+
+fn panic_during_cleanup() -> ! {
+    panic!("the injected directory removal panicked");
+}
+
+#[test]
+fn a_cleanup_panic_quarantines_the_slot_and_is_reported_as_cleanup() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let inner = FakeRunner::new(Mode::WellFormed(super::well_formed()));
+    let adapter = AgentBrowserAdapter::with_support(
+        short_config(&root),
+        Support {
+            runner: inner,
+            processes: Arc::new(super::table_tests::FakeProcessTable::new(Vec::new())),
+            directories: Arc::new(PanickingDirectories),
+            clock: Arc::new(SystemClock),
+            admission: Arc::new(OpenAdmission),
+        },
+    );
+    let first = measure_on(&adapter);
+    assert_eq!(
+        first.reason().name(),
+        "cleanup",
+        "a cleanup panic must be reported as a cleanup failure: {first:?}"
+    );
+    assert!(
+        first
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("directory removal panicked")),
+        "the cleanup panic message must be retained: {first:?}"
+    );
+    let second = measure_on(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "a cleanup panic must quarantine the slot: {second:?}"
+    );
+    assert!(
+        second
+            .reason()
+            .detail()
+            .is_some_and(|detail| detail.contains("directory removal panicked")),
+        "the quarantine reason must name the cleanup panic, not a poisoned lock: {second:?}"
     );
 }

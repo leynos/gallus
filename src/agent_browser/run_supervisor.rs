@@ -62,14 +62,26 @@ pub(super) fn run_guarded(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         adapter.execute_stages(inputs)
     }))
-    .unwrap_or_else(|_| {
-        let failure = MeasurementFailure::Transport("the case execution panicked".to_owned());
+    .unwrap_or_else(|payload| {
+        let failure = MeasurementFailure::Transport(format!(
+            "the case execution panicked: {}",
+            panic_message(payload.as_ref())
+        ));
         run.publish_failure(&failure);
         execute::Execution {
             batch: BatchOutcome::Unobserved,
             measured: Err(failure),
         }
     })
+}
+
+/// Extracts a readable message from a panic payload for diagnostics.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_owned())
 }
 
 /// Runs verified cleanup, converting a panic into a cleanup failure so the
@@ -83,9 +95,10 @@ pub(super) fn cleanup_guarded(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         adapter.cleanup_at(lease, started, Some(&run.token()))
     }))
-    .unwrap_or_else(|_| {
-        Some(MeasurementFailure::Cleanup(
-            "cleanup panicked before verification completed".to_owned(),
-        ))
+    .unwrap_or_else(|payload| {
+        Some(MeasurementFailure::Cleanup(format!(
+            "cleanup panicked before verification completed: {}",
+            panic_message(payload.as_ref())
+        )))
     })
 }
