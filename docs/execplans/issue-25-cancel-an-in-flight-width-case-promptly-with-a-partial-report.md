@@ -133,6 +133,18 @@ code lines and the documentation ceiling to 650 net lines; the file and
 configuration ceilings remain 95 and 200, and the file count remains within the
 ceiling.
 
+The seventeenth repair round (absolute stage `Deadline` passed through command
+encoding and spans, a gated stage-launch regression, and an atomic final ready
+marker for the forwarding readiness wrapper with a gated publication
+regression, plus identity-safe handling of a departed session leader in the
+Python process handles) brings the verified comparison to 93 non-ExecPlan
+files, 12,219 net code lines, 171 net configuration lines and 634 net
+documentation lines. Under the same owner instruction and direction to action
+all requested review changes, the code ceiling is revised to 12,400 net code
+lines and the documentation ceiling to 680 net lines; the file and
+configuration ceilings remain 95 and 200, and the file count remains within the
+ceiling.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -520,6 +532,32 @@ development-only addition.
   `make spelling`, `make test-scripts` (54 passed), Python crate tests (28
   passed, 3 ignored), `ruff check tests/python`, `make width-adapter` (8
   passed), `make width-python` (27 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning).
+- [x] (2026-12-24 02:15Z) Seventeenth repair round, addressing the hosted
+  ExecPlan assessment at `646e84c`. Each measurement stage now carries the same
+  absolute `Deadline::At` instant computed before command encoding and tracing;
+  `SystemRunner::run_observed` resolves it against the clock at launch and
+  rejects an expired launch without spawning, and a rejected stage is marked
+  not launched so cleanup skips graceful close for a lease whose stage never
+  started while still verifying survivors and removing directories. The
+  forwarding readiness wrapper writes a final ready marker only after both
+  process identities and the readiness log, and the acceptance test waits for
+  it; a gated publication regression proves the marker is hidden while held,
+  appears after release, and never appears when the wrapper is interrupted
+  first. `open_process` in `tests/python/process_handles.py` now treats
+  `EINVAL` from `pidfd_open` as a gone process: when a departed session leader
+  is still retained as a session or process-group identifier by a surviving
+  child, the kernel finds the PID structure without a live thread-group leader
+  and reports `EINVAL` rather than `ESRCH`. Validation passed: `make fmt`,
+  `make check-fmt`, `make lint` (including Python clippy and Whitaker),
+  `make test` (nextest 365 passed, 25 skipped; 7 doctests),
+  `make test TEST_CMD=test` (lib 253 passed and 15 ignored; conformance 112
+  passed and 10 ignored; 7 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (28 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (28
+  passed, 3 ignored), `ruff check tests/python`, `make width-adapter` (8
+  passed), `make width-python` (29 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
@@ -939,6 +977,23 @@ development-only addition.
   now 92 non-ExecPlan files, 11,853 net code lines, 171 configuration lines and
   604 documentation lines; the code ceiling is revised to 12,000 and the
   documentation ceiling to 650 under the same owner authorization.
+- D36. The seventeenth repair round preserves the absolute stage deadline
+  through launch. `StageContext` computes one `Deadline::At` instant before
+  command encoding and the batch span, and `ProcessSpec.deadline` is a
+  `Deadline` enum resolved by the system runner at launch; an expired stage
+  launch is rejected before spawning and reports a `batch` timeout with no
+  child started. `ProcessFailure` records whether a child launched, so
+  `has_launched` is set only after a real spawn and cleanup skips graceful
+  `close` for an expired pre-launch stage while still verifying survivors and
+  removing directories. The forwarding readiness wrapper writes a final ready
+  marker after both identities and the readiness log, and a gated publication
+  test proves marker ordering and interruption. The Python process-handle
+  helper also treats `EINVAL` from `pidfd_open` as a departed process when a
+  surviving child retains the numeric PID as a session or process-group
+  identifier. The comparison is now 93 non-ExecPlan files, 12,219 net code
+  lines, 171 configuration lines and 634 documentation lines; the code ceiling
+  is revised to 12,400 and the documentation ceiling to 680 under the same
+  owner authorization.
 
 ## Outcomes & retrospective
 
@@ -1030,11 +1085,13 @@ tests/python/test_width_isolation.py + tests/python/test_width_signals.py`.
 A case run has states: created (lease absent), leased (session identity
 published), measuring (stages setup, readiness, probe), cleaning (close,
 verified survivor scan/terminate/rescan, removals), and finished (verdict or
-failure, cleanup verified or failed). A cancellation token is a per-run
-monotonic flag. The caller observes either a completed `CaseResult` or
-`RunCancelled` with the latest published snapshot; the supervisor always
-observes the final outcome and owns admission, slot and lease until cleanup
-finishes.
+failure, cleanup verified or failed). A stage launch carries the case's
+absolute deadline from budget calculation through command encoding and tracing;
+a launch reaching the runner after that deadline spawns no child and is
+recorded as not launched. A cancellation token is a per-run monotonic flag. The
+caller observes either a completed `CaseResult` or `RunCancelled` with the
+latest published snapshot; the supervisor always observes the final outcome and
+owns admission, slot and lease until cleanup finishes.
 
 ### Invariants and lemmas
 
@@ -1095,8 +1152,9 @@ finishes.
   assertions), `width_driver_live.rs` and `width_driver_live_cancel.rs`
   (blocked readiness with recorded handoff; cancellation leaves no survivor),
   `width_driver_launch_deadline.rs` and `width_driver_deadline_support.rs`
-  (gated dispatch and lease acquisition past the shared deadline launch no
-  stage while verifying cleanup; zero-budget runner tests spawn no child),
+  (gated dispatch, lease acquisition and gated stage launch through the real
+  `SystemRunner` past the shared deadline launch no child while verifying
+  cleanup; zero-budget runner tests spawn no child),
   `width_driver_cancel_ownership.rs` (already-cancelled close receives no
   token; in-flight close observes later cancellation; drain waits),
   `width_driver_clock.rs` (dispatch and lease delay count against the caller's
@@ -1115,7 +1173,8 @@ finishes.
   `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
   handler), `tests/python/test_width_real_readiness.py` with
   `tests/python/real_readiness.py` (forwarded real-CLI readiness wait observed
-  in the daemon socket wait before SIGINT), and
+  in the daemon socket wait before SIGINT, gated on a final ready marker
+  published after both identities and the log), and
   `tests/python/test_width_lifecycle.py`. Evidence: cancellation returns under
   two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
   no owned survivor remains, close waits for cleanup before scratch-root

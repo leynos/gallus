@@ -9,6 +9,7 @@ checked before a descriptor is accepted.
 
 from __future__ import annotations
 
+import errno
 import os
 import select
 import signal
@@ -73,7 +74,11 @@ def open_process(pid: int, expected_start_time: str) -> int | None:
     The descriptor is opened before reading the live identity, so a PID that
     was reused between reading a marker and opening binds the replacement only
     long enough to detect the mismatch. A mismatch closes the descriptor
-    without signalling.
+    without signalling. A numeric PID can outlive its process while a
+    surviving child keeps it as a process-group or session identifier; the
+    kernel then reports ``EINVAL`` rather than ``ESRCH`` because the PID
+    structure still exists without a live thread-group leader. Both outcomes
+    mean the identified process is gone.
 
     Parameters
     ----------
@@ -98,6 +103,10 @@ def open_process(pid: int, expected_start_time: str) -> int | None:
         pidfd = os.pidfd_open(pid, 0)
     except ProcessLookupError:
         return None
+    except OSError as error:
+        if error.errno == errno.EINVAL:
+            return None
+        raise
     if process_start_time(pid) != expected_start_time:
         os.close(pidfd)
         return None

@@ -10,6 +10,7 @@ use std::{
 use super::guard::ChildGuard;
 use crate::{
     agent_browser::process::{
+        Deadline,
         ProcessRunner,
         ProcessSpec,
         STREAM_LIMIT,
@@ -29,7 +30,7 @@ fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> Proces
         environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
         working_directory: None,
         stdin: Vec::new(),
-        deadline,
+        deadline: Deadline::after(deadline),
         cancellation: None,
         started_event: None,
     }

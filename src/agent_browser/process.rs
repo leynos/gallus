@@ -21,8 +21,9 @@ use std::{
 
 use wait_timeout::ChildExt;
 
+pub(crate) use super::process_deadline::Deadline;
 use super::{
-    process_outcome::{Collection, WaitOutcome, resolve, termination_failure},
+    process_outcome::{Collection, resolve, termination_failure},
     process_streams::{start_reader, start_writer},
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
@@ -49,7 +50,7 @@ pub(crate) struct ProcessSpec {
     /// Bytes written to standard input before it closes.
     pub(crate) stdin: Vec<u8>,
     /// The wall-clock deadline.
-    pub(crate) deadline: Duration,
+    pub(crate) deadline: Deadline,
     /// An optional per-invocation cancellation token.
     ///
     /// Cleanup passes `None` when the cancellation that started it is already
@@ -91,6 +92,7 @@ pub(crate) struct ProcessOutput {
 pub(crate) struct ProcessFailure {
     failure: MeasurementFailure,
     observed_batch: BatchOutcome,
+    is_launched: bool,
 }
 
 impl ProcessFailure {
@@ -98,6 +100,7 @@ impl ProcessFailure {
         Self {
             failure,
             observed_batch,
+            is_launched: true,
         }
     }
 
@@ -105,9 +108,20 @@ impl ProcessFailure {
         Self::new(failure, BatchOutcome::Unobserved)
     }
 
+    /// Builds a failure for a launch rejected before any child was spawned.
+    pub(crate) const fn before_launch(failure: MeasurementFailure) -> Self {
+        Self {
+            failure,
+            observed_batch: BatchOutcome::Unobserved,
+            is_launched: false,
+        }
+    }
+
     pub(crate) const fn failure(&self) -> &MeasurementFailure { &self.failure }
 
     pub(crate) const fn observed_batch(&self) -> BatchOutcome { self.observed_batch }
+
+    pub(crate) const fn is_launched(&self) -> bool { self.is_launched }
 
     pub(crate) fn into_failure(self) -> MeasurementFailure { self.failure }
 }
@@ -172,23 +186,13 @@ impl ProcessRunner for SystemRunner {
         // An exhausted allowance rejects the launch before a child exists, so a
         // delayed supervisor cannot spawn new measurement work after expiry.
         let started = clock.now();
-        let (deadline, budget) = representable_deadline(started, spec.deadline);
+        let (deadline, budget) = spec.deadline.resolve(started);
         if budget.is_zero() {
-            let is_cancelled = spec
-                .cancellation
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled);
-            return resolve(
-                WaitOutcome::classify(Ok(None), is_cancelled),
-                Collection::Complete {
-                    stdout: Vec::new(),
-                    is_truncated: false,
-                },
-            );
+            return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
         }
         let mut child = build_command(spec)
             .spawn()
-            .map_err(|error| ProcessFailure::unobserved(spawn_failure(spec, &error)))?;
+            .map_err(|error| ProcessFailure::before_launch(spawn_failure(spec, &error)))?;
         // One absolute deadline bounds the waits, reap and drain. The teardown
         // graces are reserved from the budget in advance, so their waits cannot
         // spend the budget and then add a fresh grace on top; synchronous
@@ -271,22 +275,22 @@ fn emit_started(maybe_event: Option<StartedEvent>) {
     );
 }
 
-/// The largest budget a run will attempt to represent.
-///
-/// `Instant + Duration` panics when the sum is outside the platform's range, so
-/// a caller-supplied budget (up to `Duration::MAX`) is capped first. No runner
-/// needs more than a day, and every real budget is far shorter.
-const MAX_RUN_BUDGET: Duration = Duration::from_hours(24);
-
-/// Returns the absolute deadline and the budget actually granted.
-///
-/// A budget the platform cannot add to `started` is treated as already spent,
-/// so the run reports a bounded timeout rather than panicking.
-fn representable_deadline(started: Instant, requested: Duration) -> (Instant, Duration) {
-    let granted = requested.min(MAX_RUN_BUDGET);
-    started
-        .checked_add(granted)
-        .map_or((started, Duration::ZERO), |deadline| (deadline, granted))
+/// Builds the pre-launch failure for an expired launch, keeping cancellation
+/// ahead of timeout without spawning a child.
+fn expired_launch_failure(spec: &ProcessSpec) -> MeasurementFailure {
+    let is_cancelled = spec
+        .cancellation
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled);
+    if is_cancelled {
+        MeasurementFailure::Cancelled {
+            batch: BatchOutcome::Unobserved,
+        }
+    } else {
+        MeasurementFailure::Timeout {
+            phase: "batch".to_owned(),
+        }
+    }
 }
 
 fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {

@@ -14,7 +14,7 @@ use super::{
     Lease,
     commands::{self, as_json},
     lease::environment,
-    process::{ProcessFailure, ProcessOutput, ProcessSpec, StartedEvent},
+    process::{Deadline, ProcessFailure, ProcessOutput, ProcessSpec, StartedEvent},
     protocol::{self, CommandArgs, Row},
     rows,
     trace::{duration_millis, duration_millis_f64, failure_category, record_stage_cancellation},
@@ -81,13 +81,28 @@ struct StageContext<'a> {
     adapter: &'a AgentBrowserAdapter,
     lease: &'a Lease,
     run: &'a CaseRun,
-    started: Instant,
+    deadline: Deadline,
     progress: BatchProgress,
     has_launched: bool,
 }
 
+/// Selects the absolute measurement deadline shared by every stage launch.
+///
+/// When the configured budget cannot be represented as an instant, the runner
+/// keeps its bounded relative-budget path instead of panicking.
+fn measurement_deadline(adapter: &AgentBrowserAdapter, started: Instant) -> Deadline {
+    let budget = adapter
+        .config
+        .case_budget
+        .saturating_sub(adapter.config.cleanup_budget);
+    started.checked_add(budget).map_or_else(
+        || Deadline::after(adapter.measurement_remaining_at(started)),
+        Deadline::at,
+    )
+}
+
 impl<'a> StageContext<'a> {
-    const fn new(
+    fn new(
         adapter: &'a AgentBrowserAdapter,
         lease: &'a Lease,
         run: &'a CaseRun,
@@ -97,34 +112,34 @@ impl<'a> StageContext<'a> {
             adapter,
             lease,
             run,
-            started,
+            deadline: measurement_deadline(adapter, started),
             progress: BatchProgress::new(),
             has_launched: false,
         }
     }
 
+    fn remaining(&self) -> Duration { self.deadline.remaining_at(self.adapter.support.clock.now()) }
+
     fn setup(&mut self, request: &CaseRequest<'_>) -> Result<bool, MeasurementFailure> {
         let commands = self.check_result(commands::setup(request))?;
-        let budget = self.adapter.measurement_remaining_at(self.started);
-        let rows = self.run_stage(&commands, Stage::Setup, budget)?;
+        let rows = self.run_stage(&commands, Stage::Setup)?;
         let mobile = self.check_result(rows::setup_mobile(&rows))?;
         self.publish_batch(self.progress.interim_outcome());
         Ok(mobile)
     }
 
     fn readiness(&mut self, request: &CaseRequest<'_>) -> Result<(), MeasurementFailure> {
-        let remaining = self.adapter.measurement_remaining_at(self.started);
+        let remaining = self.remaining();
         let timeout = remaining.min(self.adapter.config.readiness_budget);
         let commands = self.check_result(commands::readiness(request, timeout))?;
-        let rows = self.run_stage(&commands, Stage::Readiness, remaining)?;
+        let rows = self.run_stage(&commands, Stage::Readiness)?;
         self.check_result(rows::readiness_ok(&rows))?;
         self.publish_batch(self.progress.interim_outcome());
         Ok(())
     }
 
     fn probe(&mut self, request: &CaseRequest<'_>, mobile: bool) -> Execution {
-        let budget = self.adapter.measurement_remaining_at(self.started);
-        let result = self.run_probe_stage(request, budget, mobile);
+        let result = self.run_probe_stage(request, mobile);
         let batch = self.progress.outcome();
         match result {
             Ok(measurement) => Execution {
@@ -146,11 +161,10 @@ impl<'a> StageContext<'a> {
     fn run_probe_stage(
         &mut self,
         request: &CaseRequest<'_>,
-        budget: Duration,
         mobile: bool,
     ) -> Result<Measurement, MeasurementFailure> {
         let commands = self.check_result(commands::probe(request))?;
-        let rows = self.run_stage(&commands, Stage::Probe, budget)?;
+        let rows = self.run_stage(&commands, Stage::Probe)?;
         let provisional = self.lease.evidence(self.progress.interim_outcome());
         let mut measurement =
             self.check_result(rows::measurement_from_probe(&rows, mobile, provisional))?;
@@ -164,10 +178,9 @@ impl<'a> StageContext<'a> {
         &mut self,
         commands: &[CommandArgs],
         stage: Stage,
-        budget: Duration,
     ) -> Result<Vec<Row>, MeasurementFailure> {
         self.reject_if_cancelled(stage)?;
-        if budget.is_zero() {
+        if self.remaining().is_zero() {
             let failure = MeasurementFailure::Timeout {
                 phase: "batch".to_owned(),
             };
@@ -177,7 +190,7 @@ impl<'a> StageContext<'a> {
             return Err(failure);
         }
         let input = self.check_result(batch_input(commands))?;
-        let spec = self.process_spec(input, budget, stage);
+        let spec = self.process_spec(input, stage);
         let span = tracing::info_span!(
             "agent_browser.batch",
             adapter_id = self.adapter.id,
@@ -185,10 +198,15 @@ impl<'a> StageContext<'a> {
             phase = stage.name()
         );
         let _batch_span = span.enter();
-        self.has_launched = true;
         let output = match self.run_batched(&spec, stage) {
-            Ok(output) => output,
+            Ok(output) => {
+                self.has_launched = true;
+                output
+            }
             Err(failure) => {
+                if failure.is_launched() {
+                    self.has_launched = true;
+                }
                 self.progress
                     .record_failure(failure.failure(), failure.observed_batch());
                 return Err(failure.into_failure());
@@ -220,14 +238,14 @@ impl<'a> StageContext<'a> {
         Err(failure)
     }
 
-    fn process_spec(&self, input: Vec<u8>, budget: Duration, stage: Stage) -> ProcessSpec {
+    fn process_spec(&self, input: Vec<u8>, stage: Stage) -> ProcessSpec {
         ProcessSpec {
             program: self.adapter.config.executable.clone(),
             arguments: self.adapter.arguments(self.lease),
             environment: environment(self.lease),
             working_directory: Some(self.lease.base.clone()),
             stdin: input,
-            deadline: budget,
+            deadline: self.deadline,
             cancellation: Some(self.run.token()),
             started_event: Some(StartedEvent {
                 adapter_id: self.adapter.id,

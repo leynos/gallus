@@ -2,7 +2,12 @@
 
 use std::{ffi::OsString, time::Duration};
 
-use super::{AgentBrowserAdapter, Lease, lease::environment, process::ProcessSpec};
+use super::{
+    AgentBrowserAdapter,
+    Lease,
+    lease::environment,
+    process::{Deadline, ProcessSpec},
+};
 use crate::case::{CancellationToken, MeasurementFailure};
 
 /// The bounded graceful-close request selected by cleanup.
@@ -33,7 +38,7 @@ impl AgentBrowserAdapter {
             environment: environment(lease),
             working_directory: Some(lease.base.clone()),
             stdin: Vec::new(),
-            deadline: request.budget,
+            deadline: Deadline::after(request.budget),
             cancellation: request.cancellation.clone(),
             started_event: None,
         };

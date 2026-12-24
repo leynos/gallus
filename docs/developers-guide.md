@@ -433,25 +433,31 @@ bounded survivor-scan allowance and reuses it exactly; `close.rs` owns
 `CloseRequest` and the cancellation-capped graceful close outcome;
 `termination.rs` owns shared process signalling; `process.rs` and
 `process_streams.rs` own child start/handoff and bounded streams;
-`process_wait.rs` polls child waits and stream drains in cancellation-bounded
-slices; `process_outcome.rs` resolves wait and collection outcomes and carries
-the observed batch outcome with a process failure so a non-zero exit is not
-lost when collection fails; `admission.rs` withholds process-wide admission
-after unverified cleanup, where ownership verification comes from the survivor
-rescan rather than a termination error; `drain.rs` tracks outstanding
-supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
-`drain_guard` can wait for them before process exit or during unwinding; and the
-`width_driver*.rs` test modules cover staging, prompt cancellation, admission
-retention, delayed removal and quarantine, shared-launch-deadline rejection at
-gated dispatch and lease acquisition (`width_driver_launch_deadline.rs` with
-`ManualClock`, `GatedAdmission`, and `LeaseGateClock` seams in
-`width_driver_deadline_support.rs`), drain-guard unwinding, one-shot telemetry
-panics after unverified cleanup and before lease ownership, a subscriber panic
-while entering the inherited caller span (`width_driver_span_panic.rs`), and
-oversized probe preparation with injected seams and a stand-in CLI. The unit
-test modules `cleanup_tests.rs`, `execute_tests.rs`, `process_outcome_tests.rs`
-and `width_driver_clock.rs` cover the cleanup allowance, progress aggregation,
-process outcomes and injected-clock waits respectively.
+`process_deadline.rs` owns the `Deadline` enum shared by staged measurement
+launches (an absolute case-deadline instant computed before command encoding
+and spans so a delayed supervisor cannot spawn a stage after expiry) and
+cleanup close (a budget measured from launch); `process_wait.rs` polls child
+waits and stream drains in cancellation-bounded slices; `process_outcome.rs`
+resolves wait and collection outcomes and carries the observed batch outcome
+with a process failure so a non-zero exit is not lost when collection fails,
+including a pre-launch flag for rejected launches that never spawned a child;
+`admission.rs` withholds process-wide admission after unverified cleanup, where
+ownership verification comes from the survivor rescan rather than a termination
+error; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
+`drain` and the `DrainGuard` returned by `drain_guard` can wait for them before
+process exit or during unwinding; and the `width_driver*.rs` test modules cover
+staging, prompt cancellation, admission retention, delayed removal and
+quarantine, shared-launch-deadline rejection at gated dispatch, lease
+acquisition and gated stage launch through the real `SystemRunner`
+(`width_driver_launch_deadline.rs` with `ManualClock`, `GatedAdmission`, and
+`LeaseGateClock` seams in `width_driver_deadline_support.rs`), drain-guard
+unwinding, one-shot telemetry panics after unverified cleanup and before lease
+ownership, a subscriber panic while entering the inherited caller span
+(`width_driver_span_panic.rs`), and oversized probe preparation with injected
+seams and a stand-in CLI. The unit test modules `cleanup_tests.rs`,
+`execute_tests.rs`, `process_outcome_tests.rs` and `width_driver_clock.rs`
+cover the cleanup allowance, progress aggregation, process outcomes and
+injected-clock waits respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -518,10 +524,13 @@ Python 3.14 and installs those packages before building the extension; nothing
 is installed globally. `make width-python` runs the pytest suite in that
 environment. The real-readiness acceptance test
 (`tests/python/test_width_real_readiness.py` with the forwarding wrapper in
-`tests/python/real_readiness.py`) forwards every batch to the pinned CLI and
-publishes the real CLI identity only after observing it in the daemon
-Unix-socket wait, so its SIGINT interrupts a real in-flight readiness wait
-rather than the blocked stand-in used by the prompt-cancellation tests.
+`tests/python/real_readiness.py`) forwards every batch to the pinned CLI,
+observes it in the daemon Unix-socket wait, publishes both process identities
+and the readiness log, and then writes a final ready marker; the test waits for
+that marker, so its SIGINT interrupts a real in-flight readiness wait only
+after the complete handoff is visible. A gated publication test in the same
+module holds the final marker back and proves it appears only after both
+identities and the log exist, while an interrupted gated run never publishes it.
 
 `make test-scripts` runs `python -m pytest tests/scripts -q` against the
 development Python environment. It requires the pinned packages in

@@ -7,11 +7,15 @@
 //! still cleaned up and its ownership verified.
 
 use std::{
-    path::Path,
-    sync::{Arc, mpsc},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, Permissions, PermissionsExt as _},
+};
 use tempfile::TempDir;
 
 use super::{
@@ -27,10 +31,10 @@ use crate::{
         Support,
         admission::{Admission, SharedAdmission},
         fs::SystemDirectoryOps,
-        process::ProcessRunner,
+        process::{ProcessFailure, ProcessOutput, ProcessRunner, ProcessSpec, SystemRunner},
         trace::Clock,
     },
-    case::{BatchOutcome, CancellationToken, CaseStatus, MeasurementOutcome},
+    case::{BatchOutcome, CancellationToken, CaseStatus, MeasurementFailure, MeasurementOutcome},
 };
 
 struct ExpiredLaunch<'a> {
@@ -226,5 +230,111 @@ fn a_gated_lease_past_the_deadline_launches_no_stage() {
         follow_up.status(),
         CaseStatus::Passed,
         "the slot must be reusable after the expired lease is cleaned up: {follow_up:?}"
+    );
+}
+
+/// Writes a marker CLI that proves whether a stage child ever launched.
+fn write_marker_cli(fixture: &TempDir, marker: &Path) -> PathBuf {
+    let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority())
+        .expect("the fixture directory should open");
+    let escaped = marker.to_string_lossy().replace('\'', "'\\''");
+    directory
+        .write(
+            "marker-cli",
+            format!("#!/bin/sh\nprintf spawned > '{escaped}'\n"),
+        )
+        .expect("the marker CLI should be writable");
+    directory
+        .set_permissions("marker-cli", Permissions::from_mode(0o755))
+        .expect("the marker CLI should be executable");
+    fixture.path().join("marker-cli")
+}
+
+/// A real process runner that pauses the first stage after its budget was
+/// calculated, before the runner resolves the launch deadline.
+struct GatedSystemRunner {
+    inner: SystemRunner,
+    reached: mpsc::Sender<()>,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl ProcessRunner for GatedSystemRunner {
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        self.inner.run(spec)
+    }
+
+    fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
+        if let Some(receiver) = self.release.lock().ok().and_then(|mut slot| slot.take()) {
+            self.reached
+                .send(())
+                .expect("the launch gate must signal that the stage reached it");
+            receiver
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the launch gate must be released within the bound");
+        }
+        self.inner.run_observed(spec)
+    }
+}
+
+#[test]
+fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let fixture = TempDir::new().expect("the fixture root should exist");
+    let marker = fixture.path().join("spawned");
+    let executable = write_marker_cli(&fixture, &marker);
+    let mut config = short_config(&root);
+    config.executable = executable;
+    let clock = Arc::new(ManualClock::new());
+    let shared = Arc::new(SharedAdmission::default());
+    let (reached_tx, reached_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let runner = Arc::new(GatedSystemRunner {
+        inner: SystemRunner::new(Arc::clone(&clock) as Arc<dyn Clock>),
+        reached: reached_tx,
+        release: Mutex::new(Some(release_rx)),
+    });
+    let adapter = AgentBrowserAdapter::with_support(
+        config,
+        Support {
+            runner: Arc::clone(&runner) as Arc<dyn ProcessRunner>,
+            processes: Arc::new(FakeProcessTable::new(Vec::new())),
+            directories: Arc::new(SystemDirectoryOps),
+            clock: Arc::clone(&clock) as Arc<dyn Clock>,
+            admission: Arc::clone(&shared) as Arc<dyn Admission>,
+        },
+    );
+    let started = adapter.now();
+    let run = CaseRun::start_at(adapter, owned_request(), CancellationToken::new(), started);
+    reached_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first stage must reach the launch gate");
+    let mut release = GateRelease::new(release_tx);
+    clock.advance(Duration::from_secs(1));
+    release.send();
+    let outcome = run.wait_completed();
+
+    assert!(
+        !marker.exists(),
+        "an expired stage launch must not spawn the configured executable: {}",
+        marker.display()
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "cleanup must still remove the expired lease's scratch directory"
+    );
+    assert!(
+        shared.try_acquire().is_some(),
+        "cleanup must release admission after the expired stage launch"
+    );
+    assert!(
+        matches!(
+            outcome.failure.as_ref(),
+            Some(MeasurementFailure::Timeout { phase }) if phase == "batch"
+        ),
+        "the expired stage launch must report a batch timeout: {outcome:?}"
+    );
+    assert!(
+        outcome.cleanup.is_none(),
+        "no measurement child launched, so cleanup must not invent a failure: {outcome:?}"
     );
 }

@@ -155,7 +155,8 @@ impl ProcessRunner for FakeRunner {
             // requested deadline plus a small margin so a test that models a
             // timed-out close does not outlive the case budget indefinitely.
             if !self.close_delay.is_zero() {
-                std::thread::sleep(self.close_delay.min(spec.deadline + Duration::from_secs(1)));
+                let remaining = spec.deadline.remaining_at(std::time::Instant::now());
+                std::thread::sleep(self.close_delay.min(remaining + Duration::from_secs(1)));
             }
             return Ok(ProcessOutput {
                 status: Some(i32::from(self.close_failure)),

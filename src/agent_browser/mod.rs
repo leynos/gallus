@@ -21,6 +21,7 @@ mod fs;
 mod lease;
 mod ownership;
 mod process;
+mod process_deadline;
 mod process_outcome;
 mod process_streams;
 mod process_wait;

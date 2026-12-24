@@ -796,23 +796,26 @@ original start instant rather than restarting its clock. An expired dispatch or
 lease acquisition is rejected with a `dispatch`-phase timeout before any
 measurement stage launches; when a lease was already acquired, cleanup still
 runs its verified survivor scan and directory removals without spawning a close
-child. The system runner rejects a zero-budget command before spawning a child,
-with cancellation still outranking timeout. A deadline expiry returns pending
-cleanup with the supervisor still owning the slot and records the caller's
-measured elapsed wait; completion that wins the race returns the final result
-without an expiry event. A cleanup that fails verification withholds
-process-wide browser admission, so a fresh adapter cannot overlap a possibly
-live tree; a clean survivor rescan makes a close, removal, or termination
-failure ownership-verified and releases admission. An unexpected supervisor
-panic fails closed the same way: a lease-owning panic keeps admission withheld
-and the slot quarantined, preserves the pending cleanup record for pool
-closure, and releases admission before telemetry runs; a panic before lease
-ownership releases admission without an unverified cleanup record. The outer
-supervisor guard also covers entering the inherited caller span, so a tracing
-subscriber panicking on span entry still publishes a terminal outcome and
-releases waiters. Recursive directory removal and synchronous termination
-commands remain the accepted non-interruptible residual in
-[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+child. Each measurement stage carries the same absolute case deadline past
+command encoding and tracing into the system runner, so a delayed stage launch
+is rejected without spawning a child and a lease whose stage never launched
+gets verified cleanup without a graceful close. The system runner rejects a
+zero-budget command before spawning a child, with cancellation still outranking
+timeout. A deadline expiry returns pending cleanup with the supervisor still
+owning the slot and records the caller's measured elapsed wait; completion that
+wins the race returns the final result without an expiry event. A cleanup that
+fails verification withholds process-wide browser admission, so a fresh adapter
+cannot overlap a possibly live tree; a clean survivor rescan makes a close,
+removal, or termination failure ownership-verified and releases admission. An
+unexpected supervisor panic fails closed the same way: a lease-owning panic
+keeps admission withheld and the slot quarantined, preserves the pending
+cleanup record for pool closure, and releases admission before telemetry runs;
+a panic before lease ownership releases admission without an unverified cleanup
+record. The outer supervisor guard also covers entering the inherited caller
+span, so a tracing subscriber panicking on span entry still publishes a
+terminal outcome and releases waiters. Recursive directory removal and
+synchronous termination commands remain the accepted non-interruptible residual
+in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.
 
@@ -1248,10 +1251,11 @@ capabilities remain proposals.
   the live adapter lane proves fresh-session isolation, the Python lane passes
   its control, failure, inconclusive, error, and interruption checks (including
   a forwarded readiness batch whose real CLI waits on the daemon socket before
-  SIGINT), and the correspondence lane matches the two readers across
-  selection, readiness, presence, displayed state, geometry, and verdict. A
-  deliberately perturbed 722-pixel reading fails geometry comparison although
-  both verdicts still fail.
+  SIGINT, gated on a final ready marker written only after both process
+  identities and the readiness log are published), and the correspondence lane
+  matches the two readers across selection, readiness, presence, displayed
+  state, geometry, and verdict. A deliberately perturbed 722-pixel reading
+  fails geometry comparison although both verdicts still fail.
 - **Still outside this slice.** Height and `visible` predicates, fractional and
   approximate ranges, general selectors, frames, transforms, occlusion, other
   engines, warm reuse, parallel scheduling, breakpoint search, shrinking,

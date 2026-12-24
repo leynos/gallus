@@ -10,7 +10,7 @@ use std::{
 use super::live::{is_alive, recorded, settles_within};
 use crate::{
     agent_browser::{
-        process::{ProcessRunner, ProcessSpec, SystemRunner},
+        process::{Deadline, ProcessRunner, ProcessSpec, SystemRunner},
         termination,
     },
     case::{CancellationToken, MeasurementFailure},
@@ -90,7 +90,7 @@ fn cancellable_spec(script: &str, token: CancellationToken) -> ProcessSpec {
         environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
         working_directory: None,
         stdin: Vec::new(),
-        deadline: Duration::from_secs(20),
+        deadline: Deadline::after(Duration::from_secs(20)),
         cancellation: Some(token),
         started_event: None,
     }

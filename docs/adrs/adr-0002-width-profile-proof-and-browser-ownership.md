@@ -234,6 +234,22 @@ pidfd with the `rustix` development dependency only while the recorded
 `/proc/<pid>/stat` start time matches and signals that handle instead of a raw
 PID. The original decisions remain accepted.
 
+## Amendment (2026-12-24): stage deadlines and atomic readiness handoff
+
+Measurement stages now carry a `Deadline` that is an absolute case-deadline
+instant computed before command encoding and tracing, rather than a remaining
+duration re-applied when the runner starts. A supervisor delayed between budget
+calculation and stage launch therefore cannot spawn a child after the deadline:
+the system runner rejects the expired launch without spawning, and the stage is
+recorded as not launched so cleanup skips graceful `close` for a session that
+never started while still verifying survivors and removing directories. Cleanup
+close keeps its relative budget measured from launch. The Python forwarding
+readiness wrapper now writes a final ready marker only after both process
+identities and the readiness log exist, and the acceptance test waits for that
+marker; a gated publication regression proves the ready marker is hidden while
+the gate is held, appears after release, and never appears when the wrapper is
+interrupted first. The original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

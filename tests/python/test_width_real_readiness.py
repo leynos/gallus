@@ -9,6 +9,7 @@ readiness wait is in flight before signalling.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -37,12 +38,20 @@ from real_readiness import (
     forwarding_wrapper_log,
 )
 
+BLOCKING_CLI = """\
+#!/usr/bin/env python3
+import socket
+
+pair = socket.socketpair()
+pair[1].recv(1)
+"""
+
 
 def test_sigint_interrupts_the_real_forwarded_readiness_wait(tmp_path: Path) -> None:
     """SIGINT stops the real CLI readiness wait promptly with a partial report."""
     child = tmp_path / "real_readiness_child.py"
     child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
-    wrapper, wrapper_marker, real_marker = forwarding_readiness_wrapper(
+    wrapper, wrapper_marker, real_marker, ready_marker = forwarding_readiness_wrapper(
         tmp_path, AGENT_BROWSER
     )
     requested = threading.Event()
@@ -66,8 +75,8 @@ def test_sigint_interrupts_the_real_forwarded_readiness_wait(tmp_path: Path) -> 
     session = ""
     survivors_after: str | None = None
     try:
-        assert wait_for_path(real_marker, 90), (
-            "the forwarded real CLI readiness wait must enter its daemon wait"
+        assert wait_for_path(ready_marker, 90), (
+            "the forwarded real CLI readiness handoff must be fully published"
             " before SIGINT"
         )
         real_pid, real_handle = open_marker_process(real_marker)
@@ -150,3 +159,131 @@ def test_sigint_interrupts_the_real_forwarded_readiness_wait(tmp_path: Path) -> 
         "a clean follow-up case must pass after verified real cleanup:"
         f" {stdout!r} {stderr!r}"
     )
+
+
+class ReadinessHandoff:
+    """Runs one forwarding readiness wrapper and cleans up both processes."""
+
+    def __init__(self, root: Path, fake_cli: Path, gate: Path) -> None:
+        self.root = root
+        self.wrapper, self.wrapper_marker, self.real_marker, self.ready_marker = (
+            forwarding_readiness_wrapper(root, str(fake_cli), publication_gate=gate)
+        )
+        self.log = forwarding_wrapper_log(root)
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        """Starts the wrapper with one readiness batch on standard input."""
+        self.process = subprocess.Popen(
+            [sys.executable, str(self.wrapper), "--session", "test", "--namespace", "test"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=os.environ.copy(),
+            start_new_session=True,
+        )
+        assert self.process.stdin is not None, "the wrapper needs a standard-input pipe"
+        self.process.stdin.write(json.dumps([["wait", "[data-test-ready]"]]).encode())
+        self.process.stdin.close()
+
+    def wait_for_artifacts(self) -> None:
+        """Waits until both identities and the readiness log exist."""
+        assert wait_for_path(self.real_marker, 15), (
+            "the blocking stand-in CLI should publish its real identity"
+        )
+        assert wait_for_path(self.wrapper_marker, 15), (
+            "the wrapper should publish its own identity"
+        )
+        assert wait_for_path(self.log, 15), (
+            "the wrapper should publish its invocation log"
+        )
+        assert "REAL_READINESS" in self.log.read_text(encoding="utf-8"), (
+            "the wrapper should log the observed readiness wait"
+        )
+
+    def interrupt(self) -> None:
+        """Interrupts the wrapper while its publication gate is held."""
+        assert self.process is not None, "the wrapper should have started"
+        self.process.send_signal(signal.SIGINT)
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(
+                "the wrapper must interrupt while its publication gate is held"
+            ) from error
+
+    def close(self) -> None:
+        """Kills the wrapper and stand-in CLI through verified process handles."""
+        real_handle: int | None = None
+        wrapper_handle: int | None = None
+        if self.real_marker.exists():
+            _, real_handle = open_marker_process(self.real_marker)
+        if self.wrapper_marker.exists():
+            _, wrapper_handle = open_marker_process(self.wrapper_marker)
+        kill_process(real_handle)
+        kill_process(wrapper_handle)
+        if self.process is None:
+            return
+        is_running = self.process.poll() is None
+        if is_running:
+            self.process.kill()
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.process.wait(timeout=5)
+        if self.process.stdout is not None:
+            self.process.stdout.close()
+        if self.process.stderr is not None:
+            self.process.stderr.close()
+
+
+def test_readiness_handoff_publishes_ready_marker_after_every_artifact(
+    tmp_path: Path,
+) -> None:
+    """The final ready marker is published only after both identities and log."""
+    fake_cli = tmp_path / "blocking-cli.py"
+    fake_cli.write_text(BLOCKING_CLI, encoding="utf-8")
+    fake_cli.chmod(0o755)
+    gate = tmp_path / "ready.gate"
+    handoff = ReadinessHandoff(tmp_path, fake_cli, gate)
+    try:
+        handoff.start()
+        handoff.wait_for_artifacts()
+        assert not handoff.ready_marker.exists(), (
+            "the ready marker must stay unpublished while its gate is held"
+        )
+        gate.write_text("release", encoding="utf-8")
+        assert wait_for_path(handoff.ready_marker, 15), (
+            "the ready marker should publish after its gate releases"
+        )
+        assert handoff.ready_marker.read_text(
+            encoding="utf-8"
+        ) == handoff.real_marker.read_text(
+            encoding="utf-8"
+        ), "the ready marker should carry the verified real-process identity"
+    finally:
+        handoff.close()
+
+
+def test_readiness_handoff_interrupted_before_gate_never_publishes_ready_marker(
+    tmp_path: Path,
+) -> None:
+    """Interrupting a gated handoff never publishes the final ready marker."""
+    fake_cli = tmp_path / "blocking-cli.py"
+    fake_cli.write_text(BLOCKING_CLI, encoding="utf-8")
+    fake_cli.chmod(0o755)
+    gate = tmp_path / "ready.gate"
+    handoff = ReadinessHandoff(tmp_path, fake_cli, gate)
+    try:
+        handoff.start()
+        handoff.wait_for_artifacts()
+        assert not handoff.ready_marker.exists(), (
+            "the ready marker must stay unpublished while its gate is held"
+        )
+        handoff.interrupt()
+        assert not handoff.ready_marker.exists(), (
+            "an interrupted wrapper must not publish the ready marker"
+        )
+    finally:
+        handoff.close()

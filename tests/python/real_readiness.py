@@ -3,9 +3,11 @@
 The interception wrapper used by the prompt-cancellation checks proves cleanup
 of a blocked stand-in. This wrapper instead forwards every batch to the pinned
 CLI, and for the first readiness batch waits until the real CLI process is
-blocked on the daemon socket before publishing its identity. A test that waits
-for that marker therefore knows the real readiness wait is in flight before it
-sends SIGINT.
+blocked on the daemon socket before publishing its identity and then a final
+ready marker. The ready marker is written only after both process identities
+and the readiness log exist, so a test that waits for it knows the complete
+handoff is visible and the real readiness wait is in flight before it sends
+SIGINT.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from pathlib import Path
 
 WRAPPER_MARKER_NAME = "readiness-wrapper.marker"
 REAL_MARKER_NAME = "readiness-real.marker"
+READY_MARKER_NAME = "readiness-ready.marker"
 INVOCATION_LOG_NAME = "forwarding.log"
 
 
@@ -25,7 +28,8 @@ def forwarding_wrapper_log(root: Path) -> Path:
 def forwarding_readiness_wrapper(
     root: Path,
     real_agent_browser: str,
-) -> tuple[Path, Path, Path]:
+    publication_gate: Path | None = None,
+) -> tuple[Path, Path, Path, Path]:
     """Writes a wrapper that forwards the readiness batch to the real CLI.
 
     Parameters
@@ -34,17 +38,24 @@ def forwarding_readiness_wrapper(
         Directory that receives the wrapper script and identity markers.
     real_agent_browser : str
         Path to the pinned agent-browser executable to forward to.
+    publication_gate : Path | None
+        Optional gate held before the final ready marker is published, so a
+        test can prove the marker is written only after both identities and
+        the log entry exist.
 
     Returns
     -------
-    tuple[Path, Path, Path]
-        The wrapper script, the wrapper identity marker, and the forwarded
-        real-CLI identity marker, in that order. Each marker publishes
-        ``<pid> <start-time>``.
+    tuple[Path, Path, Path, Path]
+        The wrapper script, the wrapper identity marker, the forwarded real-CLI
+        identity marker, and the final ready marker, in that order. The
+        identity markers publish ``<pid> <start-time>``; the ready marker is
+        written last.
     """
     wrapper_marker = root / WRAPPER_MARKER_NAME
     real_marker = root / REAL_MARKER_NAME
+    ready_marker = root / READY_MARKER_NAME
     log_path = forwarding_wrapper_log(root)
+    publication_gate_value = "" if publication_gate is None else str(publication_gate)
     script = root / "forwarding-readiness-wrapper"
     script.write_text(
         f"""#!/usr/bin/env python3
@@ -58,6 +69,8 @@ from pathlib import Path
 REAL = {real_agent_browser!r}
 WRAPPER_MARKER = {str(wrapper_marker)!r}
 REAL_MARKER = {str(real_marker)!r}
+READY_MARKER = {str(ready_marker)!r}
+PUBLICATION_GATE = {publication_gate_value!r}
 LOG = {str(log_path)!r}
 
 
@@ -134,6 +147,17 @@ if is_readiness and not os.path.exists(REAL_MARKER):
     write_marker(REAL_MARKER, process_identity(child.pid))
     write_marker(WRAPPER_MARKER, process_identity(os.getpid()))
     log("REAL_READINESS " + process_identity(child.pid))
+    if PUBLICATION_GATE:
+        gate = Path(PUBLICATION_GATE)
+        deadline = time.monotonic() + 30.0
+        while not gate.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        if not gate.exists():
+            child.kill()
+            child.wait(timeout=5)
+            sys.stderr.write("the readiness publication gate was not released\\n")
+            sys.exit(1)
+    write_marker(READY_MARKER, process_identity(child.pid))
     sys.exit(child.wait())
 completed = subprocess.run([REAL, *args], input=data if data else None)
 sys.exit(completed.returncode)
@@ -141,4 +165,4 @@ sys.exit(completed.returncode)
         encoding="utf-8",
     )
     script.chmod(0o755)
-    return script, wrapper_marker, real_marker
+    return script, wrapper_marker, real_marker, ready_marker
