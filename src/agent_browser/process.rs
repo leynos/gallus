@@ -191,11 +191,15 @@ impl ProcessRunner for SystemRunner {
         if budget.is_zero() || is_cancelled(spec) {
             return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
         }
-        // Check cancellation immediately before spawning so a request that
-        // arrived during deadline resolution or command encoding still
-        // prevents a new measurement child from starting.
+        // Recheck cancellation and the absolute deadline immediately before
+        // spawning so a request or expiry that arrived during deadline
+        // resolution, command encoding or scheduling still prevents a new
+        // measurement child from starting. Scheduling and `spawn()` are not
+        // atomic, so a small interval between this check and the OS spawn
+        // remains unavoidable; the documented boundary is that no child is
+        // started once the runner has observed the expiry.
         let mut command = build_command(spec);
-        if is_cancelled(spec) {
+        if is_cancelled(spec) || clock.now() >= deadline {
             return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
         }
         let mut child = command

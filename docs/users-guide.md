@@ -185,14 +185,16 @@ long `check()` waits for an ordinary result; the budget starts before dispatch
 and registration, and the native supervisor shares that original start instant
 rather than restarting its budget. Dispatch or lease acquisition that completes
 after the budget expires is rejected with a dispatch-phase timeout without
-starting a measurement stage, and a stage launch that reaches the runner after
-the deadline is rejected without spawning a child; a lease already acquired
-still gets verified survivor cleanup and directory removal without launching a
-close process. If the budget expires during an active case, the returned result
-reports pending cleanup while the supervisor keeps ownership; an interrupted or
-overdue cleanup that later fails quarantines the adapter and blocks reuse.
-Recursive directory removal and synchronous termination commands still have no
-interruptible form, so a cleanup already started can finish after the deadline.
+starting a measurement stage, and a stage launch whose runner observes the
+deadline or a cancellation after command construction is rejected without
+spawning a child (scheduling and the OS spawn are not atomic, so the check is
+made immediately before spawning); a lease already acquired still gets verified
+survivor cleanup and directory removal without launching a close process. If
+the budget expires during an active case, the returned result reports pending
+cleanup while the supervisor keeps ownership; an interrupted or overdue cleanup
+that later fails quarantines the adapter and blocks reuse. Recursive directory
+removal and synchronous termination commands still have no interruptible form,
+so a cleanup already started can finish after the deadline.
 
 Compilation and configuration fail before a result exists:
 

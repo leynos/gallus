@@ -800,11 +800,13 @@ child. Each measurement stage carries the same absolute case deadline past
 command encoding and tracing into the system runner, so a delayed stage launch
 is rejected without spawning a child and a lease whose stage never launched
 gets verified cleanup without a graceful close. The system runner checks
-cancellation immediately before spawning as well as at launch entry, and
-anchors both its stdin handoff and child waits to the original launch instant
-capped by the absolute deadline, so setup delay cannot grant a fresh wait
-budget; it rejects a zero-budget command before spawning a child, with
-cancellation still outranking timeout. A deadline expiry returns pending
+cancellation and the absolute deadline immediately before spawning as well as
+at launch entry, and anchors both its stdin handoff and child waits to the
+original launch instant capped by the absolute deadline, so setup delay cannot
+grant a fresh wait budget; it rejects a zero-budget command before spawning a
+child, with cancellation still outranking timeout. Scheduling and the OS spawn
+are not atomic, so the pre-spawn check bounds the interval between observation
+and child start rather than eliminating it. A deadline expiry returns pending
 cleanup with the supervisor still owning the slot and records the caller's
 measured elapsed wait; completion that wins the race returns the final result
 without an expiry event. A cleanup that fails verification withholds

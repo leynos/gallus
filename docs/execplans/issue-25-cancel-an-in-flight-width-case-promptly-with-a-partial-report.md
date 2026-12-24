@@ -160,8 +160,8 @@ within 200.
 The nineteenth repair round (drop telemetry panics deferred until every drained
 supervisor is awaited, retry-close wait gating, a caller-span `current_span`
 witness for the span-entry panic regression, and documentation corrections)
-brings the verified working-tree comparison to 99 non-ExecPlan files, 13,451
-net code lines, 173 net configuration lines and 723 net documentation lines
+brings the verified working-tree comparison to 99 non-ExecPlan files, 13,555
+net code lines, 173 net configuration lines and 730 net documentation lines
 (ExecPlan excluded; untracked new files included). All four counts remain
 within the current 100-file, 13,500-code, 200-configuration and
 800-documentation ceilings.
@@ -640,6 +640,23 @@ development-only addition.
   `make width-python` (29 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), `make nixie`, and `make audit`
   (no vulnerabilities; one allowed unmaintained warning).
+- [x] (2026-12-24 21:25Z) Twentieth repair round, addressing the remaining
+  original-issue reassessment finding: `SystemRunner::run_observed` now
+  rechecks the absolute deadline together with cancellation immediately before
+  spawning, so a delay between deadline resolution and spawn cannot start a
+  measurement child; a gated `PreSpawnGateClock` regression advances the clock
+  after resolution and proves the marker executable never starts, and the
+  design, developer and users' guides document that scheduling and the OS spawn
+  are not atomic. Validation passed on this head: `make fmt`, `make check-fmt`,
+  `make markdownlint`, `make spelling`, `make lint` (including Python clippy
+  and Whitaker), `make test` (nextest 371 passed, 26 skipped; 7 doctests) and
+  `make test TEST_CMD=test` (259 and 112 passed, 16 and 10 ignored; 7 doctests),
+  `make test-ui`, `make test-workflow-contracts`, `make test-scripts` (54
+  passed), Python crate tests (29 passed, 4 ignored), `ruff check tests/python`,
+  `make width-adapter` (8 passed), `make width-python` (29 passed),
+  `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
+  `make nixie`, and `make audit` (no vulnerabilities; one allowed unmaintained
+  warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -806,6 +823,15 @@ development-only addition.
   was not changed in this round, so the one-off is recorded as an unreproduced
   host transient pending diagnostics rather than attributed to a repair; both
   runner paths are green on the final head.
+- Observation: the original-issue reassessment at `0dcc218` found that
+  `SystemRunner::run_observed` rechecked cancellation before spawning but not
+  the absolute deadline, so a delay during command construction could still
+  start a child after expiry. Evidence: the assessment reply
+  `ISSUE25-44-0dcc218-20261224T2045Z`. Impact: the runner now rechecks
+  `clock.now() >= deadline` immediately before spawning, with a gated
+  `PreSpawnGateClock` regression that advances the clock after resolution and
+  proves the marker executable never starts; the non-atomic interval between
+  the check and the OS spawn is documented as the remaining boundary.
 
 ## Decision log
 
@@ -1162,9 +1188,20 @@ development-only addition.
   `tracing-core` as a development dependency only because `tracing` 0.1.44 does
   not publicly export `Current`. The design, migration and users' guides are
   aligned with the verified-cleanup admission rule and the drop wait. The
-  comparison against the base is now 99 non-ExecPlan files, 13,451 net code
-  lines, 173 net configuration lines and 723 net documentation lines, all
+  comparison against the base is now 99 non-ExecPlan files, 13,555 net code
+  lines, 173 net configuration lines and 730 net documentation lines, all
   within the existing ceilings.
+- D39. The original-issue reassessment at `0dcc218` reported a remaining
+  pre-spawn expiry gap. `SystemRunner::run_observed` now rechecks the absolute
+  deadline together with cancellation immediately before spawning, returning a
+  pre-launch batch timeout when it has passed. A gated regression in
+  `width_driver_process_cancel.rs` holds the runner's second clock read after
+  deadline resolution, advances time past a half-second absolute deadline, and
+  asserts the marker executable never starts, the failure is not launched, and
+  it is a batch timeout; removing the recheck makes that test fail. The design,
+  developer and users' guides document that scheduling and the OS spawn are not
+  atomic, so the recheck bounds but does not eliminate the interval between
+  observation and child start.
 
 ## Outcomes & retrospective
 

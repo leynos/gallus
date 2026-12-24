@@ -367,29 +367,32 @@ or lease acquisition is rejected with a `dispatch`-phase timeout before any
 measurement stage launches; a lease acquired just before expiry still gets
 verified survivor cleanup and directory removal without spawning a close child.
 `SystemRunner::run_observed` computes its representable deadline, checks
-cancellation before spawning as well as at launch entry, and rejects a
-zero-budget command before spawning, preserving cancellation precedence over
-timeout. The stdin handoff and child waits are anchored to the original launch
-instant and capped by the same absolute deadline, so spawn or setup delay
-cannot grant a fresh wait budget. The process runner bounds every phase by one
-absolute deadline. A subprocess is waited for until the budget less a reserved
-teardown, and the reap and the post-exit drain are both capped by the same
-deadline, so a `close` that times out returns inside the whole-case budget
-rather than adding its own graces on top. A killed child keeps a small drain
-floor so a timeout is still reported as a timeout. Cleanup after a cancellation
-caps the graceful close at one second (`CANCELLED_CLOSE_GRACE`) while passing
-no cancellation token when the cancellation was already requested; a
-cancellation that arrives while the close is running still stops it promptly. A
-close that reaches that capped deadline is not recorded as a cleanup failure:
-the survivor scan decides whether the tree was terminated, quarantining the
-slot on any owned or unverified survivor. Survivor verification runs even after
-the whole-case deadline, with one fresh bounded allowance of the cleanup budget
-so a delayed cleanup cannot skip the scan; a deadline-truncated initial scan
-retries once under that allowance before failing closed, and a started
-allowance is never renewed. `run_wait.rs` merges cleanup evidence the
-supervisor publishes before telemetry into deadline, polling-expiry and
-interrupt snapshots, retaining the known cleanup failure while reporting any
-unfinished ownership handoff. See
+cancellation and the absolute deadline immediately before spawning as well as
+at launch entry, and rejects a zero-budget command before spawning, preserving
+cancellation precedence over timeout. Scheduling and the OS spawn are not
+atomic, so the pre-spawn check bounds rather than eliminates the interval
+between observation and child start; no child is started once the runner has
+observed the expiry or cancellation. The stdin handoff and child waits are
+anchored to the original launch instant and capped by the same absolute
+deadline, so spawn or setup delay cannot grant a fresh wait budget. The process
+runner bounds every phase by one absolute deadline. A subprocess is waited for
+until the budget less a reserved teardown, and the reap and the post-exit drain
+are both capped by the same deadline, so a `close` that times out returns
+inside the whole-case budget rather than adding its own graces on top. A killed
+child keeps a small drain floor so a timeout is still reported as a timeout.
+Cleanup after a cancellation caps the graceful close at one second
+(`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when the
+cancellation was already requested; a cancellation that arrives while the close
+is running still stops it promptly. A close that reaches that capped deadline
+is not recorded as a cleanup failure: the survivor scan decides whether the
+tree was terminated, quarantining the slot on any owned or unverified survivor.
+Survivor verification runs even after the whole-case deadline, with one fresh
+bounded allowance of the cleanup budget so a delayed cleanup cannot skip the
+scan; a deadline-truncated initial scan retries once under that allowance
+before failing closed, and a started allowance is never renewed. `run_wait.rs`
+merges cleanup evidence the supervisor publishes before telemetry into
+deadline, polling-expiry and interrupt snapshots, retaining the known cleanup
+failure while reporting any unfinished ownership handoff. See
 [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under
