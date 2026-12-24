@@ -138,7 +138,7 @@ encoding and spans, a gated stage-launch regression, and an atomic final ready
 marker for the forwarding readiness wrapper with a gated publication
 regression, plus identity-safe handling of a departed session leader in the
 Python process handles) brings the verified comparison to 93 non-ExecPlan
-files, 12,219 net code lines, 171 net configuration lines and 634 net
+files, 12,219 net code lines, 171 net configuration lines and 635 net
 documentation lines. Under the same owner instruction and direction to action
 all requested review changes, the code ceiling is revised to 12,400 net code
 lines and the documentation ceiling to 680 net lines; the file and
@@ -549,11 +549,13 @@ development-only addition.
   `EINVAL` from `pidfd_open` as a gone process: when a departed session leader
   is still retained as a session or process-group identifier by a surviving
   child, the kernel finds the PID structure without a live thread-group leader
-  and reports `EINVAL` rather than `ESRCH`. Validation passed: `make fmt`,
-  `make check-fmt`, `make lint` (including Python clippy and Whitaker),
-  `make test` (nextest 365 passed, 25 skipped; 7 doctests),
-  `make test TEST_CMD=test` (lib 253 passed and 15 ignored; conformance 112
-  passed and 10 ignored; 7 doctests), `make test-ui`,
+  and reports `EINVAL` rather than `ESRCH`. The v0.2.0 migration guide's
+  interruption example now reads `report` with `getattr` because the attribute
+  is absent when no lease exists, and reads `evidence` as a property.
+  Validation passed: `make fmt`, `make check-fmt`, `make lint` (including
+  Python clippy and Whitaker), `make test` (nextest 365 passed, 25 skipped; 7
+  doctests), `make test TEST_CMD=test` (lib 253 passed and 15 ignored;
+  conformance 112 passed and 10 ignored; 7 doctests), `make test-ui`,
   `make test-workflow-contracts`, `make markdownlint` (28 files, 0 issues),
   `make spelling`, `make test-scripts` (54 passed), Python crate tests (28
   passed, 3 ignored), `ruff check tests/python`, `make width-adapter` (8
@@ -990,10 +992,11 @@ development-only addition.
   test proves marker ordering and interruption. The Python process-handle
   helper also treats `EINVAL` from `pidfd_open` as a departed process when a
   surviving child retains the numeric PID as a session or process-group
-  identifier. The comparison is now 93 non-ExecPlan files, 12,219 net code
-  lines, 171 configuration lines and 634 documentation lines; the code ceiling
-  is revised to 12,400 and the documentation ceiling to 680 under the same
-  owner authorization.
+  identifier, and the v0.2.0 migration guide reads the optional `report` and
+  property-style `evidence` correctly. The comparison is now 93 non-ExecPlan
+  files, 12,219 net code lines, 171 configuration lines and 635 documentation
+  lines; the code ceiling is revised to 12,400 and the documentation ceiling to
+  680 under the same owner authorization.
 
 ## Outcomes & retrospective
 

@@ -51,10 +51,11 @@ with BrowserViewPool(engine="chromium", workers=1) as pool:
     try:
         result = pool.check(scenario=scenario, contract=contract, viewport=viewport)
     except RunCancelled as cancelled:
-        partial = cancelled.report
+        # `report` is absent when the interrupt arrived before a lease.
+        partial = getattr(cancelled, "report", None)
         if partial is not None:
             # Inspect the partial result while the pool scope waits for cleanup.
-            print(partial.status, partial.evidence())
+            print(partial.status, partial.evidence)
         raise
 ```
 
