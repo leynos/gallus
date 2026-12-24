@@ -110,11 +110,18 @@ impl BrowserViewPool {
     /// retained and `RunError` is raised; repeated `close` calls keep
     /// reporting that unverified cleanup without removing the root.
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-        let runs = lock_state(&self.state).close();
+        let runs = lock_state(&self.state).begin_close();
         let clock = Arc::clone(&self.clock);
         // Wait for the supervisors with the GIL released so their cleanup can
         // proceed without deadlocking any Python thread that needs the GIL.
-        let unverified = py.detach(|| wait_for_runs(runs, "close", clock.as_ref()));
+        // The state keeps its run handles until the wait completes, so a
+        // telemetry panic leaves ownership for a retry to finish waiting.
+        let unverified = py.detach(|| {
+            wait_for_runs(&runs, "close", clock.as_ref(), |detail| {
+                lock_state(&self.state).record_unverified_cleanup(detail);
+            })
+        });
+        lock_state(&self.state).complete_close();
         self.finish_close(unverified)
             .map_err(|error| RunError::new_err(format!("cannot remove the scratch root: {error}")))
     }
@@ -191,19 +198,14 @@ impl Drop for BrowserViewPool {
             let recorded = state.unverified_cleanup().map(str::to_owned);
             (runs, recorded)
         };
-        let mut pending = Some(runs);
         let clock = Arc::clone(&self.clock);
+        let mut waited = None;
         let attached = Python::try_attach(|py| {
-            pending
-                .take()
-                .map(|runs| py.detach(|| wait_for_runs(runs, "drop", clock.as_ref())))
+            waited = py.detach(|| wait_for_runs(&runs, "drop", clock.as_ref(), |_| {}));
         });
-        let waited = match attached {
-            Some(result) => result.flatten(),
-            None => pending
-                .take()
-                .and_then(|runs| wait_for_runs(runs, "drop", clock.as_ref())),
-        };
+        if attached.is_none() {
+            waited = wait_for_runs(&runs, "drop", clock.as_ref(), |_| {});
+        }
         if let Some(detail) = waited.or(recorded_unverified) {
             tracing::warn!(
                 operation = "drop",
@@ -276,5 +278,17 @@ struct SuppliedPaths {
 mod tests;
 
 #[cfg(test)]
+#[path = "pool_panic_support.rs"]
+mod panic_support;
+
+#[cfg(test)]
+#[path = "pool_stranger_guard.rs"]
+mod stranger_guard;
+
+#[cfg(test)]
 #[path = "pool_panic_tests.rs"]
 mod panic_tests;
+
+#[cfg(test)]
+#[path = "pool_close_panic_tests.rs"]
+mod close_panic_tests;

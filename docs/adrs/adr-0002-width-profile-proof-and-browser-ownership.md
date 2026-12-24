@@ -218,6 +218,22 @@ identity only after observing it in the daemon Unix-socket wait, so SIGINT
 interrupts a real in-flight wait rather than a blocked stand-in. The original
 decisions remain accepted.
 
+## Amendment (2026-12-24): telemetry panics preserve completion and pool ownership
+
+The supervisor thread's outer panic guard now covers entering the inherited
+caller span, so a tracing subscriber panicking on span entry still publishes a
+terminal `CaseRun` outcome and releases waiters. Python
+`BrowserViewPool::close` keeps its run handles in `PoolState` until the wait
+completes and `wait_for_runs` records the first unverified cleanup detail
+through a callback before emitting warning telemetry. A telemetry panic during
+close therefore leaves pending cleanup owned and retains the unverified failure
+for a later `close()` retry, which reports the failure without removing the
+scratch root. Isolated one-shot panic regressions cover wait telemetry, the
+unverified warning and span entry; the pool test stranger's cleanup opens a
+pidfd with the `rustix` development dependency only while the recorded
+`/proc/<pid>/stat` start time matches and signals that handle instead of a raw
+PID. The original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

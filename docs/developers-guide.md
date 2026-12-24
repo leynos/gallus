@@ -409,14 +409,29 @@ reason and diagnostic surface, including the `cancelled` reason.
 `width_case.rs` and its support module exercise the algebra with an injected
 port, while `src/agent_browser/` is the production adapter that turns process
 output into the same measurements. `run.rs` owns the `CaseRun` supervisor
-handle and snapshot state; `run_wait.rs` owns bounded pending waits and expiry
-outside the state lock; `run_supervisor.rs` owns the supervisor phase order and
-panic guards, releasing the slot and admission (withholding admission after an
+handle and snapshot state; `run_start.rs` owns supervisor-thread spawning,
+including entering the caller's inherited span inside the outer panic guard and
+publishing a terminal outcome when span entry or supervision panics;
+`run_wait.rs` owns bounded pending waits and expiry outside the state lock;
+`run_observer.rs` owns caller-boundary cancellation and pending-expiry
+telemetry; `run_supervisor.rs` owns the supervisor phase order and panic
+guards, releasing the slot and admission (withholding admission after an
 unverified lease-owned panic) before quarantine and outcome telemetry so a
 panicking callback cannot release a possibly live tree, while `RunShared`
 tracks lease ownership and verification for the outer panic handler;
 `execute.rs` owns the staged setup, readiness and probe batches, publishing
-each failure together with its aggregate batch outcome; `process.rs` and
+each failure together with its aggregate batch outcome; `execute_progress.rs`
+owns `BatchProgress`, which keeps an observed non-zero exit as `Failed` and
+claims completion only after probe validation; `commands.rs` owns the fixed
+staged command vocabulary; `lease.rs` owns exclusive lease identities and
+directories; `rows.rs` converts staged rows into typed measurements and
+outcomes; `cleanup.rs` owns one cleanup pass through `CleanupInputs` and
+`CleanupReport`, ordering close, survivor verification and removal while
+retaining the first failure and whether ownership was verified;
+`cleanup_deadline.rs` owns `VerificationAllowance`, which selects one fresh
+bounded survivor-scan allowance and reuses it exactly; `close.rs` owns
+`CloseRequest` and the cancellation-capped graceful close outcome;
+`termination.rs` owns shared process signalling; `process.rs` and
 `process_streams.rs` own child start/handoff and bounded streams;
 `process_wait.rs` polls child waits and stream drains in cancellation-bounded
 slices; `process_outcome.rs` resolves wait and collection outcomes and carries
@@ -431,8 +446,12 @@ retention, delayed removal and quarantine, shared-launch-deadline rejection at
 gated dispatch and lease acquisition (`width_driver_launch_deadline.rs` with
 `ManualClock`, `GatedAdmission`, and `LeaseGateClock` seams in
 `width_driver_deadline_support.rs`), drain-guard unwinding, one-shot telemetry
-panics after unverified cleanup and before lease ownership, and oversized probe
-preparation with injected seams and a stand-in CLI.
+panics after unverified cleanup and before lease ownership, a subscriber panic
+while entering the inherited caller span (`width_driver_span_panic.rs`), and
+oversized probe preparation with injected seams and a stand-in CLI. The unit
+test modules `cleanup_tests.rs`, `execute_tests.rs`, `process_outcome_tests.rs`
+and `width_driver_clock.rs` cover the cleanup allowance, progress aggregation,
+process outcomes and injected-clock waits respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -453,24 +472,37 @@ browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 `scratch.rs` owns scratch-root ownership through the injectable
 `ScratchEnvironment` seam, `paths.rs` resolves executable, Chrome and
 scratch-root paths, consulting the working directory only for relative values,
-`cancellation.rs` owns pending-signal polling and exception mapping,
-`pool_runs.rs` waits for outstanding runs while retaining their cleanup
-outcomes, and `pool_state.rs` records the closed flag, outstanding supervised
-runs, and any unverified cleanup across register pruning and repeated close
-calls so `check()` rejects a closed pool, `close()`/`__exit__` wait for
-verified cleanup before removing an owned scratch root or raise `RunError` and
-retain the root when cleanup is unverified, and `Drop` drains outstanding runs
-and logs unverified cleanup while leaving the root in place. `pool.rs` captures
-the caller start before dispatch and registration; `pool_panic_tests.rs` runs
-an isolated one-shot telemetry panic scenario proving that `close()` retains
-the scratch root, reports the original unverified cleanup failure, and leaves
-process-wide admission withheld; `check()` starts the core `CaseRun`
-supervisor, requests cancellation on a signal and returns `RunCancelled` with
-the latest partial report when evidence exists and without one before lease
-evidence; a non-`KeyboardInterrupt` signal-handler exception keeps its own type
-and message, with the partial report attached when available. On deadline
-expiry, the Python wait loop calls `expire_wait_result` with its measured
-elapsed time. Cancellation returns without joining the supervisor; `close()`,
+`cancellation.rs` owns pending-signal polling and exception mapping, `clock.rs`
+owns the injected `Clock`, `SystemClock` and `SharedClock`, `pool_runs.rs`
+waits for outstanding runs while retaining their cleanup outcomes and records
+the first unverified cleanup detail through a callback before emitting warning
+telemetry, and `pool_state.rs` records the closed flag, outstanding supervised
+runs and any unverified cleanup across register pruning and repeated close
+calls, retaining run handles through `begin_close()` until `complete_close()`
+clears them after the wait returns, so an unwind in close telemetry leaves
+ownership for a retry; `check()` rejects a closed pool, `close()`/`__exit__`
+wait for verified cleanup before removing an owned scratch root or raise
+`RunError` and retain the root when cleanup is unverified, and `Drop` drains
+outstanding runs and logs unverified cleanup while leaving the root in place.
+`pool.rs` captures the caller start before dispatch and registration;
+`pool_panic_support.rs` and `pool_stranger_guard.rs` share the isolated
+stand-in, subscriber and verified-pidfd stranger cleanup used by
+`pool_panic_tests.rs` and `pool_close_panic_tests.rs`. The stranger cleanup
+opens a pidfd through the `rustix` development dependency only while the
+recorded `/proc/<pid>/stat` start time still matches and signals that handle
+rather than a raw PID. `pool_panic_tests.rs` runs an isolated one-shot
+telemetry panic scenario proving that `close()` retains the scratch root,
+reports the original unverified cleanup failure, and leaves process-wide
+admission withheld; `pool_close_panic_tests.rs` covers one-shot panics in wait
+telemetry and the unverified-cleanup warning, retrying `close()` to confirm
+pending cleanup and the retained unverified result; `pool_tests.rs` covers path
+resolution and close gating. `check()` starts the core `CaseRun` supervisor,
+requests cancellation on a signal and returns `RunCancelled` with the latest
+partial report when evidence exists and without one before lease evidence; a
+non-`KeyboardInterrupt` signal-handler exception keeps its own type and
+message, with the partial report attached when available. On deadline expiry,
+the Python wait loop calls `CaseRun::expire_wait` with its measured elapsed
+time. Cancellation returns without joining the supervisor; `close()`,
 `__exit__`, and a destructor attached to Python wait with the GIL released,
 while a Rust-only drop with no attached interpreter still waits directly. The
 `pyo3` dependency omits the deprecated `extension-module` Cargo feature:

@@ -38,6 +38,9 @@ documentation set.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.
+- [Migration guide: v0.1.0 to v0.2.0](v0-2-0-migration-guide.md) explains how
+  to handle prompt cancellation, close-time cleanup verification, and admission
+  withholding.
 - [Developer guide](developers-guide.md) explains the local workflow and
   implementation tooling for contributors.
 - [Repository layout](repository-layout.md) explains the generated project's

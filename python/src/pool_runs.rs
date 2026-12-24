@@ -10,11 +10,14 @@ use gallus_core::agent_browser::CaseRun;
 use crate::clock::Clock;
 
 /// Waits for every outstanding case supervisor, logging its bounded count and
-/// elapsed wait. Returns the first unverified cleanup failure detail, if any.
+/// elapsed wait. Records each first unverified cleanup detail through
+/// `record_unverified` before emitting warning telemetry, and returns that
+/// detail so the caller can report it after the wait.
 pub(crate) fn wait_for_runs(
-    runs: Vec<CaseRun>,
+    runs: &[CaseRun],
     operation: &'static str,
     clock: &dyn Clock,
+    mut record_unverified: impl FnMut(String),
 ) -> Option<String> {
     let outstanding = runs.len();
     let started = clock.now();
@@ -31,14 +34,17 @@ pub(crate) fn wait_for_runs(
                 || "browser cleanup was not verified".to_owned(),
                 |failure| failure.to_string(),
             );
+            // Retain the failure before emitting telemetry so a panicking
+            // subscriber cannot discard the unverified cleanup record.
+            if unverified.is_none() {
+                record_unverified(detail.clone());
+                unverified = Some(detail.clone());
+            }
             tracing::warn!(
                 operation,
                 cleanup = %detail,
                 "browser case cleanup was not verified"
             );
-            if unverified.is_none() {
-                unverified = Some(detail);
-            }
         }
     }
     let elapsed_ms = u64::try_from(clock.now().saturating_duration_since(started).as_millis())

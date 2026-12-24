@@ -57,16 +57,20 @@ pub(super) fn start(
     let spawned = thread::Builder::new()
         .name("gallus-width-case".to_owned())
         .spawn(move || {
-            let _span = caller_span.enter();
             // Measurement panics are handled inside `supervise` so the
-            // lease is still cleaned up; this outer guard only keeps a
-            // terminal outcome for an unexpected panic elsewhere.
-            let (outcome, is_ownership_verified) = catch_unwind(AssertUnwindSafe(|| {
+            // lease is still cleaned up; this outer guard covers entering
+            // the inherited span and everything before outcome publication,
+            // so a subscriber panic cannot leave `wait_completed` blocked.
+            let supervised = catch_unwind(AssertUnwindSafe(|| {
+                let _span = caller_span.enter();
                 supervisor::supervise(&adapter, &supervisor_run)
-            }))
-            .unwrap_or_else(|payload| {
-                supervisor_panic_outcome(&adapter, &supervisor_run, payload.as_ref())
-            });
+            }));
+            let (outcome, is_ownership_verified) = match supervised {
+                Ok(result) => result,
+                Err(payload) => {
+                    supervisor_panic_outcome(&adapter, &supervisor_run, payload.as_ref())
+                }
+            };
             supervisor_run.finish(outcome, is_ownership_verified);
             drop(registration);
         });

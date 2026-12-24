@@ -81,12 +81,22 @@ impl<R: TrackedRun> PoolState<R> {
         }
     }
 
-    /// Marks the pool closed and returns the runs that must still be drained.
-    pub(crate) fn close(&mut self) -> Vec<R> {
+    /// Marks the pool closed and returns the outstanding runs to wait for.
+    ///
+    /// The state keeps its handles until [`Self::complete_close`] runs so an
+    /// unwind in the close telemetry or wait path cannot lose ownership of a
+    /// pending supervisor. A retry therefore sees the same unfinished runs.
+    pub(crate) fn begin_close(&mut self) -> Vec<R> {
         self.is_closed = true;
         self.absorb_finished();
-        std::mem::take(&mut self.runs)
+        self.runs.clone()
     }
+
+    /// Releases the retained run handles after a close wait has completed.
+    ///
+    /// Any unverified cleanup discovered by the wait is recorded separately;
+    /// this clears only the handles whose supervisors are no longer pending.
+    pub(crate) fn complete_close(&mut self) { self.runs.clear(); }
 
     /// Returns the outstanding runs without changing the closed flag, for drop.
     pub(crate) fn drain(&mut self) -> Vec<R> {
@@ -184,15 +194,20 @@ mod tests {
     #[test]
     fn closing_returns_an_unfinished_run_and_marks_the_pool_closed() {
         let mut state = PoolState::default();
-        let run = FakeRun::new(7, false);
-        state.register(run);
+        state.register(FakeRun::new(7, false));
         assert!(!state.is_closed(), "a fresh pool must be open");
-        let runs = state.close();
         assert_eq!(
-            ids(&runs),
+            ids(&state.begin_close()),
             vec![7],
-            "close must return the outstanding unfinished run"
+            "close must return the run"
         );
+        assert_eq!(
+            ids(&state.begin_close()),
+            vec![7],
+            "begin_close must retain pending handles until completion"
+        );
+        state.complete_close();
+        assert!(state.begin_close().is_empty(), "completion must clear runs");
         assert!(state.is_closed(), "closing must reject later checks");
     }
 
@@ -204,12 +219,13 @@ mod tests {
         let unfinished = FakeRun::new(2, false);
         state.register(finished);
         state.register(unfinished);
-        let runs = state.close();
+        let runs = state.begin_close();
         assert_eq!(
             ids(&runs),
             vec![2],
             "register must prune finished runs before adding the new run"
         );
+        state.complete_close();
     }
 
     #[test]
@@ -225,14 +241,15 @@ mod tests {
             Some("unverified-2"),
             "pruning a finished run must retain its unverified cleanup record"
         );
-        let first = state.close();
+        let first = state.begin_close();
         assert_eq!(
             ids(&first),
             vec![1],
             "close must still return the unfinished run"
         );
+        state.complete_close();
         assert!(
-            state.close().is_empty(),
+            state.begin_close().is_empty(),
             "a repeated close must have no remaining runs"
         );
         assert_eq!(
@@ -250,9 +267,10 @@ mod tests {
         finished.mark_unverified();
         state.register(finished);
         assert!(
-            state.close().is_empty(),
+            state.begin_close().is_empty(),
             "a finished run must be absorbed by close"
         );
+        state.complete_close();
         assert_eq!(
             state.unverified_cleanup(),
             Some("unverified-4"),
@@ -345,8 +363,10 @@ mod tests {
                     }
                     Operation::Close => {
                         absorb_expected(&mut expected, &mut recorded_unverified);
-                        let returned = state.close();
+                        let returned = state.begin_close();
                         prop_assert_eq!(ids(&returned), ids(&expected));
+                        prop_assert_eq!(ids(&state.begin_close()), ids(&expected));
+                        state.complete_close();
                         expected.clear();
                         is_closed = true;
                         prop_assert!(state.is_closed());

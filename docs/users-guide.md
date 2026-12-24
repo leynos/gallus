@@ -3,7 +3,9 @@
 Gallus checks responsive layout contracts against a real Chromium page from
 Python. This version delivers the first width slice of roadmap task 1.1.2: one
 Galen-compatible width contract, one scenario, one viewport, and one actionable
-result.
+result. Callers upgrading from v0.1.0 should read the
+[migration guide](v0-2-0-migration-guide.md) for the prompt-cancellation and
+cleanup-verification changes.
 
 ## Supported subset
 

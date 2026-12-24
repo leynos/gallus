@@ -65,6 +65,8 @@ mod process_cancel_tests;
 mod process_tests;
 #[path = "width_driver_snapshot.rs"]
 mod snapshot_tests;
+#[path = "width_driver_span_panic.rs"]
+mod span_panic;
 #[path = "width_driver_support.rs"]
 mod support;
 #[path = "width_driver_table.rs"]

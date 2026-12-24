@@ -123,6 +123,16 @@ Under the same owner instruction and direction to action all requested review
 changes, the file ceiling is revised to 95 files and the code ceiling to 11,500
 net code lines; configuration remains within 200 and documentation within 450.
 
+The sixteenth repair round (unwind-safe pool close telemetry, span-entry panic
+completion, identity-safe pidfd cleanup in the pool regression, shared panic
+fixtures and the v0.2.0 migration guide) brings the verified comparison to 92
+non-ExecPlan files, 11,853 net code lines, 171 net configuration lines and 604
+net documentation lines. Under the same owner instruction and direction to
+action all requested review changes, the code ceiling is revised to 12,000 net
+code lines and the documentation ceiling to 650 net lines; the file and
+configuration ceilings remain 95 and 200, and the file count remains within the
+ceiling.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -132,6 +142,15 @@ crate's existing development dependency and is not linked into the extension;
 no runtime dependency was added. The owner's implementation instruction of
 2026-12-22 and direction to action all requested review changes authorized this
 single development-only addition, consistent with the budget escalation above.
+
+On 2026-12-24 the review-required identity-safe process cleanup for the pool
+panic regression added `rustix` `1.1.6` with the `process` feature to
+`[dev-dependencies]` in `python/Cargo.toml`. `rustix` is already present at the
+same version transitively through `cap-std`, so no new crate or runtime
+dependency enters the graph; the direct development entry exposes the safe
+`pidfd_open` and `pidfd_send_signal` APIs to the test guard. The same owner
+instruction and direction to action all requested review changes authorize this
+development-only addition.
 
 ## Risks
 
@@ -476,6 +495,33 @@ single development-only addition, consistent with the budget escalation above.
   `make width-adapter` (8 passed), `make width-python` (27 passed),
   `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
   and `make audit` (no vulnerabilities; one allowed unmaintained warning).
+- [x] (2026-12-24 01:09Z) Sixteenth repair round, addressing the hosted
+  ExecPlan assessment at `96aa3b3` and refreshing documentation. `PoolState`
+  keeps run handles through `begin_close()` until `complete_close()`, and
+  `wait_for_runs` records the first unverified cleanup detail through a
+  callback before emitting warning telemetry, so a telemetry panic leaves
+  pending cleanup owned and the unverified failure retained for a retry
+  `close()` without scratch-root removal. The supervisor's outer panic guard
+  now covers inherited span entry, with an isolated one-shot subscriber panic
+  regression (`width_driver_span_panic.rs`). The pool panic tests share
+  isolated fixtures in `pool_panic_support.rs`, and `pool_stranger_guard.rs`
+  opens a pidfd through the existing transitive `rustix` crate and verifies the
+  recorded `/proc/<pid>/stat` start time before signalling that handle. New
+  isolated close tests cover wait telemetry and unverified-warning panics.
+  Documentation corrects `CaseRun::expire_wait`, records module and type
+  ownership, and adds the v0.2.0 migration guide. The comparison is 92
+  non-ExecPlan files, 11,853 net code lines, 171 configuration lines and 604
+  documentation lines; the code ceiling is revised to 12,000 and the
+  documentation ceiling to 650. Validation passed: `make fmt`, `make check-fmt`,
+  `make lint`, `make test` (nextest 364 passed, 25 skipped; 7 doctests),
+  `make test TEST_CMD=test` (lib 252 passed and 15 ignored; conformance 112
+  passed and 10 ignored; 7 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make markdownlint` (28 files, 0 issues),
+  `make spelling`, `make test-scripts` (54 passed), Python crate tests (28
+  passed, 3 ignored), `ruff check tests/python`, `make width-adapter` (8
+  passed), `make width-python` (27 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -875,6 +921,24 @@ single development-only addition, consistent with the budget escalation above.
   `RunCancelled`, the same-session partial report, no survivor and a passing
   follow-up. This replaces the stand-in-only acceptance evidence without
   changing the Rust cancellation path.
+- D35. The sixteenth repair round addresses the three ExecPlan assessment
+  findings and refreshes the documentation. `PoolState::begin_close` retains
+  run handles until `complete_close`, and `wait_for_runs` records the first
+  unverified cleanup detail through a callback before emitting warning
+  telemetry; a telemetry panic therefore leaves pending cleanup and the
+  unverified failure available to a retry `close()` without removing the
+  scratch root. The supervisor's outer panic guard now covers entering the
+  inherited caller span, so a subscriber panic there still publishes a terminal
+  outcome. The pool panic test stranger is cleaned through a pidfd opened via
+  the existing transitive `rustix` crate and verified against the recorded
+  `/proc/<pid>/stat` start time before signalling that handle; shared fixtures
+  moved to `pool_panic_support.rs` and `pool_stranger_guard.rs`. The developer
+  guide corrects `CaseRun::expire_wait` and records ownership for the new
+  modules and types; a v0.2.0 migration guide documents prompt cancellation,
+  close-time cleanup verification and admission withholding. The comparison is
+  now 92 non-ExecPlan files, 11,853 net code lines, 171 configuration lines and
+  604 documentation lines; the code ceiling is revised to 12,000 and the
+  documentation ceiling to 650 under the same owner authorization.
 
 ## Outcomes & retrospective
 
@@ -905,8 +969,11 @@ Entry points and owners (baseline `d2a82db`):
   down, `run.rs` owns `CaseRun` state, cancellation control and the supervisor
   thread, `run_wait.rs` owns read-only wait and expiry observations,
   `run_observer.rs` owns caller-boundary cancellation and pending-expiry
-  telemetry, `drain.rs` owns the per-adapter `Outstanding` count for `drain`
-  and updates the aggregate gauge on the same registration lifecycle, and
+  telemetry, `run_start.rs` owns supervisor-thread spawning and the inherited
+  span-entry completion guard, `cleanup_deadline.rs` owns
+  `VerificationAllowance`, `execute_progress.rs` owns `BatchProgress`,
+  `drain.rs` owns the per-adapter `Outstanding` count for `drain` and updates
+  the aggregate gauge on the same registration lifecycle, and
   `run_supervisor.rs` owns the supervisor's phase order and panic guards.
 - `tests/python/test_width_isolation.py`, `tests/python/test_width_signals.py`
   and `tests/python/interrupt_support.py` exercise the interrupted Python child;
@@ -916,7 +983,13 @@ Entry points and owners (baseline `d2a82db`):
   operation sequences over supervisor admission and slot state,
   `width_driver_metrics.rs` and `width_driver_gauge.rs` run isolated child
   scenarios for metrics and gauge recorder behaviour, and
-  `width_driver_cancel_ownership.rs` keeps the named regression scenarios.
+  `width_driver_cancel_ownership.rs` keeps the named regression scenarios;
+  `width_driver_span_panic.rs` proves a subscriber panic on inherited span
+  entry still completes the run. In the Python crate,
+  `python/src/pool_panic_support.rs` and `python/src/pool_stranger_guard.rs`
+  hold the shared isolated panic fixtures and verified-pidfd stranger cleanup,
+  while `python/src/pool_close_panic_tests.rs` retries `close()` after wait
+  telemetry and unverified-warning panics.
 - Host tools now provisioned under ignored `target/`: Chrome for Testing
   `159.0.8154.6` and agent-browser `0.45.0`; `make width-tools` and
   `make width-agent-browser` provision them. The Python lane builds a local
@@ -995,6 +1068,11 @@ finishes.
 - `INV-PYTHON-HANDOFF`: `BrowserViewPool.close`/context exit waits for
   outstanding runs with the GIL released before removing an owned scratch root;
   `Drop` waits for outstanding runs; a closed pool rejects further checks.
+- `INV-TELEMETRY-UNWIND`: a tracing subscriber panic while entering the
+  inherited caller span still publishes a terminal `CaseRun` outcome. A close
+  telemetry panic retains the run handles in pool state and any first
+  unverified cleanup detail, so a retry `close()` awaits pending cleanup and
+  reports the unverified failure without removing the scratch root.
 
 ### Axioms
 
@@ -1061,12 +1139,14 @@ finishes.
   readiness failure has session evidence and `cancelled`/failure reason but no
   measured width; snapshot after probe has validated measurement. Non-vacuity:
   malformed partial JSON yields protocol failure not measurement.
-- Obligation: `INV-ADMISSION-OWNED` and `INV-PYTHON-HANDOFF`.
-  Method: deterministic gate tests with injected `DirectoryOps`/runner and a
-  short-budget companion plus live default-budget delayed removal; property
-  test over `PoolState` operation sequences; Python lifecycle subprocess tests.
-  Artefacts: `width_driver_*` tests, `width_driver_panic_telemetry.rs`,
-  `python/src/pool_panic_tests.rs`, `python/src/pool_state.rs`,
+- Obligation: `INV-ADMISSION-OWNED`, `INV-PYTHON-HANDOFF` and
+  `INV-TELEMETRY-UNWIND`. Method: deterministic gate tests with injected
+  `DirectoryOps`/runner and a short-budget companion plus live default-budget
+  delayed removal; property test over `PoolState` operation sequences; Python
+  lifecycle subprocess tests. Artefacts: `width_driver_*` tests,
+  `width_driver_panic_telemetry.rs`, `width_driver_span_panic.rs`,
+  `python/src/pool_panic_tests.rs`, `python/src/pool_close_panic_tests.rs`,
+  `python/src/pool_stranger_guard.rs`, `python/src/pool_state.rs`,
   `tests/python/test_width_isolation.py`, and
   `tests/python/test_width_lifecycle.py`. Evidence: result returns within 30 s
   while delayed removal is gated; admission remains unavailable; release gate
@@ -1076,11 +1156,14 @@ finishes.
   an outstanding supervisor; one-shot telemetry panics after unverified cleanup
   preserve the cleanup record, withhold admission, and retain the pool's
   scratch root, while a pre-lease panic releases admission without an
-  unverified cleanup record. Non-vacuity: gate asserts the removal started and
-  is blocked at the deadline; admission probe during hold is rejected;
-  lifecycle tests assert ordering against the wrapper's recorded close end and
-  surviving-process scan; panic tests assert the injected panic fired before
-  checking admission and cleanup ownership.
+  unverified cleanup record; a span-entry subscriber panic completes the run,
+  and one-shot close telemetry panics retain pending cleanup and the unverified
+  result across a retry without root removal. Non-vacuity: gate asserts the
+  removal started and is blocked at the deadline; admission probe during hold
+  is rejected; lifecycle tests assert ordering against the wrapper's recorded
+  close end and surviving-process scan; panic tests assert the injected panic
+  fired before checking admission and cleanup ownership, and the close-panic
+  scenarios hold a gated stand-in open until after the first close unwinds.
 - Formal verification decision: no new proof kernel or model checker is
   justified; the properties are concurrent/process lifecycle invariants
   discharged by deterministic integration tests and live lanes, not arithmetic

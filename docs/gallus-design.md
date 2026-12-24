@@ -807,9 +807,11 @@ failure ownership-verified and releases admission. An unexpected supervisor
 panic fails closed the same way: a lease-owning panic keeps admission withheld
 and the slot quarantined, preserves the pending cleanup record for pool
 closure, and releases admission before telemetry runs; a panic before lease
-ownership releases admission without an unverified cleanup record. Recursive
-directory removal and synchronous termination commands remain the accepted
-non-interruptible residual in
+ownership releases admission without an unverified cleanup record. The outer
+supervisor guard also covers entering the inherited caller span, so a tracing
+subscriber panicking on span entry still publishes a terminal outcome and
+releases waiters. Recursive directory removal and synchronous termination
+commands remain the accepted non-interruptible residual in
 [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.
@@ -1233,9 +1235,13 @@ capabilities remain proposals.
   returns without joining the supervisor; `close()` and `__exit__` wait for
   outstanding supervisors with the GIL released before removing an owned
   scratch root, retaining the root and raising `RunError` while any cleanup is
-  unverified, including on repeated close calls; `Drop` drains outstanding runs
-  and logs unverified cleanup while leaving the root in place, and a closed
-  pool rejects further checks. The core library does not depend on PyO3.
+  unverified, including on repeated close calls. Close keeps its run handles in
+  pool state until the wait returns and records a first unverified cleanup
+  before emitting warning telemetry, so a telemetry panic leaves pending
+  cleanup owned and the failure retained for a later close retry without
+  removing the root; `Drop` drains outstanding runs and logs unverified cleanup
+  while leaving the root in place, and a closed pool rejects further checks.
+  The core library does not depend on PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,
