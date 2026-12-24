@@ -228,8 +228,11 @@ impl CaseRun {
     /// Reports whether the supervisor finished with cleanup ownership
     /// unverified.
     ///
-    /// Returns `false` while unfinished and when a cleanup failure was
-    /// accompanied by a clean survivor rescan that verified ownership.
+    /// # Returns
+    ///
+    /// `false` while unfinished and when a cleanup failure was accompanied by
+    /// a clean survivor rescan that verified ownership; `true` after a
+    /// finished run whose cleanup ownership remains unverified.
     #[must_use]
     pub fn has_unverified_cleanup(&self) -> bool { lock_state(&self.shared).has_unverified_cleanup }
 

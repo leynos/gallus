@@ -166,19 +166,19 @@ leaving the `with` block) waits for that verified cleanup before removing an
 owned scratch root. If an outstanding case's cleanup cannot be verified,
 `close()` retains the scratch root and raises `RunError`; repeated `close()`
 calls keep reporting the unverified cleanup without removing the root. Dropping
-a pool with an outstanding run waits for the supervisor's cleanup but does not
-remove an owned scratch root; close the pool or leave its scope for root
-removal. A closed pool rejects further `check()` calls with `RunError`. A
-follow-up case is admitted only after verified-clean completion; failed
-verification quarantines the adapter and rejects further checks, and withholds
-process-wide browser admission so other pools in the same process report a busy
-rejection until the process ends. A close, removal, or termination failure
-whose survivor rescan is clean remains ownership-verified: the owning adapter
-still reports quarantine, but another pool is not blocked by the process-wide
-gate. An unexpected internal panic after a case acquires a lease follows the
-same fail-closed rule: the adapter is quarantined, process-wide admission stays
-withheld, and `close()` retains the scratch root and reports the cleanup
-failure rather than removing it.
+a pool with an outstanding run waits for the supervisor's cleanup even when
+telemetry panics during the drain, but does not remove an owned scratch root;
+close the pool or leave its scope for root removal. A closed pool rejects
+further `check()` calls with `RunError`. A follow-up case is admitted only
+after verified-clean completion; failed verification quarantines the adapter
+and rejects further checks, and withholds process-wide browser admission so
+other pools in the same process report a busy rejection until the process ends.
+A close, removal, or termination failure whose survivor rescan is clean remains
+ownership-verified: the owning adapter still reports quarantine, but another
+pool is not blocked by the process-wide gate. An unexpected internal panic
+after a case acquires a lease follows the same fail-closed rule: the adapter is
+quarantined, process-wide admission stays withheld, and `close()` retains the
+scratch root and reports the cleanup failure rather than removing it.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result; the budget starts before dispatch

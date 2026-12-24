@@ -464,11 +464,13 @@ wait-deadline regressions), survivor-scan retry after deadline truncation
 (`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
 (`width_driver_handoff_snapshot.rs`), drain-guard unwinding, one-shot telemetry
 panics after unverified cleanup and before lease ownership, a subscriber panic
-while entering the inherited caller span (`width_driver_span_panic.rs`), and
-oversized probe preparation with injected seams and a stand-in CLI. The unit
-test modules `cleanup_tests.rs`, `execute_tests.rs`, `process_outcome_tests.rs`
-and `width_driver_clock.rs` cover the cleanup allowance, progress aggregation,
-process outcomes and injected-clock waits respectively.
+while entering the inherited caller span (`width_driver_span_panic.rs`, whose
+subscriber reports the entered caller span from `current_span` and panics only
+for that span ID), and oversized probe preparation with injected seams and a
+stand-in CLI. The unit test modules `cleanup_tests.rs`, `execute_tests.rs`,
+`process_outcome_tests.rs` and `width_driver_clock.rs` cover the cleanup
+allowance, progress aggregation, process outcomes and injected-clock waits
+respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -493,26 +495,31 @@ scratch-root paths, consulting the working directory only for relative values,
 owns the injected `Clock`, `SystemClock` and `SharedClock`, `pool_runs.rs`
 waits for outstanding runs while retaining their cleanup outcomes and records
 the first unverified cleanup detail through a callback before emitting warning
-telemetry, and `pool_state.rs` records the closed flag, outstanding supervised
-runs and any unverified cleanup across register pruning and repeated close
-calls, retaining run handles through `begin_close()` until `complete_close()`
-clears them after the wait returns, so an unwind in close telemetry leaves
-ownership for a retry; `check()` rejects a closed pool, `close()`/`__exit__`
-wait for verified cleanup before removing an owned scratch root or raise
-`RunError` and retain the root when cleanup is unverified, and `Drop` drains
-outstanding runs and logs unverified cleanup while leaving the root in place.
-`pool.rs` captures the caller start before dispatch and registration;
-`pool_panic_support.rs` and `pool_stranger_guard.rs` share the isolated
-stand-in, subscriber and verified-pidfd stranger cleanup used by
-`pool_panic_tests.rs` and `pool_close_panic_tests.rs`. The stranger cleanup
-opens a pidfd through the `rustix` development dependency only while the
-recorded `/proc/<pid>/stat` start time still matches and signals that handle
-rather than a raw PID. `pool_panic_tests.rs` runs an isolated one-shot
-telemetry panic scenario proving that `close()` retains the scratch root,
-reports the original unverified cleanup failure, and leaves process-wide
-admission withheld; `pool_close_panic_tests.rs` covers one-shot panics in wait
-telemetry and the unverified-cleanup warning, retrying `close()` to confirm
-pending cleanup and the retained unverified result; `pool_tests.rs` covers path
+telemetry; a close propagates telemetry panics after retaining its state for a
+retry, while a drop captures the first telemetry panic until every drained
+supervisor has been awaited before resuming it. `pool_state.rs` records the
+closed flag, outstanding supervised runs and any unverified cleanup across
+register pruning and repeated close calls, retaining run handles through
+`begin_close()` until `complete_close()` clears them after the wait returns, so
+an unwind in close telemetry leaves ownership for a retry; `check()` rejects a
+closed pool, `close()`/`__exit__` wait for verified cleanup before removing an
+owned scratch root or raise `RunError` and retain the root when cleanup is
+unverified, and `Drop` drains outstanding runs and logs unverified cleanup
+while leaving the root in place. `pool.rs` captures the caller start before
+dispatch and registration; `pool_panic_support.rs` and `pool_stranger_guard.rs`
+share the isolated stand-in, subscriber and verified-pidfd stranger cleanup
+used by `pool_panic_tests.rs`, `pool_close_panic_tests.rs` and
+`pool_drop_panic_tests.rs`. The stranger cleanup opens a pidfd through the
+`rustix` development dependency only while the recorded `/proc/<pid>/stat`
+start time still matches and signals that handle rather than a raw PID.
+`pool_panic_tests.rs` runs an isolated one-shot telemetry panic scenario
+proving that `close()` retains the scratch root, reports the original
+unverified cleanup failure, and leaves process-wide admission withheld;
+`pool_close_panic_tests.rs` covers one-shot panics in wait telemetry and the
+unverified-cleanup warning, gating cleanup until the retry wait is reached and
+retrying `close()` to confirm pending cleanup and the retained unverified
+result; `pool_drop_panic_tests.rs` proves a drop telemetry panic still waits
+for every drained supervisor before propagating; `pool_tests.rs` covers path
 resolution and close gating. `check()` starts the core `CaseRun` supervisor,
 requests cancellation on a signal and returns `RunCancelled` with the latest
 partial report when evidence exists and without one before lease evidence; a

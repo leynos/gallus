@@ -85,9 +85,7 @@ fn a_stepping_clock_expires_the_caller_wait_without_sleeping() {
     let supervisor_was_running = !run.is_finished();
 
     run.cancel();
-    release
-        .send(())
-        .expect("the readiness gate should release after the wait");
+    let _ = release.send(()).ok();
     let finished = run.wait_completed_result();
 
     let pending = observed.into_outcome();

@@ -811,14 +811,15 @@ without an expiry event. A cleanup that fails verification withholds
 process-wide browser admission, so a fresh adapter cannot overlap a possibly
 live tree; a clean survivor rescan makes a close, removal, or termination
 failure ownership-verified and releases admission. An unexpected supervisor
-panic fails closed the same way: a lease-owning panic keeps admission withheld
-and the slot quarantined, preserves the pending cleanup record for pool
-closure, and releases admission before telemetry runs; a panic before lease
-ownership releases admission without an unverified cleanup record. The outer
-supervisor guard also covers entering the inherited caller span, so a tracing
-subscriber panicking on span entry still publishes a terminal outcome and
-releases waiters. Recursive directory removal and synchronous termination
-commands remain the accepted non-interruptible residual in
+panic fails closed the same way: a lease-owning panic keeps the slot
+quarantined, preserves the pending cleanup record for pool closure, and
+releases the slot and admission before telemetry runs, withholding admission
+when ownership is unverified; a panic before lease ownership releases admission
+without an unverified cleanup record. The outer supervisor guard also covers
+entering the inherited caller span, so a tracing subscriber panicking on span
+entry still publishes a terminal outcome and releases waiters. Recursive
+directory removal and synchronous termination commands remain the accepted
+non-interruptible residual in
 [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.

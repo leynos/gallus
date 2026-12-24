@@ -22,7 +22,7 @@ use crate::{
     cancellation::{CheckOutcome, CheckRequest, interrupted, wait_for_case},
     clock::{SharedClock, SystemClock},
     paths::{resolve_pool_paths, which_agent_browser},
-    pool_runs::wait_for_runs,
+    pool_runs::{wait_for_dropped_runs, wait_for_runs},
     pool_state::PoolState,
     scratch::{ScratchEnvironment, ScratchRoot, SystemEnvironment},
 };
@@ -201,10 +201,10 @@ impl Drop for BrowserViewPool {
         let clock = Arc::clone(&self.clock);
         let mut waited = None;
         let attached = Python::try_attach(|py| {
-            waited = py.detach(|| wait_for_runs(&runs, "drop", clock.as_ref(), |_| {}));
+            waited = py.detach(|| wait_for_dropped_runs(&runs, "drop", clock.as_ref()));
         });
         if attached.is_none() {
-            waited = wait_for_runs(&runs, "drop", clock.as_ref(), |_| {});
+            waited = wait_for_dropped_runs(&runs, "drop", clock.as_ref());
         }
         if let Some(detail) = waited.or(recorded_unverified) {
             tracing::warn!(
@@ -292,3 +292,7 @@ mod panic_tests;
 #[cfg(test)]
 #[path = "pool_close_panic_tests.rs"]
 mod close_panic_tests;
+
+#[cfg(test)]
+#[path = "pool_drop_panic_tests.rs"]
+mod drop_panic_tests;

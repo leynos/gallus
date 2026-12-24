@@ -549,6 +549,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-core",
  "tracing-test",
  "wait-timeout",
 ]

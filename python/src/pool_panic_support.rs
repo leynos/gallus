@@ -12,6 +12,7 @@ use std::{
         Arc,
         Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
     },
     time::Duration,
 };
@@ -137,6 +138,7 @@ pub(crate) struct PanicOnceSubscriber {
     panicked: Arc<AtomicBool>,
     target: &'static str,
     release: Option<PathBuf>,
+    wait_signal: Mutex<Option<mpsc::Sender<()>>>,
     next_span: AtomicU64,
 }
 
@@ -151,7 +153,32 @@ impl PanicOnceSubscriber {
             panicked,
             target,
             release,
+            wait_signal: Mutex::new(None),
             next_span: AtomicU64::new(1),
+        }
+    }
+
+    /// Signals once when a wait-for-runs event is observed after the one-shot
+    /// panic has already fired, so a test can release gated cleanup only after
+    /// the retry reaches its pending wait.
+    pub(crate) fn with_wait_signal(self, sender: mpsc::Sender<()>) -> Self {
+        if let Ok(mut slot) = self.wait_signal.lock() {
+            *slot = Some(sender);
+        }
+        self
+    }
+
+    fn signal_retry_wait(&self, is_wait_event: bool) {
+        if !is_wait_event || !self.panicked.load(Ordering::SeqCst) {
+            return;
+        }
+        let sender = self
+            .wait_signal
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(sender) = sender {
+            let _ = sender.send(()).ok();
         }
     }
 }
@@ -170,13 +197,15 @@ impl Subscriber for PanicOnceSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut visitor = MessageVisitor::default();
         event.record(&mut visitor);
+        let is_wait_event = visitor
+            .message
+            .contains("waiting for outstanding browser cases");
         if let Some(handoff) = &self.release
-            && visitor
-                .message
-                .contains("waiting for outstanding browser cases")
+            && is_wait_event
         {
             write_release_close(handoff);
         }
+        self.signal_retry_wait(is_wait_event);
         if visitor.message.contains(self.target) && !self.panicked.swap(true, Ordering::SeqCst) {
             panic!("injected telemetry panic");
         }

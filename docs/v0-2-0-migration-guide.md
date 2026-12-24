@@ -5,9 +5,9 @@
 Callers of `BrowserViewPool.check()` and `BrowserViewPool.close()` should read
 this guide. The Python width check now cancels an in-flight native case
 promptly, returns a partial report on interruption, and verifies browser
-cleanup before releasing the pool's owned scratch root. A failed cleanup keeps
-process-wide browser admission withheld and prevents another pool from starting
-a new case until the process ends.
+cleanup before releasing the pool's owned scratch root. Cleanup that cannot be
+verified keeps process-wide browser admission withheld and prevents another
+pool from starting a new case until the process ends.
 
 ## Impact at a glance
 
@@ -69,9 +69,9 @@ available.
 `close()` and leaving the `with` block now wait for every outstanding native
 supervisor to finish its verified cleanup before removing an owned scratch
 root. When cleanup cannot be verified, they raise `RunError`, keep the scratch
-root on disk, and repeat the error on later `close()` calls. Close the pool
-explicitly when you need to react to that failure; `Drop` waits for supervisors
-but leaves an owned scratch root in place.
+root on disk, and repeat the error on later `close()` calls. React to that
+failure by closing the pool explicitly; `Drop` waits for supervisors but leaves
+an owned scratch root in place.
 
 ### Before: pool close
 

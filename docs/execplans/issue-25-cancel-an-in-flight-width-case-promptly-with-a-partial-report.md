@@ -157,6 +157,15 @@ changes, the file, code and documentation ceilings are revised to 100 files,
 13,500 net code lines and 800 net documentation lines; configuration remains
 within 200.
 
+The nineteenth repair round (drop telemetry panics deferred until every drained
+supervisor is awaited, retry-close wait gating, a caller-span `current_span`
+witness for the span-entry panic regression, and documentation corrections)
+brings the verified working-tree comparison to 99 non-ExecPlan files, 13,451
+net code lines, 173 net configuration lines and 723 net documentation lines
+(ExecPlan excluded; untracked new files included). All four counts remain
+within the current 100-file, 13,500-code, 200-configuration and
+800-documentation ceilings.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -173,6 +182,14 @@ panic regression added `rustix` `1.1.6` with the `process` feature to
 same version transitively through `cap-std`, so no new crate or runtime
 dependency enters the graph; the direct development entry exposes the safe
 `pidfd_open` and `pidfd_send_signal` APIs to the test guard. The same owner
+instruction and direction to action all requested review changes authorize this
+development-only addition.
+
+On 2026-12-24 the review-required caller-span panic regression added
+`tracing-core` `0.1.36` to `[dev-dependencies]` in the root `Cargo.toml`. The
+crate is already present transitively through `tracing` at the same version and
+exposes `tracing_core::span::Current`, which `tracing` 0.1.44 does not publicly
+re-export; no runtime dependency or new crate enters the graph. The same owner
 instruction and direction to action all requested review changes authorize this
 development-only addition.
 
@@ -600,6 +617,28 @@ development-only addition.
   `make width-python` (29 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning).
+- [x] (2026-12-24 20:05Z) Nineteenth repair round, addressing the current
+  review threads: `BrowserViewPool::drop` now captures a telemetry panic from
+  the wait-for-runs debug event, still awaits every drained supervisor, and
+  resumes the first panic only after all waits complete, with an isolated-child
+  regression proving the drop thread stays blocked while cleanup is gated and
+  retains the unverified cleanup and scratch root; the close wait regressions
+  release gated cleanup only after the retry has reached its pending wait; the
+  cancellation wrappers accept a disconnected release channel once cancellation
+  is requested; the span-entry panic regression now reports the entered caller
+  span from `current_span` and panics only for the caller span ID so the
+  supervisor's inherited entry is reached; the design and migration guides
+  describe unverified cleanup as the condition withholding admission and avoid
+  second-person wording; and the users' guide notes the drop wait under
+  telemetry panic. Validation passed: `make fmt`, `make check-fmt`,
+  `make markdownlint` (27 files, 0 issues), `make spelling`, `make lint`
+  (including Python clippy and Whitaker), `make test` (nextest 370 passed, 26
+  skipped; 7 doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make test-scripts` (54 passed), Python crate tests (29 passed, 4 ignored),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (29 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), `make nixie`, and `make audit`
+  (no vulnerabilities; one allowed unmaintained warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -739,6 +778,31 @@ development-only addition.
   shows the serialized JSON request. Impact: the real-readiness wrapper now
   requires the serialized `wait` action and requested selector in the trace
   before publishing the real CLI identity and ready marker.
+- Observation: `tracing` 0.1.44 does not publicly re-export
+  `tracing_core::span::Current`, and a subscriber that always returns
+  `Current::none()` causes the supervisor's `Span::current().instrument(...)`
+  path to skip entering the inherited caller span, so the span-entry regression
+  never reached its armed entry. Evidence: `tracing` public exports and the old
+  `width_driver_span_panic.rs` subscriber. Impact: the regression reports the
+  entered caller span from `current_span` using a direct development dependency
+  on the already-transitive `tracing-core` crate and panics only for that span
+  ID.
+- Observation: `BrowserViewPool::drop` emits the wait-for-runs debug event
+  before awaiting any drained supervisor, so a telemetry subscriber panic there
+  previously unwound the drop and left supervisors without a waiter. Evidence:
+  `python/src/pool_runs.rs` and `python/src/pool.rs`. Impact: the drop wait
+  path captures the first telemetry panic, awaits every supervisor, and resumes
+  the panic only after all waits complete; close still propagates immediately
+  because its run handles remain registered for a retry.
+- Observation: the first full `make test` run of the nineteenth round reported
+  one transient failure in the pre-existing adapter test
+  `a_zero_count_with_a_successful_box_and_a_failed_second_box_is_unstable`
+  (status `Error` instead of `Inconclusive` after 0.010 s without a captured
+  failure reason). Evidence: that run's log; the focused test, ten subsequent
+  full nextest runs and a rerun of `make test` all passed. Impact: the adapter
+  path that test exercises was not changed in this round, so the one-off is
+  recorded as an unreproduced host transient pending diagnostics rather than
+  attributed to a repair; the final gate run is green.
 
 ## Decision log
 
@@ -1082,6 +1146,22 @@ development-only addition.
   100 files, 13,500 net code lines and 800 net documentation lines under the
   same owner authorization. This decision record itself is part of the ExecPlan
   excluded from those counts.
+- D38. The nineteenth repair round keeps the wait-for-runs debug telemetry
+  unwind-safe on both pool paths without weakening cleanup ownership.
+  `pool_runs.rs` factors wait emission into `emit_telemetry`, with a
+  `TelemetryPanicPolicy` that propagates on `close` (run handles stay in
+  `PoolState` for a retry) and defers the first panic on `Drop` until every
+  drained supervisor has been awaited before resuming it. The close and drop
+  panic regressions gate cleanup release on the retry or drop reaching its
+  pending wait, so an early return cannot pass by releasing the gate first. The
+  span-entry regression installs a subscriber whose `current_span` reports the
+  entered caller span and whose `enter` panics only for that span ID, adding
+  `tracing-core` as a development dependency only because `tracing` 0.1.44 does
+  not publicly export `Current`. The design, migration and users' guides are
+  aligned with the verified-cleanup admission rule and the drop wait. The
+  comparison against the base is now 99 non-ExecPlan files, 13,451 net code
+  lines, 173 net configuration lines and 723 net documentation lines, all
+  within the existing ceilings.
 
 ## Outcomes & retrospective
 
@@ -1304,8 +1384,8 @@ owns admission, slot and lease until cleanup finishes.
   lifecycle subprocess tests. Artefacts: `width_driver_*` tests,
   `width_driver_panic_telemetry.rs`, `width_driver_span_panic.rs`,
   `python/src/pool_panic_tests.rs`, `python/src/pool_close_panic_tests.rs`,
-  `python/src/pool_stranger_guard.rs`, `python/src/pool_state.rs`,
-  `tests/python/test_width_isolation.py`, and
+  `python/src/pool_drop_panic_tests.rs`, `python/src/pool_stranger_guard.rs`,
+  `python/src/pool_state.rs`, `tests/python/test_width_isolation.py`, and
   `tests/python/test_width_lifecycle.py`. Evidence: result returns within 30 s
   while delayed removal is gated; admission remains unavailable; release gate
   yields eventual removal and verified reuse; failed scan quarantines and
@@ -1314,14 +1394,20 @@ owns admission, slot and lease until cleanup finishes.
   an outstanding supervisor; one-shot telemetry panics after unverified cleanup
   preserve the cleanup record, withhold admission, and retain the pool's
   scratch root, while a pre-lease panic releases admission without an
-  unverified cleanup record; a span-entry subscriber panic completes the run,
-  and one-shot close telemetry panics retain pending cleanup and the unverified
-  result across a retry without root removal. Non-vacuity: gate asserts the
-  removal started and is blocked at the deadline; admission probe during hold
-  is rejected; lifecycle tests assert ordering against the wrapper's recorded
-  close end and surviving-process scan; panic tests assert the injected panic
-  fired before checking admission and cleanup ownership, and the close-panic
-  scenarios hold a gated stand-in open until after the first close unwinds.
+  unverified cleanup record; a span-entry subscriber panic on the inherited
+  caller span completes the run, one-shot close telemetry panics retain pending
+  cleanup and the unverified result across a retry without root removal, and a
+  drop telemetry panic still awaits every drained supervisor before unwinding
+  while retaining the unverified cleanup and scratch root. Non-vacuity: gate
+  asserts the removal started and is blocked at the deadline; admission probe
+  during hold is rejected; lifecycle tests assert ordering against the
+  wrapper's recorded close end and surviving-process scan; panic tests assert
+  the injected panic fired before checking admission and cleanup ownership, the
+  close-panic scenarios hold a gated stand-in open until after the first close
+  unwinds and release it only once the retry reaches its pending wait, and the
+  drop-panic scenario asserts the drop thread remains blocked with cleanup
+  gated before releasing it and observing the propagated panic and retained
+  root.
 - Formal verification decision: no new proof kernel or model checker is
   justified; the properties are concurrent/process lifecycle invariants
   discharged by deterministic integration tests and live lanes, not arithmetic

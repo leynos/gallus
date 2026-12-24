@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -86,11 +87,11 @@ fn wait_telemetry_panic_scenario() {
     let (mut pool, environment, scratch_path, handoff) = panic_pool(&root, true);
     let mut stranger = StrangerGuard::new(handoff.clone());
     let panicked = Arc::new(AtomicBool::new(false));
-    set_global_default(PanicOnceSubscriber::new(
-        Arc::clone(&panicked),
-        WAIT_TARGET,
-        None,
-    ))
+    let (retry_wait_tx, retry_wait_rx) = mpsc::channel();
+    set_global_default(
+        PanicOnceSubscriber::new(Arc::clone(&panicked), WAIT_TARGET, None)
+            .with_wait_signal(retry_wait_tx),
+    )
     .expect("the isolated child should install its tracing subscriber");
 
     let run = registered_run(&pool);
@@ -111,8 +112,30 @@ fn wait_telemetry_panic_scenario() {
         wait_for_file(&handoff.join("close-waiting")),
         "the gated stand-in must reach its pending close"
     );
-    write_release_close(&handoff);
-    let second = Python::attach(|py| pool.close(py));
+    let (done_tx, done_rx) = mpsc::channel();
+    let second = std::thread::scope(|scope| {
+        let retry = scope.spawn(|| {
+            let result = Python::attach(|py| pool.close(py));
+            let _ = done_tx.send(()).ok();
+            result
+        });
+        retry_wait_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the retry close must reach its pending wait before cleanup is released");
+        assert!(
+            !run.is_finished(),
+            "the supervisor must still be pending when the retry reaches its wait"
+        );
+        assert!(
+            matches!(
+                done_rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "the retry close must wait while the supervisor's cleanup is gated"
+        );
+        write_release_close(&handoff);
+        retry.join().expect("the retry close thread should finish")
+    });
     assert_unverified_close_retained(
         second,
         environment.remove_calls(),

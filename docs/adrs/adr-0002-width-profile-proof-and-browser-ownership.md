@@ -276,6 +276,30 @@ blocked in the daemon socket wait, making the witness command-specific; the
 handoff regressions wait for a complete `REAL_READINESS` log entry rather than
 just the log file's existence. The original decisions remain accepted.
 
+## Amendment (2026-12-24): drop telemetry panics and inherited-span witnesses
+
+The Python pool distinguishes close from drop when tracing subscriber telemetry
+panics. `close()` propagates the panic immediately because the pending run
+handles remain registered for a retry; `Drop` cannot rely on a later retry, so
+it captures the first telemetry panic, still awaits every drained supervisor,
+and resumes the panic only after all waits complete. An isolated-child
+regression proves the drop thread stays blocked while cleanup is gated, then
+reports the retained unverified cleanup and scratch root after the panic
+unwinds. The close wait regression now releases its cleanup gate only after the
+retry has reached its pending wait, so a retry that returned early cannot pass
+by releasing cleanup before the wait starts. The cancellation test wrappers
+accept a disconnected release channel once cancellation has been requested,
+because a cancelled wait may exit before the release send.
+
+The caller-span panic regression now installs a subscriber whose `current_span`
+reports the entered caller span and whose `enter` panics only for that span ID,
+so the supervisor's inherited span entry is reached and exercised. This test
+uses `tracing-core` as a development dependency for `span::Current`; the crate
+is already present transitively through `tracing` and enters no runtime code.
+The design and migration documentation now describe unverified cleanup as the
+condition that withholds admission and avoid second-person wording. The
+original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

@@ -199,9 +199,7 @@ fn cancellation_at_a_stage_boundary_emits_the_stage_name() {
         .expect("the readiness stage must start before cancellation");
     run.cancel();
     run.observer().cancellation_requested();
-    release_tx
-        .send(())
-        .expect("the readiness run should be released after cancellation");
+    let _ = release_tx.send(()).ok();
     let finished = run.wait_completed_result();
     assert_eq!(
         finished.reason().name(),
