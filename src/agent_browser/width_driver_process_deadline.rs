@@ -296,6 +296,7 @@ fn spawn_post_spawn_releaser(
 fn assert_delayed_child_timed_out(
     outcome: Result<ProcessOutput, crate::agent_browser::process::ProcessFailure>,
     pid: u32,
+    launched_at: Instant,
     released_at: Instant,
 ) {
     let elapsed = released_at.elapsed();
@@ -312,6 +313,14 @@ fn assert_delayed_child_timed_out(
     assert!(
         elapsed < Duration::from_millis(800),
         "the wait must use the launch-anchored deadline, not a fresh budget: took {elapsed:?}"
+    );
+    // The granted budget is two seconds; the extra 500 ms is a scheduling
+    // allowance for the test host, so the full launch-to-return duration stays
+    // within the original budget rather than a fresh one.
+    let total = launched_at.elapsed();
+    assert!(
+        total < Duration::from_millis(2_500),
+        "the whole launch must stay within the granted budget plus allowance: took {total:?}"
     );
     let settled = settles_within(Duration::from_secs(3), || {
         Ok(!termination::process_group_exists(pid) && !proc_entry_exists(pid))
@@ -359,10 +368,11 @@ fn a_post_spawn_delay_does_not_grant_the_child_wait_a_fresh_deadline() {
         cancellation: None,
         started_event: None,
     };
+    let launched_at = Instant::now();
     let outcome =
         SystemRunner::new(Arc::clone(&harness.clock) as Arc<dyn Clock>).run_observed(&spec);
     let (pid, released_at) = releaser
         .join()
         .expect("the post-spawn gate thread should finish");
-    assert_delayed_child_timed_out(outcome, pid, released_at);
+    assert_delayed_child_timed_out(outcome, pid, launched_at, released_at);
 }

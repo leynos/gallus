@@ -176,7 +176,7 @@ The twenty-first repair round moves the launch deadline regressions into
 holds the first clock read after the child starts, proves the original wait
 deadline governs the timeout, and requires the child to be terminated and
 reaped. That round brings the verified working-tree comparison to 100
-non-ExecPlan files, 13,766 net code lines, 173 net configuration lines and 745
+non-ExecPlan files, 13,776 net code lines, 173 net configuration lines and 745
 net documentation lines (ExecPlan excluded; untracked new files included).
 Under the same owner instruction and direction to action all requested review
 changes, the code ceiling is revised to 14,000 net code lines; the file,
@@ -681,9 +681,12 @@ development-only addition.
   wait allowance while the child is alive, and requires a prompt batch timeout
   with the child terminated, reaped and absent from its process group;
   replacing the anchored wait deadline with a fresh budget makes it fail. The
-  Tolerances and decision-log counts now match the measured comparison, and the
-  code ceiling is revised to 14,000 net code lines under the same owner
-  authorization. Validation passed on this tree: `make fmt`, `make check-fmt`,
+  post-spawn test also asserts the full launch-to-return duration stays within
+  the granted 2 s budget plus a 500 ms scheduling allowance, so the check
+  covers elapsed time as well as the post-release wait. The Tolerances and
+  decision-log counts now match the measured comparison, and the code ceiling
+  is revised to 14,000 net code lines under the same owner authorization.
+  Validation passed on this tree: `make fmt`, `make check-fmt`,
   `make markdownlint`, `make spelling`, `make lint` (including Python clippy
   and Whitaker), `make test` (nextest 371 passed, 26 skipped; 7 doctests) and
   `make test TEST_CMD=test` (259 and 112 passed, 16 and 10 ignored; 7 doctests),
@@ -1239,11 +1242,12 @@ development-only addition.
   gated regression in the same module gates the first clock read after the
   child has started, advances past the original wait allowance while the child
   is running, and requires a prompt batch timeout with the child terminated,
-  reaped, and absent from its process group; replacing the anchored wait
-  deadline with a fresh one makes that test fail. The design, developer and
-  users' guides document that scheduling and the OS spawn are not atomic, so
-  the recheck bounds but does not eliminate the interval between observation
-  and child start.
+  reaped, and absent from its process group, plus a full launch-to-return
+  duration within the granted budget and a scheduling allowance; replacing the
+  anchored wait deadline with a fresh one makes that test fail. The design,
+  developer and users' guides document that scheduling and the OS spawn are not
+  atomic, so the recheck bounds but does not eliminate the interval between
+  observation and child start.
 - D40. The ExecPlan reassessment at `6fd0393` found that the delayed-setup
   regression had moved before `spawn()` and no longer proved the post-spawn
   wait boundary. The launch deadline regressions now live in
