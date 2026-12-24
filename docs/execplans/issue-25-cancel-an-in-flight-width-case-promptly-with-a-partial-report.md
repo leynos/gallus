@@ -633,7 +633,8 @@ development-only addition.
   telemetry panic. Validation passed: `make fmt`, `make check-fmt`,
   `make markdownlint` (27 files, 0 issues), `make spelling`, `make lint`
   (including Python clippy and Whitaker), `make test` (nextest 370 passed, 26
-  skipped; 7 doctests), `make test-ui`, `make test-workflow-contracts`,
+  skipped; 7 doctests) and `make test TEST_CMD=test` (258 and 112 passed, 16
+  and 10 ignored; 7 doctests), `make test-ui`, `make test-workflow-contracts`,
   `make test-scripts` (54 passed), Python crate tests (29 passed, 4 ignored),
   `ruff check tests/python`, `make width-adapter` (8 passed),
   `make width-python` (29 passed), `make width-browser` (1 passed),
@@ -799,10 +800,12 @@ development-only addition.
   `a_zero_count_with_a_successful_box_and_a_failed_second_box_is_unstable`
   (status `Error` instead of `Inconclusive` after 0.010 s without a captured
   failure reason). Evidence: that run's log; the focused test, ten subsequent
-  full nextest runs and a rerun of `make test` all passed. Impact: the adapter
-  path that test exercises was not changed in this round, so the one-off is
-  recorded as an unreproduced host transient pending diagnostics rather than
-  attributed to a repair; the final gate run is green.
+  full nextest runs, a rerun of `make test` and a complete
+  `make test TEST_CMD=test` fallback run (258 and 112 passed, 16 and 10
+  ignored; 7 doctests) all passed. Impact: the adapter path that test exercises
+  was not changed in this round, so the one-off is recorded as an unreproduced
+  host transient pending diagnostics rather than attributed to a repair; both
+  runner paths are green on the final head.
 
 ## Decision log
 
