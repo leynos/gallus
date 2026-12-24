@@ -19,6 +19,8 @@ mod cancel_probe;
 mod cancel_support;
 #[path = "width_driver_clock.rs"]
 mod clock_tests;
+#[path = "width_driver_deadline_support.rs"]
+mod deadline_support;
 #[path = "width_driver_delayed_cleanup.rs"]
 mod delayed_cleanup;
 #[path = "width_driver_directories.rs"]
@@ -37,6 +39,8 @@ mod fixture;
 mod gauge;
 #[path = "width_driver_guard.rs"]
 mod guard;
+#[path = "width_driver_launch_deadline.rs"]
+mod launch_deadline;
 #[path = "width_driver_lease.rs"]
 mod lease_tests;
 #[path = "width_driver_live.rs"]

@@ -22,7 +22,7 @@ use std::{
 use wait_timeout::ChildExt;
 
 use super::{
-    process_outcome::{Collection, resolve, termination_failure},
+    process_outcome::{Collection, WaitOutcome, resolve, termination_failure},
     process_streams::{start_reader, start_writer},
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
@@ -169,6 +169,23 @@ impl ProcessRunner for SystemRunner {
 
     fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
         let clock = self.clock.as_ref();
+        // An exhausted allowance rejects the launch before a child exists, so a
+        // delayed supervisor cannot spawn new measurement work after expiry.
+        let started = clock.now();
+        let (deadline, budget) = representable_deadline(started, spec.deadline);
+        if budget.is_zero() {
+            let is_cancelled = spec
+                .cancellation
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled);
+            return resolve(
+                WaitOutcome::classify(Ok(None), is_cancelled),
+                Collection::Complete {
+                    stdout: Vec::new(),
+                    is_truncated: false,
+                },
+            );
+        }
         let mut child = build_command(spec)
             .spawn()
             .map_err(|error| ProcessFailure::unobserved(spawn_failure(spec, &error)))?;
@@ -179,8 +196,6 @@ impl ProcessRunner for SystemRunner {
         // (the accepted residual in issue #25). A short budget instead keeps
         // half of itself for the wait, because killing a child that had almost
         // finished is worse than a brief overrun.
-        let started = clock.now();
-        let (deadline, budget) = representable_deadline(started, spec.deadline);
         let teardown = REAP_GRACE + COLLECT_GRACE;
         let wait_budget = (budget / 2).max(budget.saturating_sub(teardown));
         let (sender, receiver) = mpsc::channel();

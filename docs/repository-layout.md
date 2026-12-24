@@ -165,7 +165,8 @@ compact and omits build output such as `target/`.
 - `tests/fixtures/width/`: Holds the committed control, seeded, sentinel, and
   ambiguous pages, plus their digest manifest.
 - `tests/python/`: Holds the end-to-end Python width checks, including the
-  interruption and exception paths.
+  interruption and exception paths and a forwarded real-CLI readiness
+  interruption check.
 - `tests/scripts/`: Holds unit tests for the development scripts, run by
   `make test-scripts`.
 - `tests/features/`: Holds Gherkin feature files bound to step definitions by

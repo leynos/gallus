@@ -167,7 +167,7 @@ impl BrowserViewPool {
                 contract: contract.inner.clone(),
                 viewport: viewport.inner,
             };
-            let run = request.start();
+            let run = request.start(started);
             state.register(run.clone());
             run
         };

@@ -96,6 +96,7 @@ struct RunShared {
     completion: Condvar,
     cancellation: CancellationToken,
     case_budget: Duration,
+    started: Instant,
     clock: Arc<dyn Clock>,
 }
 
@@ -118,7 +119,53 @@ impl CaseRun {
         request: OwnedCaseRequest,
         cancellation: CancellationToken,
     ) -> Self {
-        start::start(adapter, request, cancellation)
+        let started = adapter.now();
+        start::start(adapter, request, cancellation, started)
+    }
+
+    /// Starts a supervised case whose whole-case budget began at `started`.
+    ///
+    /// Callers that capture a deadline before dispatch pass that same instant
+    /// so dispatch, admission and lease-acquisition time all count against the
+    /// supervisor's deadline.
+    ///
+    /// # Parameters
+    ///
+    /// - `adapter`: the adapter whose admission and slot the case owns.
+    /// - `request`: owned case inputs that outlive the caller's borrow.
+    /// - `cancellation`: the per-invocation cancellation token.
+    /// - `started`: the monotonic instant when the caller's budget began.
+    ///
+    /// # Returns
+    ///
+    /// A handle that observes progress and bounded completion; dropping it does
+    /// not stop the supervisor or release its ownership.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use gallus::{
+    ///     agent_browser::{AgentBrowserAdapter, CaseRun},
+    ///     case::{CancellationToken, OwnedCaseRequest},
+    /// };
+    ///
+    /// fn start_example(
+    ///     adapter: &AgentBrowserAdapter,
+    ///     request: OwnedCaseRequest,
+    ///     started: std::time::Instant,
+    /// ) -> CaseRun {
+    ///     CaseRun::start_at(adapter.clone(), request, CancellationToken::new(), started)
+    /// }
+    /// # let _ = start_example;
+    /// ```
+    #[must_use]
+    pub fn start_at(
+        adapter: AgentBrowserAdapter,
+        request: OwnedCaseRequest,
+        cancellation: CancellationToken,
+        started: Instant,
+    ) -> Self {
+        start::start(adapter, request, cancellation, started)
     }
 
     /// Requests cancellation of this case.
@@ -201,6 +248,8 @@ impl CaseRun {
     /// The caller wait bound the supervisor owns.
     #[must_use]
     pub fn case_budget(&self) -> Duration { self.shared.case_budget }
+
+    pub(super) fn started(&self) -> Instant { self.shared.started }
 
     pub(crate) fn publish_evidence(&self, evidence: SessionEvidence) {
         self.publish_generation(evidence.generation);

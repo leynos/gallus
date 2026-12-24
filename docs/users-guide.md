@@ -177,11 +177,16 @@ failure rather than removing it.
 
 A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
 long `check()` waits for an ordinary result; the budget starts before dispatch
-and registration. If the budget expires first, the returned result reports
-pending cleanup while the supervisor keeps ownership; an interrupted or overdue
-cleanup that later fails quarantines the adapter and blocks reuse. Recursive
-directory removal and synchronous termination commands still have no
-interruptible form, so a cleanup already started can finish after the deadline.
+and registration, and the native supervisor shares that original start instant
+rather than restarting its budget. Dispatch or lease acquisition that completes
+after the budget expires is rejected with a dispatch-phase timeout without
+starting a measurement stage; a lease already acquired still gets verified
+survivor cleanup and directory removal without launching a close process. If
+the budget expires during an active case, the returned result reports pending
+cleanup while the supervisor keeps ownership; an interrupted or overdue cleanup
+that later fails quarantines the adapter and blocks reuse. Recursive directory
+removal and synchronous termination commands still have no interruptible form,
+so a cleanup already started can finish after the deadline.
 
 Compilation and configuration fail before a result exists:
 

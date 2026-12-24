@@ -791,7 +791,13 @@ in-flight native case promptly and attaches the latest validated partial
 terminated through a per-invocation cancellation token, while cleanup continues
 in the native supervisor and holds admission until verified. The caller's
 deadline starts before dispatch or registration, so dispatch and registration
-time count against the whole-case budget. A deadline expiry returns pending
+time count against the whole-case budget, and the supervisor shares that
+original start instant rather than restarting its clock. An expired dispatch or
+lease acquisition is rejected with a `dispatch`-phase timeout before any
+measurement stage launches; when a lease was already acquired, cleanup still
+runs its verified survivor scan and directory removals without spawning a close
+child. The system runner rejects a zero-budget command before spawning a child,
+with cancellation still outranking timeout. A deadline expiry returns pending
 cleanup with the supervisor still owning the slot and records the caller's
 measured elapsed wait; completion that wins the race returns the final result
 without an expiry event. A cleanup that fails verification withholds
@@ -1146,47 +1152,53 @@ capabilities remain proposals.
   process group promptly, and the supervisor thread owns the slot and admission
   until cleanup is verified; `CaseRun` exposes the latest validated snapshot
   and a bounded completion wait. The whole-case deadline starts before the
-  supervisor is dispatched, pending expiry records the caller's measured
-  elapsed wait outside the state lock, and a completion that wins the race
-  returns the final result without an expiry event. Each batch start event is
-  emitted only after the child confirms stdin handoff, whose elapsed time is
-  subtracted from the wait budget. Failures are published atomically with the
-  aggregate batch outcome, so a snapshot cannot pair a failure with a stale
-  batch outcome. Aggregate batch evidence stays `unobserved` until the probe
-  stage has completed and its measurement rows have validated, so a partial
-  report taken during readiness or probe, or after a probe batch preparation or
-  byte-cap failure, never claims a completed batch. A non-zero exit status
-  observed before cancellation stops output collection is classified at the
-  adapter boundary into a failed batch on the cancellation failure, while
-  cancellation before any observed exit stays unobserved; a non-zero exit
-  observed before output collection fails through a transport or teardown error
-  is likewise retained and still classifies the aggregate batch as failed; raw
-  exit codes remain adapter telemetry. Cleanup still attempts `close`, verified
-  survivor termination, and directory removals within a five-second reserve;
-  teardown already started can finish after the deadline. A cancellation
-  already requested before cleanup starts caps the graceful close at one second
-  without forwarding that cancelled token, while a later cancellation still
-  stops an in-flight close; stopping at that cap is not itself a cleanup
-  failure, and the survivor scan decides whether the tree was terminated,
-  quarantining the slot on any owned or unverified survivor. Survivor
-  verification still runs after the whole-case deadline with a fresh bounded
-  allowance; a termination that crosses the deadline starts that one allowance
-  for the required rescan, while an allowance already started is reused exactly
-  and never renewed. A bounded `measure` that returns with cleanup pending
-  requires callers to run `AgentBrowserAdapter::drain` before process exit, or
-  hold the `DrainGuard` from `AgentBrowserAdapter::drain_guard` across
-  unwinding assertions and call `DrainGuard::drain` before survivor inspection,
-  so no owned browser tree or scratch directory outlives the process. Cleanup
-  failure quarantines the adapter; a cleanup that fails verification (a failed
-  or truncated survivor scan, a surviving owned process, or an unverified
-  process) also withholds process-wide admission until the process ends. An
-  unexpected supervisor panic obeys the same rule: the slot and admission guard
-  release (withholding admission when a lease was owned and cleanup was
-  unverified) before quarantine and outcome telemetry run, so a panicking
-  telemetry callback cannot release a possibly live tree; the pending outcome
-  and verification flag are published before telemetry and carried through the
-  outer panic handler, while a panic before lease ownership releases admission
-  with no cleanup failure. The slot lock held across the panic fails closed as
+  supervisor is dispatched and is shared with the supervisor through
+  `CaseRun::start_at`; the supervisor rejects an expired dispatch or lease
+  acquisition with a `dispatch`-phase timeout before launching any stage, and a
+  held lease still gets verified survivor cleanup and directory removal without
+  spawning a close child. The system runner rejects a zero-budget command
+  before spawning a child, preserving cancellation precedence over timeout.
+  Pending expiry records the caller's measured elapsed wait outside the state
+  lock, and a completion that wins the race returns the final result without an
+  expiry event. Each batch start event is emitted only after the child confirms
+  stdin handoff, whose elapsed time is subtracted from the wait budget.
+  Failures are published atomically with the aggregate batch outcome, so a
+  snapshot cannot pair a failure with a stale batch outcome. Aggregate batch
+  evidence stays `unobserved` until the probe stage has completed and its
+  measurement rows have validated, so a partial report taken during readiness
+  or probe, or after a probe batch preparation or byte-cap failure, never
+  claims a completed batch. A non-zero exit status observed before cancellation
+  stops output collection is classified at the adapter boundary into a failed
+  batch on the cancellation failure, while cancellation before any observed
+  exit stays unobserved; a non-zero exit observed before output collection
+  fails through a transport or teardown error is likewise retained and still
+  classifies the aggregate batch as failed; raw exit codes remain adapter
+  telemetry. Cleanup still attempts `close`, verified survivor termination, and
+  directory removals within a five-second reserve; teardown already started can
+  finish after the deadline. A cancellation already requested before cleanup
+  starts caps the graceful close at one second without forwarding that
+  cancelled token, while a later cancellation still stops an in-flight close;
+  stopping at that cap is not itself a cleanup failure, and the survivor scan
+  decides whether the tree was terminated, quarantining the slot on any owned
+  or unverified survivor. Survivor verification still runs after the whole-case
+  deadline with a fresh bounded allowance; a termination that crosses the
+  deadline starts that one allowance for the required rescan, while an
+  allowance already started is reused exactly and never renewed. A bounded
+  `measure` that returns with cleanup pending requires callers to run
+  `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
+  from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
+  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
+  scratch directory outlives the process. Cleanup failure quarantines the
+  adapter; a cleanup that fails verification (a failed or truncated survivor
+  scan, a surviving owned process, or an unverified process) also withholds
+  process-wide admission until the process ends. An unexpected supervisor panic
+  obeys the same rule: the slot and admission guard release (withholding
+  admission when a lease was owned and cleanup was unverified) before
+  quarantine and outcome telemetry run, so a panicking telemetry callback
+  cannot release a possibly live tree; the pending outcome and verification
+  flag are published before telemetry and carried through the outer panic
+  handler, while a panic before lease ownership releases admission with no
+  cleanup failure. The slot lock held across the panic fails closed as
   poisoned. Ownership verification comes from the survivor rescan alone: a
   close, removal, or termination failure whose rescan is clean releases
   admission, although the failure is still reported and the owning adapter
@@ -1228,10 +1240,12 @@ capabilities remain proposals.
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,
   the live adapter lane proves fresh-session isolation, the Python lane passes
-  its control, failure, inconclusive, error, and interruption checks, and the
-  correspondence lane matches the two readers across selection, readiness,
-  presence, displayed state, geometry, and verdict. A deliberately perturbed
-  722-pixel reading fails geometry comparison although both verdicts still fail.
+  its control, failure, inconclusive, error, and interruption checks (including
+  a forwarded readiness batch whose real CLI waits on the daemon socket before
+  SIGINT), and the correspondence lane matches the two readers across
+  selection, readiness, presence, displayed state, geometry, and verdict. A
+  deliberately perturbed 722-pixel reading fails geometry comparison although
+  both verdicts still fail.
 - **Still outside this slice.** Height and `visible` predicates, fractional and
   approximate ranges, general selectors, frames, transforms, occlusion, other
   engines, warm reuse, parallel scheduling, breakpoint search, shrinking,

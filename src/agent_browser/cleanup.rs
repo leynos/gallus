@@ -33,6 +33,18 @@ pub(super) struct CleanupReport {
     pub(super) is_ownership_verified: bool,
 }
 
+/// The inputs and policy for one lease's cleanup pass.
+pub(super) struct CleanupInputs<'a> {
+    /// The lease whose session and directories are being released.
+    pub(super) lease: &'a Lease,
+    /// The monotonic instant when the caller's whole-case budget began.
+    pub(super) case_started: Instant,
+    /// The optional per-invocation cancellation token.
+    pub(super) cancellation: Option<&'a CancellationToken>,
+    /// Whether a measurement batch launched and may have created a session.
+    pub(super) should_close: bool,
+}
+
 struct CleanupEvent {
     failed: bool,
     category: &'static str,
@@ -263,31 +275,26 @@ impl AgentBrowserAdapter {
         self.config.case_budget.saturating_sub(elapsed)
     }
 
-    pub(super) fn cleanup_at(
-        &self,
-        lease: &Lease,
-        case_started: Instant,
-        cancellation: Option<&CancellationToken>,
-    ) -> CleanupReport {
+    pub(super) fn cleanup_at(&self, inputs: &CleanupInputs<'_>) -> CleanupReport {
         let started = self.support.clock.now();
         let span = tracing::info_span!(
             "agent_browser.cleanup",
             adapter_id = self.id,
-            generation = lease.generation
+            generation = inputs.lease.generation
         );
         let _cleanup_span = span.enter();
-        let report = self.compose_cleanup(lease, case_started, cancellation);
+        let report = self.compose_cleanup(inputs);
         let elapsed = self.support.clock.now().saturating_duration_since(started);
-        emit_cleanup(self.id, lease.generation, report.failure.as_ref(), elapsed);
+        emit_cleanup(
+            self.id,
+            inputs.lease.generation,
+            report.failure.as_ref(),
+            elapsed,
+        );
         report
     }
 
-    fn compose_cleanup(
-        &self,
-        lease: &Lease,
-        case_started: Instant,
-        cancellation: Option<&CancellationToken>,
-    ) -> CleanupReport {
+    fn compose_cleanup(&self, inputs: &CleanupInputs<'_>) -> CleanupReport {
         // Every step runs even when an earlier one fails, so a failed close
         // still removes the scratch and runtime directories. The close is given
         // a budget with a small trailing slice reserved for the survivor scan
@@ -304,19 +311,29 @@ impl AgentBrowserAdapter {
         // The recursive directory removals run unconditionally so scratch state
         // is not leaked; they have no interruptible form and can start after or
         // overrun the deadline (the accepted residual in issue #25).
-        let deadline = case_started.checked_add(self.config.case_budget);
-        let remaining = self.cleanup_remaining_at(case_started);
+        let deadline = inputs.case_started.checked_add(self.config.case_budget);
+        let remaining = self.cleanup_remaining_at(inputs.case_started);
         let remaining_close = remaining.saturating_sub(CLEANUP_TAIL);
-        let request = close_request(remaining_close, cancellation);
-        let close = self.close_session(lease, &request);
+        let close = if inputs.should_close {
+            let request = close_request(remaining_close, inputs.cancellation);
+            self.close_session(inputs.lease, &request)
+        } else {
+            // No measurement batch launched, so no session exists to close and
+            // cleanup must not spawn a child after the launch budget expired.
+            None
+        };
         let mut verification = VerificationAllowance::new(deadline, self.config.cleanup_budget);
         let SurvivorInspection {
             failure: survivors,
             is_ownership_verified,
-        } = self.inspect_survivors_within(&lease.ownership(), lease.generation, &mut verification);
-        let scratch = self.remove_case(lease);
-        let browser = self.remove_browser(lease);
-        let runtime = self.remove_runtime(lease);
+        } = self.inspect_survivors_within(
+            &inputs.lease.ownership(),
+            inputs.lease.generation,
+            &mut verification,
+        );
+        let scratch = self.remove_case(inputs.lease);
+        let browser = self.remove_browser(inputs.lease);
+        let runtime = self.remove_runtime(inputs.lease);
         CleanupReport {
             failure: close.or(survivors).or(scratch).or(browser).or(runtime),
             is_ownership_verified,

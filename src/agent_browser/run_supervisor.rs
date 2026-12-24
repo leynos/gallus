@@ -10,10 +10,9 @@ use super::CaseRun;
 use crate::{
     agent_browser::{
         AgentBrowserAdapter,
-        Lease,
         Slot,
         admission::AdmissionGuard,
-        cleanup::CleanupReport,
+        cleanup::{CleanupInputs, CleanupReport},
         execute,
         rows,
         trace::failure_category,
@@ -157,7 +156,7 @@ pub(super) fn supervise(
     adapter: &AgentBrowserAdapter,
     run: &CaseRun,
 ) -> (MeasurementOutcome, bool) {
-    let started = adapter.support.clock.now();
+    let started = run.started();
     match prepare_case(adapter, run, started) {
         Ok(prepared) => run_prepared(adapter, run, prepared, started),
         // A case rejected before a lease has no cleanup ownership to verify.
@@ -196,6 +195,13 @@ fn prepare_case<'a>(
 ) -> Result<PreparedCase<'a>, Box<MeasurementOutcome>> {
     if run.is_cancelled() {
         return Err(Box::new(cancelled_without_lease(adapter, started)));
+    }
+    if adapter.measurement_remaining_at(started).is_zero() {
+        return Err(Box::new(finish_without_lease(
+            adapter,
+            launch_timeout_outcome(),
+            started,
+        )));
     }
     // Check the adapter's own quarantine before asking for process-wide
     // admission, so a quarantined adapter keeps reporting `Quarantined` even
@@ -242,6 +248,11 @@ fn cancelled_without_lease(adapter: &AgentBrowserAdapter, started: Instant) -> M
     )
 }
 
+/// Builds the no-lease outcome when the deadline expired before a launch.
+fn launch_timeout_outcome() -> MeasurementOutcome {
+    rows::failure_outcome(execute::launch_timeout_failure())
+}
+
 /// Obtains the lease, runs the stages, then verifies cleanup for that lease.
 fn measure_on_lease(
     adapter: &AgentBrowserAdapter,
@@ -249,24 +260,37 @@ fn measure_on_lease(
     generation: u64,
     started: Instant,
 ) -> (MeasurementOutcome, bool) {
+    if adapter.measurement_remaining_at(started).is_zero() {
+        return (launch_timeout_outcome(), true);
+    }
     let lease = match adapter.acquire_lease(generation) {
         Ok(lease) => lease,
         Err(outcome) => return (*outcome, true),
     };
     run.publish_lease_acquired();
     run.publish_evidence(lease.evidence(BatchOutcome::Unobserved));
-    let request = run.shared.request.borrowed();
-    let inputs = execute::StageInputs {
-        lease: &lease,
-        request: &request,
-        started,
-        run,
+    let execution = if adapter.measurement_remaining_at(started).is_zero() {
+        execute::timed_out_before_launch(run)
+    } else {
+        let request = run.shared.request.borrowed();
+        let inputs = execute::StageInputs {
+            lease: &lease,
+            request: &request,
+            started,
+            run,
+        };
+        run_guarded(adapter, &inputs, run)
     };
-    let execution = run_guarded(adapter, &inputs, run);
+    let cleanup_inputs = CleanupInputs {
+        lease: &lease,
+        case_started: started,
+        cancellation: Some(&run.token()),
+        should_close: execution.has_launched,
+    };
     let CleanupReport {
         failure,
         is_ownership_verified,
-    } = cleanup_guarded(adapter, &lease, started, run);
+    } = cleanup_guarded(adapter, &cleanup_inputs);
     if is_ownership_verified {
         run.publish_ownership_verified();
     }
@@ -293,6 +317,7 @@ pub(super) fn run_guarded(
         execute::Execution {
             batch: BatchOutcome::Unobserved,
             measured: Err(failure),
+            has_launched: true,
         }
     })
 }
@@ -310,18 +335,14 @@ pub(super) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// failure so the slot is still quarantined and completion is still published.
 pub(super) fn cleanup_guarded(
     adapter: &AgentBrowserAdapter,
-    lease: &Lease,
-    started: Instant,
-    run: &CaseRun,
+    inputs: &CleanupInputs<'_>,
 ) -> CleanupReport {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapter.cleanup_at(lease, started, Some(&run.token()))
-    }))
-    .unwrap_or_else(|payload| CleanupReport {
-        failure: Some(MeasurementFailure::Cleanup(format!(
-            "cleanup panicked before verification completed: {}",
-            panic_message(payload.as_ref())
-        ))),
-        is_ownership_verified: false,
-    })
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| adapter.cleanup_at(inputs)))
+        .unwrap_or_else(|payload| CleanupReport {
+            failure: Some(MeasurementFailure::Cleanup(format!(
+                "cleanup panicked before verification completed: {}",
+                panic_message(payload.as_ref())
+            ))),
+            is_ownership_verified: false,
+        })
 }

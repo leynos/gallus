@@ -41,11 +41,20 @@ pub(crate) struct CheckRequest {
 
 impl CheckRequest {
     /// Starts the supervised native case for these inputs.
-    pub(crate) fn start(self) -> CaseRun {
+    ///
+    /// `started` is the caller's pre-dispatch budget start, shared with the
+    /// supervisor so dispatch and registration time count against the same
+    /// deadline.
+    pub(crate) fn start(self, started: Instant) -> CaseRun {
         // Cloning the adapter shares its slot, admission and quarantine state,
         // so the supervisor keeps the same ownership the pool exposes.
         let owned = OwnedCaseRequest::new(self.contract, self.scenario, self.viewport);
-        CaseRun::start((*self.adapter).clone(), owned, CancellationToken::new())
+        CaseRun::start_at(
+            (*self.adapter).clone(),
+            owned,
+            CancellationToken::new(),
+            started,
+        )
     }
 }
 

@@ -271,7 +271,12 @@ impl MeasurementPort for AgentBrowserAdapter {
             request.scenario.clone(),
             request.viewport,
         );
-        let run = CaseRun::start(self.clone(), owned, crate::case::CancellationToken::new());
+        let run = CaseRun::start_at(
+            self.clone(),
+            owned,
+            crate::case::CancellationToken::new(),
+            started,
+        );
         let wait = run.wait_until_since(started, self.config.case_budget);
         if let Some(elapsed) = wait.expired_after() {
             run.observer().pending_expiry(elapsed);

@@ -16,7 +16,7 @@ use crate::{
         StartedEvent,
         SystemRunner,
     },
-    case::{BatchOutcome, MeasurementFailure},
+    case::{BatchOutcome, CancellationToken, MeasurementFailure},
 };
 
 fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> ProcessSpec {
@@ -33,6 +33,64 @@ fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> Proces
         cancellation: None,
         started_event: None,
     }
+}
+
+fn marker_spec(marker: &std::path::Path) -> ProcessSpec {
+    let script = "printf spawned > \"$1\"";
+    process_spec(
+        "/bin/sh",
+        &[
+            "-c",
+            script,
+            "sh",
+            marker.to_str().expect("the marker path must be UTF-8"),
+        ],
+        Duration::ZERO,
+    )
+}
+
+#[test]
+fn an_expired_launch_is_rejected_without_spawning_a_child() {
+    let root = tempfile::TempDir::new().expect("the scratch root should exist");
+    let marker = root.path().join("spawned");
+    let outcome = SystemRunner::default().run(&marker_spec(&marker));
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Timeout { ref phase }) if phase == "batch"
+        ),
+        "an expired process launch must time out before spawning: {outcome:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "an expired process launch must not create the child marker: {}",
+        marker.display()
+    );
+}
+
+#[test]
+fn cancellation_outranks_an_expired_launch_without_spawning() {
+    let root = tempfile::TempDir::new().expect("the scratch root should exist");
+    let marker = root.path().join("spawned");
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut spec = marker_spec(&marker);
+    spec.cancellation = Some(token);
+    let outcome = SystemRunner::default().run(&spec);
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Cancelled {
+                batch: BatchOutcome::Unobserved
+            })
+        ),
+        "cancellation must outrank an expired launch: {outcome:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "a cancelled expired launch must not create the child marker: {}",
+        marker.display()
+    );
 }
 
 #[test]

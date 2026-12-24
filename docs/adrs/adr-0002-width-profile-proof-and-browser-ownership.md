@@ -107,10 +107,10 @@ stopping at that cap is not a close failure, and verified survivor inspection
 decides whether termination was confirmed. Recursive directory removal and
 synchronous termination commands still have no interruptible form and remain
 the accepted residual: cleanup already started can finish after the 30-second
-budget. The `SteppingClock` contract changes accordingly - once the deadline
-has passed, verified survivor inspection still runs with one fresh bounded
-cleanup allowance instead of being skipped. A termination that crosses the
-deadline starts that one allowance for the required post-termination rescan; an
+budget. The injected-clock contract changes accordingly - once the deadline has
+passed, verified survivor inspection still runs with one fresh bounded cleanup
+allowance instead of being skipped. A termination that crosses the deadline
+starts that one allowance for the required post-termination rescan; an
 allowance already started is reused exactly and never renewed. The adapter
 classifies raw exit status into `BatchOutcome` before constructing the domain
 cancellation failure, and injects its monotonic clock into the supervised
@@ -195,6 +195,28 @@ result, so `BrowserViewPool.close()` retains the scratch root and reports the
 original cleanup failure after a panic. One-shot panic regressions run in
 isolated child processes for both the core adapter and the Python pool. The
 original decisions remain accepted.
+
+## Amendment (2026-12-24): shared launch deadline and real readiness acceptance
+
+The supervisor now shares the caller's original start instant instead of
+starting a fresh budget when it is dispatched. `CaseRun::start` captures the
+adapter clock at start, `CaseRun::start_at` accepts the caller's pre-dispatch
+instant, and the Rust `measure` and Python `check` paths pass that instant so
+dispatch and lease-acquisition delay count against the same whole-case
+deadline. An expired dispatch is rejected before opening a case or taking a
+lease, and an expired lease is rejected before launching any measurement stage;
+both report a timeout whose detail is `dispatch` and launch no child. When a
+lease was already acquired, cleanup still runs its verified survivor scan and
+directory removals, but skips graceful `close` because no session was launched
+and no child may be spawned after the launch budget expired. The system runner
+rejects a zero-budget command before spawning a child and keeps cancellation
+ahead of timeout. The deterministic seams for these deadline paths are
+`ManualClock`, `GatedAdmission`, and `LeaseGateClock` in
+`width_driver_deadline_support.rs`. The Python readiness acceptance test now
+forwards the readiness batch to the pinned CLI and publishes the real CLI
+identity only after observing it in the daemon Unix-socket wait, so SIGINT
+interrupts a real in-flight wait rather than a blocked stand-in. The original
+decisions remain accepted.
 
 ## Consequences
 

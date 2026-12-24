@@ -25,6 +25,7 @@ pub(super) fn start(
     adapter: AgentBrowserAdapter,
     request: OwnedCaseRequest,
     cancellation: CancellationToken,
+    started: std::time::Instant,
 ) -> CaseRun {
     let adapter_id = adapter.id;
     let shared = Arc::new(RunShared {
@@ -37,6 +38,7 @@ pub(super) fn start(
         completion: std::sync::Condvar::new(),
         cancellation,
         case_budget: adapter.config.case_budget,
+        started,
         clock: Arc::clone(&adapter.support.clock),
     });
     let run = CaseRun {
@@ -75,7 +77,6 @@ pub(super) fn start(
             "cannot start the case supervisor: {error}"
         )));
         record_spawn_failure(adapter_id);
-        let started = metrics_adapter.support.clock.now();
         metrics_adapter.record_outcome_metrics(&outcome, started);
         run.finish(outcome, true);
     }
@@ -120,7 +121,7 @@ fn supervisor_panic_outcome(
         );
         adapter.quarantine_panicked_case(detail);
     }
-    let started = adapter.support.clock.now();
+    let started = run.started();
     drop(catch_unwind(AssertUnwindSafe(|| {
         adapter.record_outcome_metrics(&outcome, started);
     })));

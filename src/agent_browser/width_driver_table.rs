@@ -7,16 +7,22 @@ use proptest::prelude::*;
 pub(super) use super::support::FakeProcessTable;
 use super::{
     super::{
+        CaseRun,
         Support,
         admission::OpenAdmission,
         fs::SystemDirectoryOps,
         ownership::{OwnershipScan, ProcessTable},
-        trace::SystemClock,
+        process::ProcessRunner,
+        trace::{Clock, SystemClock},
     },
+    cancel_support::{CLOSE, Gate, GatedRunner, owned_request, short_config},
+    deadline_support::ManualClock,
     directory_tests::FakeDirectoryOps,
     fixture::adapter_with_config,
+    support::GateRelease,
     *,
 };
+use crate::case::CancellationToken;
 
 pub(super) fn adapter_with_table(
     root: &TempDir,
@@ -160,39 +166,51 @@ fn an_unverified_process_blocks_reuse_without_being_killed() {
     );
 }
 
-pub(super) use super::support::SteppingClock;
-
 #[test]
-fn the_survivor_scan_still_verifies_after_the_clock_passes_the_case_budget() {
-    // Cleanup always runs even when the whole-case deadline has passed, for
-    // example after a cancellation or an overdue case. Verified survivors must
-    // still be found and terminated, and the failure must quarantine the slot.
+fn a_short_budget_lease_with_an_advanced_clock_still_verifies_survivors() {
+    // Cleanup always runs even when the whole-case deadline has passed by the
+    // time cleanup reaches the survivor scan. The survivor scan must still
+    // find and terminate verified survivors, and the failure must quarantine
+    // the slot.
     let root = TempDir::new().expect("the scratch root should exist");
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
     let table = Arc::new(FakeProcessTable::new(vec![
         Ok(FakeProcessTable::owned(vec![42])),
         Ok(FakeProcessTable::owned(vec![42])),
     ]));
-    let config = AgentBrowserConfig::new(
-        PathBuf::from("/usr/bin/agent-browser"),
-        root.path().to_path_buf(),
-    );
-    let processes: Arc<dyn ProcessTable> = table.clone();
+    let clock = Arc::new(ManualClock::new());
     let adapter = AgentBrowserAdapter::with_support(
-        config,
+        short_config(&root),
         Support {
             runner,
-            processes,
+            processes: table.clone() as Arc<dyn ProcessTable>,
             directories: Arc::new(SystemDirectoryOps),
-            clock: Arc::new(SteppingClock::new(Duration::from_secs(10))),
+            clock: Arc::clone(&clock) as Arc<dyn Clock>,
             admission: Arc::new(OpenAdmission),
         },
     );
-    let result = measure(&adapter);
+    let run = CaseRun::start(adapter.clone(), owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached before the clock advances");
+    let mut release_guard = GateRelease::new(release);
+    clock.advance(Duration::from_secs(1));
+    release_guard.send();
+    let result = run.wait_completed_result();
     assert_eq!(
         result.status(),
         CaseStatus::Error,
-        "survivors found after the deadline must fail the cleanup"
+        "survivors found after the deadline must fail the cleanup: {result:?}"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the survivor failure must remain the cleanup reason: {result:?}"
     );
     let detail = result.reason().detail().unwrap_or_default();
     assert!(
@@ -208,11 +226,15 @@ fn the_survivor_scan_still_verifies_after_the_clock_passes_the_case_budget() {
         vec![vec![42]],
         "verified survivors must still be terminated after the deadline"
     );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the late cleanup must still remove the scratch directory"
+    );
     let second = measure(&adapter);
     assert_eq!(
         second.reason().name(),
         "quarantined",
-        "a late cleanup failure must quarantine the slot"
+        "a late cleanup failure must quarantine the slot: {second:?}"
     );
 }
 

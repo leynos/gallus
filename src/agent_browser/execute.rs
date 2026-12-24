@@ -43,12 +43,37 @@ impl Stage {
     }
 }
 
+/// The bounded phase reported when the whole-case budget expires before any
+/// measurement stage launches.
+pub(super) const LAUNCH_TIMEOUT_PHASE: &str = "dispatch";
+
 /// The result of the staged measurement, before cleanup.
 pub(super) struct Execution {
     /// The aggregate batch outcome across all stages.
     pub(super) batch: BatchOutcome,
     /// The measurement produced by the probe pass, or its failure.
     pub(super) measured: Result<Measurement, MeasurementFailure>,
+    /// Whether any measurement batch was launched, so cleanup knows whether a
+    /// session may need a graceful close.
+    pub(super) has_launched: bool,
+}
+
+/// Builds the failure recorded when the deadline expires before a stage launch.
+pub(super) fn launch_timeout_failure() -> MeasurementFailure {
+    MeasurementFailure::Timeout {
+        phase: LAUNCH_TIMEOUT_PHASE.to_owned(),
+    }
+}
+
+/// Builds the execution outcome for a deadline that expired before launch.
+pub(super) fn timed_out_before_launch(run: &CaseRun) -> Execution {
+    let failure = launch_timeout_failure();
+    run.publish_failure_with_batch(BatchOutcome::Unobserved, &failure);
+    Execution {
+        batch: BatchOutcome::Unobserved,
+        measured: Err(failure),
+        has_launched: false,
+    }
 }
 
 /// One stage's shared inputs, grouped so each stage reads as a short story.
@@ -58,6 +83,7 @@ struct StageContext<'a> {
     run: &'a CaseRun,
     started: Instant,
     progress: BatchProgress,
+    has_launched: bool,
 }
 
 impl<'a> StageContext<'a> {
@@ -73,6 +99,7 @@ impl<'a> StageContext<'a> {
             run,
             started,
             progress: BatchProgress::new(),
+            has_launched: false,
         }
     }
 
@@ -103,12 +130,14 @@ impl<'a> StageContext<'a> {
             Ok(measurement) => Execution {
                 batch,
                 measured: Ok(measurement),
+                has_launched: self.has_launched,
             },
             Err(failure) => {
                 self.run.publish_failure_with_batch(batch, &failure);
                 Execution {
                     batch,
                     measured: Err(failure),
+                    has_launched: self.has_launched,
                 }
             }
         }
@@ -138,6 +167,15 @@ impl<'a> StageContext<'a> {
         budget: Duration,
     ) -> Result<Vec<Row>, MeasurementFailure> {
         self.reject_if_cancelled(stage)?;
+        if budget.is_zero() {
+            let failure = MeasurementFailure::Timeout {
+                phase: "batch".to_owned(),
+            };
+            self.progress
+                .record_failure(&failure, BatchOutcome::Unobserved);
+            self.emit_failure(stage, &failure, Duration::ZERO);
+            return Err(failure);
+        }
         let input = self.check_result(batch_input(commands))?;
         let spec = self.process_spec(input, budget, stage);
         let span = tracing::info_span!(
@@ -147,6 +185,7 @@ impl<'a> StageContext<'a> {
             phase = stage.name()
         );
         let _batch_span = span.enter();
+        self.has_launched = true;
         let output = match self.run_batched(&spec, stage) {
             Ok(output) => output,
             Err(failure) => {
@@ -296,10 +335,10 @@ impl AgentBrowserAdapter {
         let mut context = StageContext::new(self, inputs.lease, run, inputs.started);
         let mobile = match context.setup(request) {
             Ok(mobile) => mobile,
-            Err(failure) => return early(context.progress.outcome(), failure, run),
+            Err(failure) => return early(&context, failure, run),
         };
         if let Err(failure) = context.readiness(request) {
-            return early(context.progress.outcome(), failure, run);
+            return early(&context, failure, run);
         }
         context.probe(request, mobile)
     }
@@ -307,11 +346,13 @@ impl AgentBrowserAdapter {
 
 /// Publishes a stage failure and its aggregate batch together, then shapes the
 /// early execution result.
-fn early(batch: BatchOutcome, failure: MeasurementFailure, run: &CaseRun) -> Execution {
+fn early(context: &StageContext<'_>, failure: MeasurementFailure, run: &CaseRun) -> Execution {
+    let batch = context.progress.outcome();
     run.publish_failure_with_batch(batch, &failure);
     Execution {
         batch,
         measured: Err(failure),
+        has_launched: context.has_launched,
     }
 }
 

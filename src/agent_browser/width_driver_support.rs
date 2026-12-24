@@ -331,37 +331,6 @@ impl ProcessTable for GatedTerminationTable {
     }
 }
 
-pub(super) struct SteppingClock {
-    base: std::time::Instant,
-    step: Duration,
-    ticks: std::sync::atomic::AtomicU64,
-}
-
-impl SteppingClock {
-    pub(super) fn new(step: Duration) -> Self { Self::lagging(step, Duration::ZERO) }
-
-    pub(super) fn lagging(step: Duration, lag: Duration) -> Self {
-        let now = std::time::Instant::now();
-        Self {
-            base: now.checked_sub(lag).unwrap_or(now),
-            step,
-            ticks: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
-
-    pub(super) fn ticks(&self) -> u64 { self.ticks.load(std::sync::atomic::Ordering::Relaxed) }
-}
-
-impl super::super::trace::Clock for SteppingClock {
-    fn now(&self) -> std::time::Instant {
-        let tick = self
-            .ticks
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let saturated = u32::try_from(tick).unwrap_or(u32::MAX);
-        self.base + self.step.saturating_mul(saturated)
-    }
-}
-
 pub(super) fn assert_command_shape(record: &Recorded) {
     for expected in ["--no-auto-connect", "--session", "--namespace"] {
         assert!(

@@ -113,6 +113,16 @@ Under the same owner instruction and direction to action all requested review
 changes, the code ceiling is revised to 10,600 net code lines; the file,
 configuration and documentation ceilings remain 90, 200 and 450.
 
+The fifteenth repair round (shared launch deadline, expired-launch rejection
+with gated dispatch and lease tests, and the forwarded real-readiness
+acceptance test in `tests/python/real_readiness.py` and
+`tests/python/test_width_real_readiness.py`) brings the verified comparison to
+87 non-ExecPlan files, 11,315 net code lines, 168 net configuration lines and
+400 net documentation lines (ExecPlan excluded; untracked new files included).
+Under the same owner instruction and direction to action all requested review
+changes, the file ceiling is revised to 95 files and the code ceiling to 11,500
+net code lines; configuration remains within 200 and documentation within 450.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -443,6 +453,29 @@ single development-only addition, consistent with the budget escalation above.
   passed), `make width-python` (26 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors) and `make audit` (no
   vulnerabilities; one allowed unmaintained warning) all pass.
+- [x] (2026-12-24 00:20Z) Fifteenth repair round, addressing the hosted
+  original-issue assessment at `96aa3b3`: the supervisor now shares the
+  caller's original start instant through `CaseRun::start_at`, so dispatch and
+  lease-acquisition delay count against one whole-case deadline. An expired
+  dispatch is rejected before opening a case or taking a lease, and an expired
+  lease before launching any stage, both with a `dispatch`-phase timeout;
+  cleanup for an expired held lease still verifies survivors and removes
+  directories without spawning a close child. `SystemRunner` rejects a
+  zero-budget command before spawning while preserving cancellation precedence.
+  Deterministic `ManualClock`, `GatedAdmission`, and `LeaseGateClock` seams
+  back gated dispatch/lease tests and a shared-deadline clock test. The Python
+  real-readiness acceptance test now forwards every batch to the pinned CLI,
+  observes its real daemon Unix-socket wait before publishing the real and
+  wrapper identities, and sends SIGINT to a real in-flight readiness wait.
+  Validation passed: `make fmt`, `make check-fmt`, `make lint`, `make test`
+  (363 passed, 24 skipped; 7 doctests), `make test TEST_CMD=test` (lib 251
+  passed and 14 ignored; conformance 112 passed and 10 ignored; 7 doctests),
+  `make test-ui`, `make test-workflow-contracts`, `make markdownlint` (27
+  files, 0 issues), `make spelling`, `make test-scripts` (54 passed), Python
+  crate tests (26 passed, 1 ignored), `ruff check tests/python`,
+  `make width-adapter` (8 passed), `make width-python` (27 passed),
+  `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
+  and `make audit` (no vulnerabilities; one allowed unmaintained warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -548,6 +581,18 @@ single development-only addition, consistent with the budget escalation above.
   `src/agent_browser/commands.rs:47-88`. Impact: staging requires local row
   indices per stage and a supervisor that owns the slot/admission beyond a
   caller deadline.
+- Observation: a real forwarded readiness batch keeps the pinned CLI child
+  alive in the daemon Unix-socket wait (`/proc/<pid>/wchan` reports
+  `unix_stream_data_wait`) after stdin closes, distinct from the forwarding
+  wrapper. Evidence: `tests/python/real_readiness.py` and the focused
+  real-readiness pytest run. Impact: the acceptance test can prove the actual
+  CLI wait is in flight before signalling rather than relying on a stand-in.
+- Observation: lease acquisition creates a real `case-*` directory before the
+  post-lease deadline read, so an injected clock can detect lease ownership and
+  gate that read deterministically without sleeping. Evidence: `LeaseGateClock`
+  in `src/agent_browser/width_driver_deadline_support.rs`. Impact: expired
+  dispatch and expired lease rejection are both testable without real time
+  delays, and the gated lease test also proves no close child is spawned.
 
 ## Decision log
 
@@ -810,6 +855,26 @@ single development-only addition, consistent with the budget escalation above.
   omitted); the current comparison is 83 files, 10,470 net code lines, 168
   configuration lines and 342 documentation lines, with the code ceiling
   revised to 10,600 under the same owner authorization.
+- D33. The fifteenth repair round shares the caller's original start instant
+  with the supervisor through `RunShared.started` and `CaseRun::start_at`; an
+  expired dispatch or lease acquisition returns a `dispatch`-phase timeout
+  before any stage launch. An expired held lease still runs verified survivor
+  cleanup and directory removal but skips graceful `close`, because no session
+  was launched and no child may be spawned after launch expiry.
+  `SystemRunner::run_observed` rejects a zero-budget command before spawning
+  and keeps cancellation ahead of timeout. The comparison against the base is
+  now 87 non-ExecPlan files, 11,315 net code lines, 168 net configuration lines
+  and 400 net documentation lines; the file ceiling is revised to 95 and the
+  code ceiling to 11,500 net code lines under the same owner authorization.
+- D34. The Python readiness acceptance test forwards every batch to the pinned
+  CLI through `tests/python/real_readiness.py`. Its wrapper writes the
+  readiness JSON to a real CLI child with closed stdin and publishes the real
+  and wrapper identities only after `/proc/<pid>/wchan` shows the real CLI in
+  `unix_stream_data_wait`; the test then opens separate pidfds, verifies the
+  real session and in-flight survivor tree, sends SIGINT, and asserts prompt
+  `RunCancelled`, the same-session partial report, no survivor and a passing
+  follow-up. This replaces the stand-in-only acceptance evidence without
+  changing the Rust cancellation path.
 
 ## Outcomes & retrospective
 
@@ -951,11 +1016,14 @@ finishes.
   lingering descendant cancelled with handoff files and post-run teardown
   assertions), `width_driver_live.rs` and `width_driver_live_cancel.rs`
   (blocked readiness with recorded handoff; cancellation leaves no survivor),
+  `width_driver_launch_deadline.rs` and `width_driver_deadline_support.rs`
+  (gated dispatch and lease acquisition past the shared deadline launch no
+  stage while verifying cleanup; zero-budget runner tests spawn no child),
   `width_driver_cancel_ownership.rs` (already-cancelled close receives no
   token; in-flight close observes later cancellation; drain waits),
-  `width_driver_clock.rs` (dispatch time counts against the caller budget),
-  `width_driver_snapshot.rs` (failure and batch snapshot stay coherent),
-  `width_driver_observability.rs`, `width_driver_metrics.rs` and
+  `width_driver_clock.rs` (dispatch and lease delay count against the caller's
+  shared budget), `width_driver_snapshot.rs` (failure and batch snapshot stay
+  coherent), `width_driver_observability.rs`, `width_driver_metrics.rs` and
   `width_driver_gauge.rs` (exact elapsed samples, completion precedence,
   wait/expiry read-only behaviour, non-zero recorded metric values, drain-to-
   zero, cross-adapter gauge aggregation, paired thread-local recorder identity,
@@ -967,13 +1035,19 @@ finishes.
   termination keep ownership), `width_driver_live_delayed.rs` (default
   30-second budget with gated removal), `tests/python/test_width_isolation.py`,
   `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
-  handler), and `tests/python/test_width_lifecycle.py`. Evidence: cancellation
-  returns under two seconds (Python) and prompt (adapter), cleanup runs after
-  cancellation, no owned survivor remains, close waits for cleanup before
-  scratch-root removal, Drop waits, and metrics record non-zero samples.
-  Non-vacuity: handoffs prove the child or survivor is running and TERM-armed
-  before cancel; an uncancelled control completes; removing polling, teardown
-  assertions or the close wait makes the relevant test fail.
+  handler), `tests/python/test_width_real_readiness.py` with
+  `tests/python/real_readiness.py` (forwarded real-CLI readiness wait observed
+  in the daemon socket wait before SIGINT), and
+  `tests/python/test_width_lifecycle.py`. Evidence: cancellation returns under
+  two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
+  no owned survivor remains, close waits for cleanup before scratch-root
+  removal, Drop waits, and metrics record non-zero samples. Non-vacuity:
+  handoffs prove the child or survivor is running and TERM-armed before cancel;
+  the real-readiness wrapper publishes its markers only after observing the
+  pinned CLI in `unix_stream_data_wait`, and gated dispatch/lease tests prove
+  the expiry occurred before any stage or close child launched; an uncancelled
+  control completes; removing polling, teardown assertions or the close wait
+  makes the relevant test fail.
 - Obligation: `INV-STAGE-ISOLATION`.
   Method: existing `FakeRunner` and stand-in CLI extended per stage with
   targeted fault modes; table tests. Artefacts: `width_driver.rs`,
@@ -1059,9 +1133,10 @@ runner work is required. Add adapter/Python deterministic tests listed above.
 ### EP-M3 Acceptance evidence, docs and delivery
 
 - Gate interrupted-readiness Python test on a CLI wrapper handoff proving the
-  readiness-only invocation is in flight; assert SIGINT-to-`RunCancelled` under
-  two seconds, session match, pre-existing owned process, eventual no survivor,
-  clean follow-up case.
+  readiness-only invocation is in flight, including a forwarded wrapper that
+  waits for the real pinned CLI to enter its daemon socket wait before
+  signalling; assert SIGINT-to-`RunCancelled` under two seconds, session match,
+  pre-existing owned process, eventual no survivor, clean follow-up case.
 - Update ADR 0002 (amendment closing #25 strict deadline and staged execution),
   `docs/gallus-design.md` §9/§11, `docs/users-guide.md` cancellation and budget
   behaviour, `docs/developers-guide.md` modules/events/tests; keep completed

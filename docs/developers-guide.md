@@ -360,21 +360,29 @@ interrupt and `cancellation_return_ms` for the request to return. Pending
 expiry is reported by the caller outside the run-state lock with the caller's
 measured elapsed wait; if completion wins the race, the final result is
 returned without an expiry event. The library uses only the tracing and metrics
-facades and installs neither a subscriber nor a recorder. The process runner
-bounds every phase by one absolute deadline. A subprocess is waited for until
-the budget less a reserved teardown, and the reap and the post-exit drain are
-both capped by the same deadline, so a `close` that times out returns inside
-the whole-case budget rather than adding its own graces on top. A killed child
-keeps a small drain floor so a timeout is still reported as a timeout. Cleanup
-after a cancellation caps the graceful close at one second
-(`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when the
-cancellation was already requested; a cancellation that arrives while the close
-is running still stops it promptly. A close that reaches that capped deadline
-is not recorded as a cleanup failure: the survivor scan decides whether the
-tree was terminated, quarantining the slot on any owned or unverified survivor.
-Survivor verification runs even after the whole-case deadline, with one fresh
-bounded allowance of the cleanup budget so a delayed cleanup cannot skip the
-scan. See [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
+facades and installs neither a subscriber nor a recorder. The supervisor shares
+the caller's original start instant through `CaseRun::start_at`, so dispatch
+and lease-acquisition delay count against the same budget. An expired dispatch
+or lease acquisition is rejected with a `dispatch`-phase timeout before any
+measurement stage launches; a lease acquired just before expiry still gets
+verified survivor cleanup and directory removal without spawning a close child.
+`SystemRunner::run_observed` computes its representable deadline and rejects a
+zero-budget command before spawning, preserving cancellation precedence over
+timeout. The process runner bounds every phase by one absolute deadline. A
+subprocess is waited for until the budget less a reserved teardown, and the
+reap and the post-exit drain are both capped by the same deadline, so a `close`
+that times out returns inside the whole-case budget rather than adding its own
+graces on top. A killed child keeps a small drain floor so a timeout is still
+reported as a timeout. Cleanup after a cancellation caps the graceful close at
+one second (`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when
+the cancellation was already requested; a cancellation that arrives while the
+close is running still stops it promptly. A close that reaches that capped
+deadline is not recorded as a cleanup failure: the survivor scan decides
+whether the tree was terminated, quarantining the slot on any owned or
+unverified survivor. Survivor verification runs even after the whole-case
+deadline, with one fresh bounded allowance of the cleanup budget so a delayed
+cleanup cannot skip the scan. See
+[design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
@@ -419,9 +427,12 @@ rescan rather than a termination error; `drain.rs` tracks outstanding
 supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
 `drain_guard` can wait for them before process exit or during unwinding; and the
 `width_driver*.rs` test modules cover staging, prompt cancellation, admission
-retention, delayed removal and quarantine, drain-guard unwinding, one-shot
-telemetry panics after unverified cleanup and before lease ownership, and
-oversized probe preparation with injected seams and a stand-in CLI.
+retention, delayed removal and quarantine, shared-launch-deadline rejection at
+gated dispatch and lease acquisition (`width_driver_launch_deadline.rs` with
+`ManualClock`, `GatedAdmission`, and `LeaseGateClock` seams in
+`width_driver_deadline_support.rs`), drain-guard unwinding, one-shot telemetry
+panics after unverified cleanup and before lease ownership, and oversized probe
+preparation with injected seams and a stand-in CLI.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -473,7 +484,12 @@ The Python development dependencies are pinned in
 `cyclopts>=4.3,<5`. `make width-extension` creates `target/python-venv` on
 Python 3.14 and installs those packages before building the extension; nothing
 is installed globally. `make width-python` runs the pytest suite in that
-environment.
+environment. The real-readiness acceptance test
+(`tests/python/test_width_real_readiness.py` with the forwarding wrapper in
+`tests/python/real_readiness.py`) forwards every batch to the pinned CLI and
+publishes the real CLI identity only after observing it in the daemon
+Unix-socket wait, so its SIGINT interrupts a real in-flight readiness wait
+rather than the blocked stand-in used by the prompt-cancellation tests.
 
 `make test-scripts` runs `python -m pytest tests/scripts -q` against the
 development Python environment. It requires the pinned packages in
