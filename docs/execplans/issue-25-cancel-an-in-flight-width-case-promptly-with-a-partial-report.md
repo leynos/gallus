@@ -160,11 +160,27 @@ within 200.
 The nineteenth repair round (drop telemetry panics deferred until every drained
 supervisor is awaited, retry-close wait gating, a caller-span `current_span`
 witness for the span-entry panic regression, and documentation corrections)
-brings the verified working-tree comparison to 99 non-ExecPlan files, 13,555
+brings the verified working-tree comparison to 99 non-ExecPlan files, 13,557
 net code lines, 173 net configuration lines and 730 net documentation lines
-(ExecPlan excluded; untracked new files included). All four counts remain
-within the current 100-file, 13,500-code, 200-configuration and
-800-documentation ceilings.
+(ExecPlan excluded; untracked new files included). The file, configuration and
+documentation counts remain within the current 100-file, 200-configuration and
+800-documentation ceilings, but the code count exceeds the 13,500-line ceiling
+by 57 lines.
+
+The twentieth repair round (pre-spawn absolute deadline recheck with a gated
+expiry regression) keeps the comparison at 99 non-ExecPlan files, 13,557 net
+code lines, 173 net configuration lines and 730 net documentation lines.
+
+The twenty-first repair round moves the launch deadline regressions into
+`width_driver_process_deadline.rs` and adds a gated post-spawn regression that
+holds the first clock read after the child starts, proves the original wait
+deadline governs the timeout, and requires the child to be terminated and
+reaped. That round brings the verified working-tree comparison to 100
+non-ExecPlan files, 13,766 net code lines, 173 net configuration lines and 745
+net documentation lines (ExecPlan excluded; untracked new files included).
+Under the same owner instruction and direction to action all requested review
+changes, the code ceiling is revised to 14,000 net code lines; the file,
+configuration and documentation ceilings remain 100, 200 and 800.
 
 ### Dependency escalation (recorded 2026-12-23)
 
@@ -648,6 +664,26 @@ development-only addition.
   after resolution and proves the marker executable never starts, and the
   design, developer and users' guides document that scheduling and the OS spawn
   are not atomic. Validation passed on this head: `make fmt`, `make check-fmt`,
+  `make markdownlint`, `make spelling`, `make lint` (including Python clippy
+  and Whitaker), `make test` (nextest 371 passed, 26 skipped; 7 doctests) and
+  `make test TEST_CMD=test` (259 and 112 passed, 16 and 10 ignored; 7 doctests),
+  `make test-ui`, `make test-workflow-contracts`, `make test-scripts` (54
+  passed), Python crate tests (29 passed, 4 ignored), `ruff check tests/python`,
+  `make width-adapter` (8 passed), `make width-python` (29 passed),
+  `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
+  `make nixie`, and `make audit` (no vulnerabilities; one allowed unmaintained
+  warning).
+- [x] (2026-12-24 21:35Z) Twenty-first repair round, addressing the ExecPlan
+  reassessment at `6fd0393`: the launch deadline regressions moved into
+  `width_driver_process_deadline.rs`, which now holds both the gated pre-spawn
+  expiry check and a gated post-spawn regression. The post-spawn test holds the
+  first clock read after the child records its PID, advances past the original
+  wait allowance while the child is alive, and requires a prompt batch timeout
+  with the child terminated, reaped and absent from its process group;
+  replacing the anchored wait deadline with a fresh budget makes it fail. The
+  Tolerances and decision-log counts now match the measured comparison, and the
+  code ceiling is revised to 14,000 net code lines under the same owner
+  authorization. Validation passed on this tree: `make fmt`, `make check-fmt`,
   `make markdownlint`, `make spelling`, `make lint` (including Python clippy
   and Whitaker), `make test` (nextest 371 passed, 26 skipped; 7 doctests) and
   `make test TEST_CMD=test` (259 and 112 passed, 16 and 10 ignored; 7 doctests),
@@ -1188,20 +1224,38 @@ development-only addition.
   `tracing-core` as a development dependency only because `tracing` 0.1.44 does
   not publicly export `Current`. The design, migration and users' guides are
   aligned with the verified-cleanup admission rule and the drop wait. The
-  comparison against the base is now 99 non-ExecPlan files, 13,555 net code
-  lines, 173 net configuration lines and 730 net documentation lines, all
-  within the existing ceilings.
+  comparison against the base is now 99 non-ExecPlan files, 13,557 net code
+  lines, 173 net configuration lines and 730 net documentation lines; the code
+  count was 57 lines over the then-current 13,500 ceiling, and that overrun and
+  the authorized ceiling revision are recorded in Tolerances.
 - D39. The original-issue reassessment at `0dcc218` reported a remaining
   pre-spawn expiry gap. `SystemRunner::run_observed` now rechecks the absolute
   deadline together with cancellation immediately before spawning, returning a
   pre-launch batch timeout when it has passed. A gated regression in
-  `width_driver_process_cancel.rs` holds the runner's second clock read after
+  `width_driver_process_deadline.rs` holds the runner's second clock read after
   deadline resolution, advances time past a half-second absolute deadline, and
   asserts the marker executable never starts, the failure is not launched, and
-  it is a batch timeout; removing the recheck makes that test fail. The design,
-  developer and users' guides document that scheduling and the OS spawn are not
-  atomic, so the recheck bounds but does not eliminate the interval between
-  observation and child start.
+  it is a batch timeout; removing the recheck makes that test fail. A second
+  gated regression in the same module gates the first clock read after the
+  child has started, advances past the original wait allowance while the child
+  is running, and requires a prompt batch timeout with the child terminated,
+  reaped, and absent from its process group; replacing the anchored wait
+  deadline with a fresh one makes that test fail. The design, developer and
+  users' guides document that scheduling and the OS spawn are not atomic, so
+  the recheck bounds but does not eliminate the interval between observation
+  and child start.
+- D40. The ExecPlan reassessment at `6fd0393` found that the delayed-setup
+  regression had moved before `spawn()` and no longer proved the post-spawn
+  wait boundary. The launch deadline regressions now live in
+  `width_driver_process_deadline.rs`, which holds both the pre-spawn expiry
+  check and a gated post-spawn regression: the post-spawn test gates the first
+  clock read after the child records its PID, advances past the original wait
+  allowance while the child is alive, and asserts a prompt batch timeout with
+  the child terminated, reaped and absent from its process group. Replacing the
+  anchored wait deadline with a fresh budget makes that test fail. The same
+  reassessment noted that the recorded code count exceeded its ceiling; the
+  accurate counts at `6fd0393` and after this round, and the resulting ceiling
+  revision, are recorded in Tolerances.
 
 ## Outcomes & retrospective
 
@@ -1357,33 +1411,35 @@ owns admission, slot and lease until cleanup finishes.
   deterministic handoffs. Artefacts:
   `src/agent_browser/width_driver_process_cancel.rs` (blocked child and
   lingering descendant cancelled with handoff files and post-run teardown
-  assertions), `width_driver_live.rs` and `width_driver_live_cancel.rs`
-  (blocked readiness with recorded handoff; cancellation leaves no survivor),
-  `width_driver_launch_deadline.rs` and `width_driver_deadline_support.rs`
-  (gated dispatch, lease acquisition and gated stage launch through the real
-  `SystemRunner` past the shared deadline launch no child while verifying
-  cleanup; a cancellation before gate release also starts no child; zero-budget
-  runner tests spawn no child), `width_driver_scan_retry.rs` (a
-  deadline-truncated initial scan retries once, terminates the owned survivor
-  and verifies cleanup; a second truncation fails closed without terminating),
-  `width_driver_handoff_snapshot.rs` (blocked quarantine telemetry retains the
-  known survivor cleanup failure and unfinished handoff in deadline, expiry and
-  interrupt snapshots), `width_driver_cancel_ownership.rs` (already-cancelled
-  close receives no token; in-flight close observes later cancellation; drain
-  waits), `width_driver_clock.rs` (dispatch and lease delay count against the
-  caller's shared budget), `width_driver_snapshot.rs` (failure and batch
-  snapshot stay coherent), `width_driver_observability.rs`,
-  `width_driver_metrics.rs` and `width_driver_gauge.rs` (exact elapsed samples,
-  completion precedence, wait/expiry read-only behaviour, non-zero recorded
-  metric values, drain-to- zero, cross-adapter gauge aggregation, paired
-  thread-local recorder identity, defined late-recorder behaviour, with
-  scenarios isolated in child processes for both test runners),
-  `width_driver_admission_property.rs` (generated event sequences preserve
-  admission withholding only for unverified cleanup, quarantine on failed
-  verification, cross-adapter `Busy`, and quarantined-slot unavailability),
-  `width_driver_delayed_cleanup.rs` (delayed removal and termination keep
-  ownership), `width_driver_live_delayed.rs` (default 30-second budget with
-  gated removal), `tests/python/test_width_isolation.py`,
+  assertions), `width_driver_process_deadline.rs` (pre-spawn expiry rejects
+  without starting a child; a post-spawn delay times out promptly and
+  terminates and reaps the child), `width_driver_live.rs` and
+  `width_driver_live_cancel.rs` (blocked readiness with recorded handoff;
+  cancellation leaves no survivor), `width_driver_launch_deadline.rs` and
+  `width_driver_deadline_support.rs` (gated dispatch, lease acquisition and
+  gated stage launch through the real `SystemRunner` past the shared deadline
+  launch no child while verifying cleanup; a cancellation before gate release
+  also starts no child; zero-budget runner tests spawn no child),
+  `width_driver_scan_retry.rs` (a deadline-truncated initial scan retries once,
+  terminates the owned survivor and verifies cleanup; a second truncation fails
+  closed without terminating), `width_driver_handoff_snapshot.rs` (blocked
+  quarantine telemetry retains the known survivor cleanup failure and
+  unfinished handoff in deadline, expiry and interrupt snapshots),
+  `width_driver_cancel_ownership.rs` (already-cancelled close receives no
+  token; in-flight close observes later cancellation; drain waits),
+  `width_driver_clock.rs` (dispatch and lease delay count against the caller's
+  shared budget), `width_driver_snapshot.rs` (failure and batch snapshot stay
+  coherent), `width_driver_observability.rs`, `width_driver_metrics.rs` and
+  `width_driver_gauge.rs` (exact elapsed samples, completion precedence,
+  wait/expiry read-only behaviour, non-zero recorded metric values, drain-to-
+  zero, cross-adapter gauge aggregation, paired thread-local recorder identity,
+  defined late-recorder behaviour, with scenarios isolated in child processes
+  for both test runners), `width_driver_admission_property.rs` (generated event
+  sequences preserve admission withholding only for unverified cleanup,
+  quarantine on failed verification, cross-adapter `Busy`, and quarantined-slot
+  unavailability), `width_driver_delayed_cleanup.rs` (delayed removal and
+  termination keep ownership), `width_driver_live_delayed.rs` (default
+  30-second budget with gated removal), `tests/python/test_width_isolation.py`,
   `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
   handler), `tests/python/test_width_real_readiness.py` with
   `tests/python/real_readiness.py` (forwarded real-CLI readiness request
@@ -1397,13 +1453,15 @@ owns admission, slot and lease until cleanup finishes.
   the real-readiness wrapper publishes its markers only after observing the
   serialized `wait` request write and the pinned CLI in
   `unix_stream_data_wait`, and gated dispatch/lease tests prove the expiry or
-  cancellation occurred before any stage or close child launched; the
-  delayed-setup regression advances the clock only after deadline resolution
-  and requires a prompt timeout, while the scan-retry regression records the
-  exact scan/terminate order and fresh deadline; the blocked-telemetry
-  regression proves the supervisor is unfinished while the snapshots read the
-  published failure; an uncancelled control completes; removing polling,
-  teardown assertions or the close wait makes the relevant test fail.
+  cancellation occurred before any stage or close child launched; the pre-spawn
+  regression advances the clock after deadline resolution and requires a
+  rejected launch, the post-spawn regression advances it after the child is
+  visibly running and requires a prompt timeout with the child terminated and
+  reaped, while the scan-retry regression records the exact scan/terminate
+  order and fresh deadline; the blocked-telemetry regression proves the
+  supervisor is unfinished while the snapshots read the published failure; an
+  uncancelled control completes; removing polling, teardown assertions or the
+  close wait makes the relevant test fail.
 - Obligation: `INV-STAGE-ISOLATION`.
   Method: existing `FakeRunner` and stand-in CLI extended per stage with
   targeted fault modes; table tests. Artefacts: `width_driver.rs`,

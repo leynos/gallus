@@ -1,14 +1,11 @@
-//! Wait-deadline and cancellation tests for the process runner.
+//! Process cancellation tests for the bounded runner.
+//!
+//! Launch deadline and post-spawn wait-deadline regressions live in
+//! `width_driver_process_deadline.rs`.
 
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
-    },
     thread,
     time::{Duration, Instant},
 };
@@ -18,7 +15,6 @@ use crate::{
     agent_browser::{
         process::{Deadline, ProcessRunner, ProcessSpec, SystemRunner},
         termination,
-        trace::Clock,
     },
     case::{CancellationToken, MeasurementFailure},
 };
@@ -195,162 +191,5 @@ fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
     settle_dead(
         descendant_pid,
         "the lingering descendant after cancelled collection",
-    );
-}
-
-/// A clock that gates its second read so a test can expire a deadline after
-/// resolution and before the runner's pre-spawn check.
-struct PreSpawnGateClock {
-    base: Instant,
-    offset_nanos: AtomicU64,
-    calls: AtomicU64,
-    reached: mpsc::Sender<()>,
-    release: Mutex<Option<mpsc::Receiver<()>>>,
-}
-
-impl PreSpawnGateClock {
-    fn advance(&self, duration: Duration) {
-        let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
-        self.offset_nanos.fetch_add(nanos, Ordering::SeqCst);
-    }
-}
-
-impl Clock for PreSpawnGateClock {
-    fn now(&self) -> Instant {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
-            let _ = self.reached.send(()).ok();
-            if let Some(receiver) = self.release.lock().ok().and_then(|mut slot| slot.take()) {
-                receiver
-                    .recv_timeout(Duration::from_secs(5))
-                    .expect("the pre-spawn gate must be released within the bound");
-            }
-        }
-        self.base
-            .checked_add(Duration::from_nanos(
-                self.offset_nanos.load(Ordering::SeqCst),
-            ))
-            .unwrap_or(self.base)
-    }
-}
-
-/// An expiry observed after deadline resolution and before spawning must
-/// reject the launch without starting the executable.
-#[test]
-fn an_expiry_after_deadline_resolution_starts_no_child() {
-    let root = tempfile::TempDir::new().expect("the marker root should exist");
-    let marker = root.path().join("spawned");
-    let marker_text = shell_path(&marker);
-    let base = Instant::now();
-    let (reached_tx, reached_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let clock = Arc::new(PreSpawnGateClock {
-        base,
-        offset_nanos: AtomicU64::new(0),
-        calls: AtomicU64::new(0),
-        reached: reached_tx,
-        release: Mutex::new(Some(release_rx)),
-    });
-    let gate_clock = Arc::clone(&clock);
-    let releaser = thread::spawn(move || {
-        reached_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the runner must resolve the deadline before the pre-spawn check");
-        gate_clock.advance(Duration::from_secs(1));
-        release_tx
-            .send(())
-            .expect("the pre-spawn gate must release after the clock advances");
-    });
-    let spec = ProcessSpec {
-        program: PathBuf::from("/bin/sh"),
-        arguments: vec![
-            OsString::from("-c"),
-            OsString::from(format!("printf spawned > '{marker_text}'")),
-        ],
-        environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
-        working_directory: None,
-        stdin: Vec::new(),
-        deadline: Deadline::at(base + Duration::from_millis(500)),
-        cancellation: None,
-        started_event: None,
-    };
-    let outcome = SystemRunner::new(clock as Arc<dyn Clock>).run_observed(&spec);
-    releaser
-        .join()
-        .expect("the pre-spawn gate thread should finish");
-    let Err(failure) = outcome else {
-        panic!("an expiry after resolution must reject the launch: {outcome:?}");
-    };
-    assert!(
-        !marker.exists(),
-        "a rejected pre-spawn launch must not start the executable: {}",
-        marker.display()
-    );
-    assert!(
-        !failure.is_launched(),
-        "an expiry after resolution is a pre-launch rejection: {failure:?}"
-    );
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Timeout { phase } if phase == "batch"
-        ),
-        "the rejected launch must report a batch timeout: {failure:?}"
-    );
-}
-
-/// A clock that reports a setup delay after its first deadline resolution.
-struct DelayedAfterResolutionClock {
-    base: Instant,
-    delay: Duration,
-    resolved: AtomicBool,
-}
-
-impl Clock for DelayedAfterResolutionClock {
-    fn now(&self) -> Instant {
-        if self.resolved.swap(true, Ordering::SeqCst) {
-            self.base.checked_add(self.delay).unwrap_or(self.base)
-        } else {
-            self.base
-        }
-    }
-}
-
-/// A setup delay after the deadline is resolved must not give the child wait
-/// a fresh budget from the delayed instant.
-#[test]
-fn a_setup_delay_does_not_grant_the_child_wait_a_fresh_deadline() {
-    let base = Instant::now();
-    let clock = Arc::new(DelayedAfterResolutionClock {
-        base,
-        // The delay crosses the wait allowance (half of the two-second budget)
-        // so a fresh wait deadline would grant real time, while leaving half
-        // of the absolute budget for prompt teardown.
-        delay: Duration::from_millis(1500),
-        resolved: AtomicBool::new(false),
-    });
-    let spec = ProcessSpec {
-        program: PathBuf::from("/bin/sh"),
-        arguments: vec![OsString::from("-c"), OsString::from("exec sleep 30")],
-        environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
-        working_directory: None,
-        stdin: Vec::new(),
-        deadline: Deadline::after(Duration::from_secs(2)),
-        cancellation: None,
-        started_event: None,
-    };
-    let started = Instant::now();
-    let outcome = SystemRunner::new(clock as Arc<dyn Clock>).run(&spec);
-    let elapsed = started.elapsed();
-    assert!(
-        matches!(
-            outcome,
-            Err(MeasurementFailure::Timeout { ref phase }) if phase == "batch"
-        ),
-        "the delayed setup must time out the child wait: {outcome:?}"
-    );
-    assert!(
-        elapsed < Duration::from_millis(500),
-        "the child wait must use the deadline anchored at launch, not a fresh budget from the \
-         delayed clock: took {elapsed:?}"
     );
 }

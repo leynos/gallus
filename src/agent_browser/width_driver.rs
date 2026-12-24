@@ -63,6 +63,8 @@ mod ownership_tests;
 mod panic_telemetry;
 #[path = "width_driver_process_cancel.rs"]
 mod process_cancel_tests;
+#[path = "width_driver_process_deadline.rs"]
+mod process_deadline;
 #[path = "width_driver_process.rs"]
 mod process_tests;
 #[path = "width_driver_scan_retry.rs"]

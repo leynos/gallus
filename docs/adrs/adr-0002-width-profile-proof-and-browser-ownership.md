@@ -300,6 +300,20 @@ The design and migration documentation now describe unverified cleanup as the
 condition that withholds admission and avoid second-person wording. The
 original decisions remain accepted.
 
+## Amendment (2026-12-24): pre-spawn deadline recheck and post-spawn wait
+
+`SystemRunner::run_observed` now rechecks both cancellation and the absolute
+deadline immediately before spawning, so a request or expiry that arrives
+during deadline resolution or command encoding rejects the launch without
+starting a child. Scheduling and the OS spawn are not atomic, so the recheck
+bounds rather than eliminates the interval between observation and child start.
+The launch deadline regressions live in `width_driver_process_deadline.rs`: one
+gates the second clock read after resolution and proves no child starts after
+expiry, and another gates the first clock read after the child starts, advances
+past the original wait allowance, and proves the original deadline governs the
+timeout with the child terminated, reaped and absent from its process group.
+The original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

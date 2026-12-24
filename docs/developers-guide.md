@@ -462,9 +462,10 @@ retention, delayed removal and quarantine, shared-launch-deadline rejection at
 gated dispatch, lease acquisition and gated stage launch through the real
 `SystemRunner` (`width_driver_launch_deadline.rs` with `ManualClock`,
 `GatedAdmission`, and `LeaseGateClock` seams in
-`width_driver_deadline_support.rs`, plus launch cancellation and delayed-setup
-wait-deadline regressions), survivor-scan retry after deadline truncation
-(`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
+`width_driver_deadline_support.rs`, plus launch cancellation, pre-spawn expiry
+and post-spawn wait-deadline regressions in
+`width_driver_process_deadline.rs`), survivor-scan retry after deadline
+truncation (`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
 (`width_driver_handoff_snapshot.rs`), drain-guard unwinding, one-shot telemetry
 panics after unverified cleanup and before lease ownership, a subscriber panic
 while entering the inherited caller span (`width_driver_span_panic.rs`, whose
