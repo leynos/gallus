@@ -154,8 +154,11 @@ subclass carrying a partial result in `report`, when a pending interrupt stops
 the check. The interrupt cancels the in-flight native case: the readiness wait
 or probe process group is terminated promptly, and `check()` raises
 `RunCancelled` within a second or two with a partial `CaseResult` naming the
-owned session, or with no report when the interrupt arrived before a session
-was leased. A signal handler that raises an exception other than
+owned session, or with no `report` attribute when the interrupt arrived before
+a session was leased; use `getattr(error, "report", None)` rather than assuming
+`None`. If cleanup evidence was published before a stalled telemetry callback,
+the partial report retains that known cleanup failure alongside the unfinished
+ownership handoff. A signal handler that raises an exception other than
 `KeyboardInterrupt` keeps its own exception type and message, with the partial
 report attached when one is available. Cleanup continues in the native
 supervisor after `RunCancelled` is raised, and `BrowserViewPool.close()` (or

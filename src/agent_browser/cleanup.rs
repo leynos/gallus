@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use super::{
     AgentBrowserAdapter,
-    cleanup_deadline::VerificationAllowance,
+    cleanup_deadline::{RetryAllowance, VerificationAllowance},
     close::CloseRequest,
     lease::Lease,
-    ownership::{CaseOwnership, OwnershipScan},
-    trace::{duration_millis, duration_millis_f64, failure_category},
+    ownership::{CaseOwnership, OwnershipScan, SCAN_DEADLINE_ERROR},
+    trace::CleanupEvent,
 };
 use crate::case::{CancellationToken, MeasurementFailure};
 
@@ -43,60 +43,6 @@ pub(super) struct CleanupInputs<'a> {
     pub(super) cancellation: Option<&'a CancellationToken>,
     /// Whether a measurement batch launched and may have created a session.
     pub(super) should_close: bool,
-}
-
-struct CleanupEvent {
-    failed: bool,
-    category: &'static str,
-}
-
-impl CleanupEvent {
-    fn new(failure: Option<&MeasurementFailure>) -> Self {
-        failure.map_or(
-            Self {
-                failed: false,
-                category: "none",
-            },
-            |error| Self {
-                failed: true,
-                category: failure_category(error),
-            },
-        )
-    }
-
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "tracing macros expand to many branches; the two fixed levels share one field set"
-    )]
-    fn emit(self, adapter_id: u64, generation: u64, elapsed: Duration) {
-        metrics::histogram!(
-            "gallus.browser.cleanup.duration_ms",
-            "phase" => "cleanup",
-            "category" => self.category
-        )
-        .record(duration_millis_f64(elapsed));
-        if self.failed {
-            tracing::warn!(
-                adapter_id,
-                generation,
-                phase = "cleanup",
-                outcome = "failed",
-                category = self.category,
-                elapsed_ms = duration_millis(elapsed),
-                "browser cleanup finished"
-            );
-        } else {
-            tracing::debug!(
-                adapter_id,
-                generation,
-                phase = "cleanup",
-                outcome = "completed",
-                category = self.category,
-                elapsed_ms = duration_millis(elapsed),
-                "browser cleanup finished"
-            );
-        }
-    }
 }
 
 /// The survivor inspection outcome: failures are reported independently of
@@ -129,14 +75,17 @@ impl AgentBrowserAdapter {
         generation: u64,
         verification: &mut VerificationAllowance,
     ) -> SurvivorInspection {
-        // The scan itself is bounded by `initial_deadline`: a `/proc` walk can outlast
-        // the budget under load, and a truncated walk is a failure, not a clean
-        // result, so an unvisited process is never assumed absent.
-        let initial_deadline = verification.deadline_at(self.support.clock.now());
-        let scan = match self.scan_survivors_before(ownership, generation, initial_deadline) {
-            Ok(scan) => scan,
-            Err(failure) => return SurvivorInspection::unverified(Some(failure)),
-        };
+        // The scan itself is bounded by the current deadline: a `/proc` walk can
+        // outlast the budget under load, and a truncated walk is a failure, not
+        // a clean result, so an unvisited process is never assumed absent. A
+        // first scan that crosses the original deadline receives one retry
+        // under a fresh bounded allowance before cleanup gives up, so an owned
+        // survivor is still found and terminated rather than left unverified.
+        let (scan, initial_deadline) =
+            match self.initial_survivor_scan(ownership, generation, verification) {
+                Ok(result) => result,
+                Err(failure) => return SurvivorInspection::unverified(Some(failure)),
+            };
         // Verified-owned processes are terminated first, whatever else the
         // scan found, so a labelled stranger cannot strand the real workload.
         // The grace is the configured survivor grace capped by what is left of
@@ -179,6 +128,28 @@ impl AgentBrowserAdapter {
         SurvivorInspection {
             failure: termination.or(rescan),
             is_ownership_verified,
+        }
+    }
+
+    fn initial_survivor_scan(
+        &self,
+        ownership: &CaseOwnership,
+        generation: u64,
+        verification: &mut VerificationAllowance,
+    ) -> Result<(OwnershipScan, Option<Instant>), MeasurementFailure> {
+        let deadline = verification.deadline_at(self.support.clock.now());
+        match self.scan_survivors_before(ownership, generation, deadline) {
+            Ok(scan) => Ok((scan, deadline)),
+            Err(failure) if is_deadline_truncated(&failure) => {
+                let RetryAllowance::Deadline(retry_deadline) =
+                    verification.start_fresh_after_truncation(self.support.clock.now())
+                else {
+                    return Err(failure);
+                };
+                self.scan_survivors_before(ownership, generation, retry_deadline)
+                    .map(|scan| (scan, retry_deadline))
+            }
+            Err(failure) => Err(failure),
         }
     }
 
@@ -247,6 +218,11 @@ fn survivor_state(
         "{} owned processes survived close",
         scan.owned.len()
     )))
+}
+
+/// Reports whether a scan stopped because its bounded walk reached the deadline.
+fn is_deadline_truncated(failure: &MeasurementFailure) -> bool {
+    matches!(failure, MeasurementFailure::Cleanup(detail) if detail.contains(SCAN_DEADLINE_ERROR))
 }
 
 /// A cleanup failure for processes that carry only a label match.

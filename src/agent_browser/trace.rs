@@ -77,6 +77,61 @@ pub(super) fn record_spawn_failure(adapter_id: u64) {
     );
 }
 
+/// Bounded telemetry emitted when one cleanup pass finishes.
+pub(super) struct CleanupEvent {
+    failed: bool,
+    category: &'static str,
+}
+
+impl CleanupEvent {
+    pub(super) fn new(failure: Option<&MeasurementFailure>) -> Self {
+        failure.map_or(
+            Self {
+                failed: false,
+                category: "none",
+            },
+            |error| Self {
+                failed: true,
+                category: failure_category(error),
+            },
+        )
+    }
+
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "tracing macros expand to many branches; the two fixed levels share one field set"
+    )]
+    pub(super) fn emit(self, adapter_id: u64, generation: u64, elapsed: Duration) {
+        metrics::histogram!(
+            "gallus.browser.cleanup.duration_ms",
+            "phase" => "cleanup",
+            "category" => self.category
+        )
+        .record(duration_millis_f64(elapsed));
+        if self.failed {
+            tracing::warn!(
+                adapter_id,
+                generation,
+                phase = "cleanup",
+                outcome = "failed",
+                category = self.category,
+                elapsed_ms = duration_millis(elapsed),
+                "browser cleanup finished"
+            );
+        } else {
+            tracing::debug!(
+                adapter_id,
+                generation,
+                phase = "cleanup",
+                outcome = "completed",
+                category = self.category,
+                elapsed_ms = duration_millis(elapsed),
+                "browser cleanup finished"
+            );
+        }
+    }
+}
+
 pub(super) const fn outcome_category(outcome: &MeasurementOutcome) -> &'static str {
     match (&outcome.failure, &outcome.cleanup, &outcome.measurement) {
         (Some(failure), ..) => failure_category(failure),

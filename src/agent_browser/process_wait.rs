@@ -19,15 +19,16 @@ pub(crate) const CANCEL_POLL: Duration = Duration::from_millis(25);
 
 /// Waits for the child in bounded slices so cancellation is observed promptly.
 ///
-/// A cancellation observed during the wait returns an interrupted outcome that
-/// the caller turns into `Cancelled` after confirmed teardown.
+/// `deadline` is the absolute end of the wait allowance, so spawn or setup
+/// delay cannot grant a fresh budget. A cancellation observed during the wait
+/// returns an interrupted outcome that the caller turns into `Cancelled` after
+/// confirmed teardown.
 pub(super) fn wait_for_child(
     child: &mut Child,
-    budget: Duration,
+    deadline: Option<Instant>,
     cancellation: Option<&CancellationToken>,
     clock: &dyn Clock,
 ) -> WaitOutcome {
-    let deadline = clock.now().checked_add(budget);
     loop {
         let remaining = deadline.map_or(Duration::MAX, |limit| {
             limit.saturating_duration_since(clock.now())
@@ -50,14 +51,13 @@ pub(super) fn wait_for_child(
 }
 
 /// Waits for the standard-input writer to report whether it handed the whole
-/// input to the child, bounded by `budget` and cancellation.
+/// input to the child, bounded by the absolute `deadline` and cancellation.
 pub(super) fn wait_for_handoff(
     receiver: &mpsc::Receiver<bool>,
-    budget: Duration,
+    deadline: Option<Instant>,
     cancellation: Option<&CancellationToken>,
     clock: &dyn Clock,
 ) -> bool {
-    let deadline = clock.now().checked_add(budget);
     loop {
         if cancellation.is_some_and(CancellationToken::is_cancelled) {
             return false;
@@ -105,17 +105,14 @@ pub(super) fn receive_stream(
 mod tests {
     //! Tests for cancellation classification when the wait budget is exhausted.
 
-    use std::{
-        process::{Child, Command, Stdio},
-        time::Duration,
-    };
+    use std::process::{Child, Command, Stdio};
 
     use super::{
         super::process_outcome::{Collection, resolve},
         wait_for_child,
     };
     use crate::{
-        agent_browser::trace::SystemClock,
+        agent_browser::trace::{Clock, SystemClock},
         case::{CancellationToken, MeasurementFailure},
     };
 
@@ -145,7 +142,8 @@ mod tests {
     /// Resolves a zero-budget wait for a live child under an optional token.
     fn zero_budget_outcome(token: Option<&CancellationToken>) -> Option<MeasurementFailure> {
         let mut child = ChildGuard::sleeping();
-        let wait = wait_for_child(&mut child.0, Duration::ZERO, token, &SystemClock);
+        let deadline = Some(SystemClock.now());
+        let wait = wait_for_child(&mut child.0, deadline, token, &SystemClock);
         resolve(
             wait,
             Collection::Complete {

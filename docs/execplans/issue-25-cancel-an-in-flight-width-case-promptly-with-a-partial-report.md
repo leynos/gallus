@@ -145,6 +145,18 @@ lines and the documentation ceiling to 680 net lines; the file and
 configuration ceilings remain 95 and 200, and the file count remains within the
 ceiling.
 
+The eighteenth repair round (pre-spawn cancellation and absolute wait deadlines
+with gated cancellation and delayed-setup regressions, one fresh retry for a
+deadline-truncated initial survivor scan, cleanup evidence in caller snapshots
+with a blocked-telemetry regression, a command-specific real-readiness witness,
+and migration-guide corrections) brings the verified working-tree comparison to
+96 non-ExecPlan files, 13,086 net code lines, 171 net configuration lines and
+691 net documentation lines (ExecPlan excluded; untracked new files included).
+Under the same owner instruction and direction to action all requested review
+changes, the file, code and documentation ceilings are revised to 100 files,
+13,500 net code lines and 800 net documentation lines; configuration remains
+within 200.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -562,6 +574,32 @@ development-only addition.
   passed), `make width-python` (29 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit` (no
   vulnerabilities; one allowed unmaintained warning).
+- [x] (2026-12-24 02:30Z) Eighteenth repair round, addressing the current
+  issue, ExecPlan and documentation assessments: `SystemRunner` now checks
+  cancellation immediately before spawning as well as at launch entry and
+  anchors its stdin handoff and child waits to the original launch instant,
+  capped by the shared absolute deadline, with a gated launch-cancellation
+  regression and a delayed-setup wait-deadline regression; a deadline-truncated
+  initial survivor scan retries once under a fresh bounded
+  `VerificationAllowance` and terminates an owned survivor before cleanup
+  finishes, while a second truncation still fails closed; deadline,
+  polling-expiry and interrupt snapshots read cleanup evidence published before
+  telemetry and retain a known cleanup failure alongside any unfinished
+  ownership handoff, with a blocked-telemetry regression isolated in a child
+  process; the real-readiness wrapper runs the forwarded CLI under `strace`,
+  witnesses the serialized `wait` request with a write-family trace call and
+  the requested selector before publishing the real identity, and the handoff
+  regressions wait for a complete `REAL_READINESS` log entry; the migration
+  guide now treats `report` as absent before a lease and uses `getattr`.
+  Validation passed: `make fmt`, `make check-fmt`, `make lint` (including
+  Python clippy and Whitaker), `make test` (nextest 370 passed, 26 skipped; 7
+  doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make markdownlint` (28 files, 0 issues), `make spelling`,
+  `make test-scripts` (54 passed), Python crate tests (28 passed, 3 ignored),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (29 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning).
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -679,6 +717,28 @@ development-only addition.
   in `src/agent_browser/width_driver_deadline_support.rs`. Impact: expired
   dispatch and expired lease rejection are both testable without real time
   delays, and the gated lease test also proves no close child is spawned.
+
+- Observation: a truncated initial survivor scan can cross the original
+  whole-case deadline while `/proc` is being walked, leaving partial results
+  discarded and an owned survivor alive if cleanup returns immediately.
+  Evidence: `cleanup.rs` initial scan path and the CodeRabbit issue assessment.
+  Impact: cleanup now retries a deadline-truncated initial scan once under the
+  one fresh bounded allowance, then terminates verified survivors and rescans;
+  a started allowance is never renewed, so a second truncation fails closed.
+- Observation: the supervisor publishes its completed cleanup outcome before
+  quarantine telemetry, but `wait_until_since`, `expire_wait` and
+  `cancellation_outcome` originally read only `progress`, so a stalled
+  telemetry callback hid a known cleanup failure behind generic pending cleanup
+  or omitted it from an interrupt snapshot. Evidence: `run_supervisor.rs`
+  publication order and `run_wait.rs` snapshot helpers. Impact: snapshots merge
+  the published cleanup record while keeping the unfinished ownership handoff
+  explicit.
+- Observation: `unix_stream_data_wait` alone does not identify which daemon
+  request is pending, because the pinned CLI can also wait on a shutdown
+  request. Evidence: pinned v0.45.0 `connection.rs`; `strace` write tracing
+  shows the serialized JSON request. Impact: the real-readiness wrapper now
+  requires the serialized `wait` action and requested selector in the trace
+  before publishing the real CLI identity and ready marker.
 
 ## Decision log
 
@@ -998,6 +1058,31 @@ development-only addition.
   lines; the code ceiling is revised to 12,400 and the documentation ceiling to
   680 under the same owner authorization.
 
+- D37. The eighteenth repair round keeps the launch and wait boundaries
+  anchored to one absolute deadline. `SystemRunner::run_observed` rejects a
+  cancellation observed immediately before spawning, and `wait_for_handoff` and
+  `wait_for_child` accept the absolute wait deadline anchored to the original
+  launch instant instead of creating fresh deadlines from their current time.
+  `AgentBrowserAdapter::initial_survivor_scan` retries a deadline-truncated
+  initial scan once through
+  `VerificationAllowance::start_fresh_after_truncation`, preserving the
+  no-renewal rule for a started allowance and failing closed on a second
+  truncation. `run_wait.rs` merges the cleanup outcome published before
+  telemetry into deadline, polling-expiry and interrupt snapshots, appending an
+  explicit unfinished-handoff description while retaining a known cleanup
+  failure; a blocked-telemetry isolated-child regression asserts both facts.
+  `tests/python/real_readiness.py` optionally traces the forwarded CLI's
+  write-family calls with `strace`, requires the serialized readiness `wait`
+  request and selector, and identifies the traced child by `/proc` children;
+  `ReadinessHandoff::wait_for_artifacts` waits for a complete `REAL_READINESS`
+  entry. The v0.2.0 migration guide treats `report` as absent before a lease
+  and uses `getattr`. The comparison against the base is now 96 non-ExecPlan
+  files, 13,086 net code lines, 171 net configuration lines and 691 net
+  documentation lines; the file, code and documentation ceilings are revised to
+  100 files, 13,500 net code lines and 800 net documentation lines under the
+  same owner authorization. This decision record itself is part of the ExecPlan
+  excluded from those counts.
+
 ## Outcomes & retrospective
 
 To be filled in at completion.
@@ -1157,37 +1242,48 @@ owns admission, slot and lease until cleanup finishes.
   `width_driver_launch_deadline.rs` and `width_driver_deadline_support.rs`
   (gated dispatch, lease acquisition and gated stage launch through the real
   `SystemRunner` past the shared deadline launch no child while verifying
-  cleanup; zero-budget runner tests spawn no child),
-  `width_driver_cancel_ownership.rs` (already-cancelled close receives no
-  token; in-flight close observes later cancellation; drain waits),
-  `width_driver_clock.rs` (dispatch and lease delay count against the caller's
-  shared budget), `width_driver_snapshot.rs` (failure and batch snapshot stay
-  coherent), `width_driver_observability.rs`, `width_driver_metrics.rs` and
-  `width_driver_gauge.rs` (exact elapsed samples, completion precedence,
-  wait/expiry read-only behaviour, non-zero recorded metric values, drain-to-
-  zero, cross-adapter gauge aggregation, paired thread-local recorder identity,
-  defined late-recorder behaviour, with scenarios isolated in child processes
-  for both test runners), `width_driver_admission_property.rs` (generated event
-  sequences preserve admission withholding only for unverified cleanup,
-  quarantine on failed verification, cross-adapter `Busy`, and quarantined-slot
-  unavailability), `width_driver_delayed_cleanup.rs` (delayed removal and
-  termination keep ownership), `width_driver_live_delayed.rs` (default
-  30-second budget with gated removal), `tests/python/test_width_isolation.py`,
+  cleanup; a cancellation before gate release also starts no child; zero-budget
+  runner tests spawn no child), `width_driver_scan_retry.rs` (a
+  deadline-truncated initial scan retries once, terminates the owned survivor
+  and verifies cleanup; a second truncation fails closed without terminating),
+  `width_driver_handoff_snapshot.rs` (blocked quarantine telemetry retains the
+  known survivor cleanup failure and unfinished handoff in deadline, expiry and
+  interrupt snapshots), `width_driver_cancel_ownership.rs` (already-cancelled
+  close receives no token; in-flight close observes later cancellation; drain
+  waits), `width_driver_clock.rs` (dispatch and lease delay count against the
+  caller's shared budget), `width_driver_snapshot.rs` (failure and batch
+  snapshot stay coherent), `width_driver_observability.rs`,
+  `width_driver_metrics.rs` and `width_driver_gauge.rs` (exact elapsed samples,
+  completion precedence, wait/expiry read-only behaviour, non-zero recorded
+  metric values, drain-to- zero, cross-adapter gauge aggregation, paired
+  thread-local recorder identity, defined late-recorder behaviour, with
+  scenarios isolated in child processes for both test runners),
+  `width_driver_admission_property.rs` (generated event sequences preserve
+  admission withholding only for unverified cleanup, quarantine on failed
+  verification, cross-adapter `Busy`, and quarantined-slot unavailability),
+  `width_driver_delayed_cleanup.rs` (delayed removal and termination keep
+  ownership), `width_driver_live_delayed.rs` (default 30-second budget with
+  gated removal), `tests/python/test_width_isolation.py`,
   `tests/python/test_width_signals.py` (pre-lease interrupt and custom signal
   handler), `tests/python/test_width_real_readiness.py` with
-  `tests/python/real_readiness.py` (forwarded real-CLI readiness wait observed
-  in the daemon socket wait before SIGINT, gated on a final ready marker
-  published after both identities and the log), and
+  `tests/python/real_readiness.py` (forwarded real-CLI readiness request
+  serialized `wait` write and daemon socket wait observed before SIGINT, gated
+  on a final ready marker published after both identities and the log), and
   `tests/python/test_width_lifecycle.py`. Evidence: cancellation returns under
   two seconds (Python) and prompt (adapter), cleanup runs after cancellation,
   no owned survivor remains, close waits for cleanup before scratch-root
   removal, Drop waits, and metrics record non-zero samples. Non-vacuity:
   handoffs prove the child or survivor is running and TERM-armed before cancel;
   the real-readiness wrapper publishes its markers only after observing the
-  pinned CLI in `unix_stream_data_wait`, and gated dispatch/lease tests prove
-  the expiry occurred before any stage or close child launched; an uncancelled
-  control completes; removing polling, teardown assertions or the close wait
-  makes the relevant test fail.
+  serialized `wait` request write and the pinned CLI in
+  `unix_stream_data_wait`, and gated dispatch/lease tests prove the expiry or
+  cancellation occurred before any stage or close child launched; the
+  delayed-setup regression advances the clock only after deadline resolution
+  and requires a prompt timeout, while the scan-retry regression records the
+  exact scan/terminate order and fresh deadline; the blocked-telemetry
+  regression proves the supervisor is unfinished while the snapshots read the
+  published failure; an uncancelled control completes; removing polling,
+  teardown assertions or the close wait makes the relevant test fail.
 - Obligation: `INV-STAGE-ISOLATION`.
   Method: existing `FakeRunner` and stand-in CLI extended per stage with
   targeted fault modes; table tests. Artefacts: `width_driver.rs`,

@@ -183,25 +183,38 @@ impl ProcessRunner for SystemRunner {
 
     fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
         let clock = self.clock.as_ref();
-        // An exhausted allowance rejects the launch before a child exists, so a
-        // delayed supervisor cannot spawn new measurement work after expiry.
+        // An exhausted allowance or a cancellation observed at launch rejects
+        // the command before a child exists, so a delayed supervisor cannot
+        // spawn new measurement work after expiry or interruption.
         let started = clock.now();
         let (deadline, budget) = spec.deadline.resolve(started);
-        if budget.is_zero() {
+        if budget.is_zero() || is_cancelled(spec) {
             return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
         }
-        let mut child = build_command(spec)
+        // Check cancellation immediately before spawning so a request that
+        // arrived during deadline resolution or command encoding still
+        // prevents a new measurement child from starting.
+        let mut command = build_command(spec);
+        if is_cancelled(spec) {
+            return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
+        }
+        let mut child = command
             .spawn()
             .map_err(|error| ProcessFailure::before_launch(spawn_failure(spec, &error)))?;
-        // One absolute deadline bounds the waits, reap and drain. The teardown
-        // graces are reserved from the budget in advance, so their waits cannot
-        // spend the budget and then add a fresh grace on top; synchronous
-        // termination commands can still start after or overrun the deadline
-        // (the accepted residual in issue #25). A short budget instead keeps
-        // half of itself for the wait, because killing a child that had almost
-        // finished is worse than a brief overrun.
+        // One absolute deadline bounds the waits, reap and drain. The wait
+        // budget is anchored to `started`, so spawn and pipe setup time cannot
+        // grant the child a fresh deadline. The teardown graces are reserved
+        // from the budget in advance, so their waits cannot spend the budget
+        // and then add a fresh grace on top; synchronous termination commands
+        // can still start after or overrun the deadline (the accepted residual
+        // in issue #25). A short budget instead keeps half of itself for the
+        // wait, because killing a child that had almost finished is worse than
+        // a brief overrun.
         let teardown = REAP_GRACE + COLLECT_GRACE;
         let wait_budget = (budget / 2).max(budget.saturating_sub(teardown));
+        let wait_deadline = started
+            .checked_add(wait_budget)
+            .map_or(Some(deadline), |limit| Some(limit.min(deadline)));
         let (sender, receiver) = mpsc::channel();
         // A worker that cannot be spawned leaves the already-started child
         // without its pipes drained, so it must be terminated and reaped here.
@@ -225,19 +238,12 @@ impl ProcessRunner for SystemRunner {
                 });
             }
         };
-        let handoff_started = clock.now();
-        let handed_off = wait_for_handoff(&handoff, wait_budget, spec.cancellation.as_ref(), clock);
+        let handed_off =
+            wait_for_handoff(&handoff, wait_deadline, spec.cancellation.as_ref(), clock);
         if handed_off {
             emit_started(spec.started_event);
         }
-        let handoff_elapsed = clock.now().saturating_duration_since(handoff_started);
-        let remaining_wait = wait_budget.saturating_sub(handoff_elapsed);
-        let wait = wait_for_child(
-            &mut child,
-            remaining_wait,
-            spec.cancellation.as_ref(),
-            clock,
-        );
+        let wait = wait_for_child(&mut child, wait_deadline, spec.cancellation.as_ref(), clock);
         if wait.is_unsettled()
             && let Err(cleanup) = terminate(&mut child, deadline, clock)
         {
@@ -275,14 +281,17 @@ fn emit_started(maybe_event: Option<StartedEvent>) {
     );
 }
 
+/// Reports whether the launch token is already cancelled.
+fn is_cancelled(spec: &ProcessSpec) -> bool {
+    spec.cancellation
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+}
+
 /// Builds the pre-launch failure for an expired launch, keeping cancellation
 /// ahead of timeout without spawning a child.
 fn expired_launch_failure(spec: &ProcessSpec) -> MeasurementFailure {
-    let is_cancelled = spec
-        .cancellation
-        .as_ref()
-        .is_some_and(CancellationToken::is_cancelled);
-    if is_cancelled {
+    if is_cancelled(spec) {
         MeasurementFailure::Cancelled {
             batch: BatchOutcome::Unobserved,
         }

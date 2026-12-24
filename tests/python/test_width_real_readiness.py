@@ -2,9 +2,10 @@
 
 Unlike the blocked-stand-in checks, the wrapper here forwards every batch to
 the pinned agent-browser CLI. It publishes the real CLI process identity only
-after the forwarded, closed-stdin readiness batch is observed sleeping in the
-daemon Unix-socket wait, so the test can positively establish that the real
-readiness wait is in flight before signalling.
+after the forwarded, closed-stdin readiness batch's serialized `wait` request
+is observed written to the daemon socket and the real CLI is sleeping in that
+socket wait, so the test can positively establish that the readiness request
+itself is in flight before signalling.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ def test_sigint_interrupts_the_real_forwarded_readiness_wait(tmp_path: Path) -> 
     child = tmp_path / "real_readiness_child.py"
     child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
     wrapper, wrapper_marker, real_marker, ready_marker = forwarding_readiness_wrapper(
-        tmp_path, AGENT_BROWSER
+        tmp_path, AGENT_BROWSER, require_request_evidence=True
     )
     requested = threading.Event()
     server, url = hanging_server(requested)
@@ -187,7 +188,7 @@ class ReadinessHandoff:
         self.process.stdin.close()
 
     def wait_for_artifacts(self) -> None:
-        """Waits until both identities and the readiness log exist."""
+        """Waits until both identities and a complete readiness log entry exist."""
         assert wait_for_path(self.real_marker, 15), (
             "the blocking stand-in CLI should publish its real identity"
         )
@@ -197,8 +198,21 @@ class ReadinessHandoff:
         assert wait_for_path(self.log, 15), (
             "the wrapper should publish its invocation log"
         )
-        assert "REAL_READINESS" in self.log.read_text(encoding="utf-8"), (
-            "the wrapper should log the observed readiness wait"
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            lines = self.log.read_text(encoding="utf-8").splitlines()
+            for line in lines:
+                parts = line.split()
+                if (
+                    len(parts) == 3
+                    and parts[0] == "REAL_READINESS"
+                    and parts[1].isdigit()
+                    and parts[2].isdigit()
+                ):
+                    return
+            time.sleep(0.01)
+        raise AssertionError(
+            "the wrapper should log a complete observed readiness wait entry"
         )
 
     def interrupt(self) -> None:

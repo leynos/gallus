@@ -250,6 +250,32 @@ marker; a gated publication regression proves the ready marker is hidden while
 the gate is held, appears after release, and never appears when the wrapper is
 interrupted first. The original decisions remain accepted.
 
+## Amendment (2026-12-24): bounded launch cancellation and cleanup continuation
+
+The launch boundary now checks the cancellation token immediately before
+spawning as well as before command encoding, so a request that arrives while a
+stage launch is gated cannot start a child. The system runner anchors both the
+stdin handoff wait and the child wait to the original launch instant and caps
+them by the same absolute deadline, so spawn or pipe-setup delay cannot grant a
+fresh wait budget; a gated test delays the path after deadline resolution and
+verifies the child is timed out promptly.
+
+A survivor scan whose walk crosses the original whole-case deadline is retried
+once under the one fresh bounded verification allowance. If the retry finds an
+owned survivor, cleanup still terminates it and performs the required rescan;
+if the retry is truncated again, cleanup fails closed and withholds admission.
+A scan that already used the fresh allowance never starts another, so an
+expired rescan is not renewed. Caller snapshots now read the cleanup evidence
+the supervisor publishes before telemetry: while telemetry is stalled, a
+deadline or polling expiry reports the known cleanup failure alongside the
+unfinished handoff, and an interrupt snapshot includes that failure rather than
+omitting cleanup. The Python readiness acceptance wrapper runs the forwarded
+CLI under `strace` and publishes the real identity only after the serialized
+`wait` request for the requested selector has been written and the real CLI is
+blocked in the daemon socket wait, making the witness command-specific; the
+handoff regressions wait for a complete `REAL_READINESS` log entry rather than
+just the log file's existence. The original decisions remain accepted.
+
 ## Consequences
 
 - The 1.1.2 profile deliberately refuses forms Galen accepts, including

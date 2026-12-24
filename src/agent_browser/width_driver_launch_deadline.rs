@@ -22,7 +22,7 @@ use super::{
     cancel_support::{measure_on, owned_request, short_config},
     deadline_support::{GatedAdmission, LeaseGateClock, ManualClock},
     fake::{FakeRunner, Mode},
-    support::{FakeProcessTable, GateRelease},
+    support::{FakeProcessTable, GateRelease, GatedSystemRunner},
 };
 use crate::{
     agent_browser::{
@@ -31,7 +31,7 @@ use crate::{
         Support,
         admission::{Admission, SharedAdmission},
         fs::SystemDirectoryOps,
-        process::{ProcessFailure, ProcessOutput, ProcessRunner, ProcessSpec, SystemRunner},
+        process::{ProcessRunner, SystemRunner},
         trace::Clock,
     },
     case::{BatchOutcome, CancellationToken, CaseStatus, MeasurementFailure, MeasurementOutcome},
@@ -250,34 +250,19 @@ fn write_marker_cli(fixture: &TempDir, marker: &Path) -> PathBuf {
     fixture.path().join("marker-cli")
 }
 
-/// A real process runner that pauses the first stage after its budget was
-/// calculated, before the runner resolves the launch deadline.
-struct GatedSystemRunner {
-    inner: SystemRunner,
-    reached: mpsc::Sender<()>,
-    release: Mutex<Option<mpsc::Receiver<()>>>,
+struct GatedLaunchFixture {
+    root: TempDir,
+    _fixture: TempDir,
+    marker: PathBuf,
+    clock: Arc<ManualClock>,
+    shared: Arc<SharedAdmission>,
+    reached: mpsc::Receiver<()>,
+    release: mpsc::Sender<()>,
+    run: CaseRun,
 }
 
-impl ProcessRunner for GatedSystemRunner {
-    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
-        self.inner.run(spec)
-    }
-
-    fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
-        if let Some(receiver) = self.release.lock().ok().and_then(|mut slot| slot.take()) {
-            self.reached
-                .send(())
-                .expect("the launch gate must signal that the stage reached it");
-            receiver
-                .recv_timeout(Duration::from_secs(5))
-                .expect("the launch gate must be released within the bound");
-        }
-        self.inner.run_observed(spec)
-    }
-}
-
-#[test]
-fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() {
+/// Builds a real-runner stage launch held at its first invocation gate.
+fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
     let root = TempDir::new().expect("the scratch root should exist");
     let fixture = TempDir::new().expect("the fixture root should exist");
     let marker = fixture.path().join("spawned");
@@ -304,28 +289,66 @@ fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() 
         },
     );
     let started = adapter.now();
-    let run = CaseRun::start_at(adapter, owned_request(), CancellationToken::new(), started);
-    reached_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the first stage must reach the launch gate");
-    let mut release = GateRelease::new(release_tx);
-    clock.advance(Duration::from_secs(1));
-    release.send();
-    let outcome = run.wait_completed();
+    let run = CaseRun::start_at(adapter, owned_request(), token, started);
+    GatedLaunchFixture {
+        root,
+        _fixture: fixture,
+        marker,
+        clock,
+        shared,
+        reached: reached_rx,
+        release: release_tx,
+        run,
+    }
+}
 
+/// Asserts a rejected stage launch started nothing and still cleaned up.
+fn assert_stage_launch_rejected(
+    marker: &Path,
+    root: &TempDir,
+    shared: &SharedAdmission,
+    outcome: &MeasurementOutcome,
+) {
     assert!(
         !marker.exists(),
-        "an expired stage launch must not spawn the configured executable: {}",
+        "a rejected stage launch must not spawn the executable: {}",
         marker.display()
     );
     assert!(
         super::fake::is_empty(root.path()),
-        "cleanup must still remove the expired lease's scratch directory"
+        "cleanup must still remove the rejected lease's scratch directory"
     );
     assert!(
         shared.try_acquire().is_some(),
-        "cleanup must release admission after the expired stage launch"
+        "cleanup must release admission after the rejected stage launch"
     );
+    assert!(
+        outcome.cleanup.is_none(),
+        "no measurement child launched, so cleanup must not invent a failure: {outcome:?}"
+    );
+}
+
+#[test]
+fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() {
+    let GatedLaunchFixture {
+        root,
+        _fixture,
+        marker,
+        clock,
+        shared,
+        reached,
+        release: release_sender,
+        run,
+    } = gated_launch_fixture(CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first stage must reach the launch gate");
+    let mut release = GateRelease::new(release_sender);
+    clock.advance(Duration::from_secs(1));
+    release.send();
+    let outcome = run.wait_completed();
+
+    assert_stage_launch_rejected(&marker, &root, &shared, &outcome);
     assert!(
         matches!(
             outcome.failure.as_ref(),
@@ -333,8 +356,37 @@ fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() 
         ),
         "the expired stage launch must report a batch timeout: {outcome:?}"
     );
+}
+
+#[test]
+fn a_gated_stage_launch_cancelled_before_release_starts_no_child_and_still_cleans_up() {
+    let token = CancellationToken::new();
+    let GatedLaunchFixture {
+        root,
+        _fixture,
+        marker,
+        shared,
+        reached,
+        release: release_sender,
+        run,
+        ..
+    } = gated_launch_fixture(token.clone());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first stage must reach the launch gate");
+    let mut release = GateRelease::new(release_sender);
+    token.cancel();
+    release.send();
+    let outcome = run.wait_completed();
+
+    assert_stage_launch_rejected(&marker, &root, &shared, &outcome);
     assert!(
-        outcome.cleanup.is_none(),
-        "no measurement child launched, so cleanup must not invent a failure: {outcome:?}"
+        matches!(
+            outcome.failure.as_ref(),
+            Some(MeasurementFailure::Cancelled {
+                batch: BatchOutcome::Unobserved
+            })
+        ),
+        "a cancellation before release must outrank timeout: {outcome:?}"
     );
 }

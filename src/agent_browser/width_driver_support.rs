@@ -15,7 +15,7 @@ use crate::{
     agent_browser::{
         CaseRun,
         ownership::{CaseOwnership, OwnershipScan, ProcessTable},
-        process::{ProcessOutput, ProcessRunner, ProcessSpec},
+        process::{ProcessFailure, ProcessOutput, ProcessRunner, ProcessSpec, SystemRunner},
         render_case_result,
         trace::Clock,
     },
@@ -328,6 +328,32 @@ impl ProcessTable for GatedTerminationTable {
                 Err("the termination gate was not released".to_owned())
             }
         }
+    }
+}
+
+/// A real process runner that pauses the first stage after its budget was
+/// calculated, before the runner resolves the launch deadline.
+pub(super) struct GatedSystemRunner {
+    pub(super) inner: SystemRunner,
+    pub(super) reached: mpsc::Sender<()>,
+    pub(super) release: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl ProcessRunner for GatedSystemRunner {
+    fn run(&self, spec: &ProcessSpec) -> Result<ProcessOutput, MeasurementFailure> {
+        self.inner.run(spec)
+    }
+
+    fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
+        if let Some(receiver) = self.release.lock().ok().and_then(|mut slot| slot.take()) {
+            self.reached
+                .send(())
+                .expect("the launch gate must signal that the stage reached it");
+            receiver
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the launch gate must be released within the bound");
+        }
+        self.inner.run_observed(spec)
     }
 }
 

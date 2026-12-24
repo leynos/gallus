@@ -39,6 +39,8 @@ mod fixture;
 mod gauge;
 #[path = "width_driver_guard.rs"]
 mod guard;
+#[path = "width_driver_handoff_snapshot.rs"]
+mod handoff_snapshot;
 #[path = "width_driver_launch_deadline.rs"]
 mod launch_deadline;
 #[path = "width_driver_lease.rs"]
@@ -63,6 +65,8 @@ mod panic_telemetry;
 mod process_cancel_tests;
 #[path = "width_driver_process.rs"]
 mod process_tests;
+#[path = "width_driver_scan_retry.rs"]
+mod scan_retry;
 #[path = "width_driver_snapshot.rs"]
 mod snapshot_tests;
 #[path = "width_driver_span_panic.rs"]

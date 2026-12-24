@@ -16,6 +16,16 @@ enum FreshAllowance {
     Started(Option<Instant>),
 }
 
+/// The result of requesting a fresh retry allowance after a truncated scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RetryAllowance {
+    /// No fresh allowance can start because one already started or no case
+    /// deadline exists.
+    Unavailable,
+    /// The retry is bounded by this deadline (`None` when unrepresentable).
+    Deadline(Option<Instant>),
+}
+
 /// Schedules the bounded deadlines for the initial survivor scan and the
 /// post-termination rescan.
 #[derive(Clone, Copy, Debug)]
@@ -46,12 +56,30 @@ impl VerificationAllowance {
         }
         match self.deadline {
             Some(limit) if now < limit => Some(limit),
-            Some(_) => {
-                let limit = now.checked_add(self.allowance);
-                self.fresh = FreshAllowance::Started(limit);
-                limit
-            }
+            Some(_) => self.start_fresh(now),
             None => None,
         }
+    }
+
+    /// Starts the one fresh allowance after a scan truncated by the original
+    /// case deadline, reporting whether the retry is available.
+    ///
+    /// A deadline-truncated initial scan gets one retry under this allowance;
+    /// a scan that already used a fresh allowance never starts another.
+    pub(super) fn start_fresh_after_truncation(&mut self, now: Instant) -> RetryAllowance {
+        if let FreshAllowance::Started(_) = self.fresh {
+            return RetryAllowance::Unavailable;
+        }
+        match self.deadline {
+            Some(limit) if now < limit => RetryAllowance::Unavailable,
+            Some(_) => RetryAllowance::Deadline(self.start_fresh(now)),
+            None => RetryAllowance::Unavailable,
+        }
+    }
+
+    fn start_fresh(&mut self, now: Instant) -> Option<Instant> {
+        let limit = now.checked_add(self.allowance);
+        self.fresh = FreshAllowance::Started(limit);
+        limit
     }
 }

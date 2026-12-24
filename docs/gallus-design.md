@@ -799,23 +799,27 @@ runs its verified survivor scan and directory removals without spawning a close
 child. Each measurement stage carries the same absolute case deadline past
 command encoding and tracing into the system runner, so a delayed stage launch
 is rejected without spawning a child and a lease whose stage never launched
-gets verified cleanup without a graceful close. The system runner rejects a
-zero-budget command before spawning a child, with cancellation still outranking
-timeout. A deadline expiry returns pending cleanup with the supervisor still
-owning the slot and records the caller's measured elapsed wait; completion that
-wins the race returns the final result without an expiry event. A cleanup that
-fails verification withholds process-wide browser admission, so a fresh adapter
-cannot overlap a possibly live tree; a clean survivor rescan makes a close,
-removal, or termination failure ownership-verified and releases admission. An
-unexpected supervisor panic fails closed the same way: a lease-owning panic
-keeps admission withheld and the slot quarantined, preserves the pending
-cleanup record for pool closure, and releases admission before telemetry runs;
-a panic before lease ownership releases admission without an unverified cleanup
-record. The outer supervisor guard also covers entering the inherited caller
-span, so a tracing subscriber panicking on span entry still publishes a
-terminal outcome and releases waiters. Recursive directory removal and
-synchronous termination commands remain the accepted non-interruptible residual
-in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+gets verified cleanup without a graceful close. The system runner checks
+cancellation immediately before spawning as well as at launch entry, and
+anchors both its stdin handoff and child waits to the original launch instant
+capped by the absolute deadline, so setup delay cannot grant a fresh wait
+budget; it rejects a zero-budget command before spawning a child, with
+cancellation still outranking timeout. A deadline expiry returns pending
+cleanup with the supervisor still owning the slot and records the caller's
+measured elapsed wait; completion that wins the race returns the final result
+without an expiry event. A cleanup that fails verification withholds
+process-wide browser admission, so a fresh adapter cannot overlap a possibly
+live tree; a clean survivor rescan makes a close, removal, or termination
+failure ownership-verified and releases admission. An unexpected supervisor
+panic fails closed the same way: a lease-owning panic keeps admission withheld
+and the slot quarantined, preserves the pending cleanup record for pool
+closure, and releases admission before telemetry runs; a panic before lease
+ownership releases admission without an unverified cleanup record. The outer
+supervisor guard also covers entering the inherited caller span, so a tracing
+subscriber panicking on span entry still publishes a terminal outcome and
+releases waiters. Recursive directory removal and synchronous termination
+commands remain the accepted non-interruptible residual in
+[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.
 
@@ -1186,10 +1190,12 @@ capabilities remain proposals.
   stopping at that cap is not itself a cleanup failure, and the survivor scan
   decides whether the tree was terminated, quarantining the slot on any owned
   or unverified survivor. Survivor verification still runs after the whole-case
-  deadline with a fresh bounded allowance; a termination that crosses the
-  deadline starts that one allowance for the required rescan, while an
-  allowance already started is reused exactly and never renewed. A bounded
-  `measure` that returns with cleanup pending requires callers to run
+  deadline with a fresh bounded allowance; a deadline-truncated initial scan
+  retries once under that allowance so an owned survivor is still terminated,
+  and a termination that crosses the deadline starts the allowance for the
+  required rescan, while an allowance already started is reused exactly and
+  never renewed and a second truncation fails closed. A bounded `measure` that
+  returns with cleanup pending requires callers to run
   `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
   from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
   `DrainGuard::drain` before survivor inspection, so no owned browser tree or
@@ -1202,14 +1208,16 @@ capabilities remain proposals.
   quarantine and outcome telemetry run, so a panicking telemetry callback
   cannot release a possibly live tree; the pending outcome and verification
   flag are published before telemetry and carried through the outer panic
-  handler, while a panic before lease ownership releases admission with no
-  cleanup failure. The slot lock held across the panic fails closed as
-  poisoned. Ownership verification comes from the survivor rescan alone: a
-  close, removal, or termination failure whose rescan is clean releases
-  admission, although the failure is still reported and the owning adapter
-  remains quarantined. The adapter's own quarantine is checked before
-  admission, so it still reports `Quarantined` while other adapters report
-  `Busy`. There is no queue, retry, or warm reuse.
+  handler, and caller deadline, expiry and interrupt snapshots read that
+  published cleanup evidence so a stalled telemetry callback still leaves a
+  known cleanup failure visible alongside any unfinished handoff, while a panic
+  before lease ownership releases admission with no cleanup failure. The slot
+  lock held across the panic fails closed as poisoned. Ownership verification
+  comes from the survivor rescan alone: a close, removal, or termination
+  failure whose rescan is clean releases admission, although the failure is
+  still reported and the owning adapter remains quarantined. The adapter's own
+  quarantine is checked before admission, so it still reports `Quarantined`
+  while other adapters report `Busy`. There is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1250,7 +1258,8 @@ capabilities remain proposals.
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,
   the live adapter lane proves fresh-session isolation, the Python lane passes
   its control, failure, inconclusive, error, and interruption checks (including
-  a forwarded readiness batch whose real CLI waits on the daemon socket before
+  a forwarded readiness batch whose serialized `wait` request is observed
+  written to the daemon socket and whose real CLI then waits there before
   SIGINT, gated on a final ready marker written only after both process
   identities and the readiness log are published), and the correspondence lane
   matches the two readers across selection, readiness, presence, displayed

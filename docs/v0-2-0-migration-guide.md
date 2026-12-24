@@ -13,7 +13,7 @@ a new case until the process ends.
 
 | Priority           | Area                     | What to do                                                                                               |
 | ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Required           | Interrupted `check()`    | Catch `RunCancelled` and read its partial `CaseResult` from `report` when a session was leased.          |
+| Required           | Interrupted `check()`    | Catch `RunCancelled` and read optional `report` with `getattr` when a session was leased.                |
 | Required if called | `close()` and `__exit__` | Catch `RunError` when cleanup is unverified and treat the retained scratch root as owned for inspection. |
 | Required if called | Closed pool              | Catch `RunError` raised when calling `check()` after the pool is closed.                                 |
 | Review if enabled  | Process-wide admission   | Treat a busy result on another pool as potential evidence that an earlier cleanup could not be verified. |
@@ -24,10 +24,11 @@ _Table 1: Required and review migration obligations for v0.2.0._
 
 `BrowserViewPool.check()` now raises `RunCancelled`, a `KeyboardInterrupt`
 subclass, as soon as the pending interrupt is observed. It stops the readiness
-wait or probe process group promptly and returns the latest validated
-`CaseResult` in `report`, or `None` when the interrupt arrived before a session
-was leased. Cleanup continues in the native supervisor after the exception is
-raised; leaving the `with` block waits for it.
+wait or probe process group promptly and attaches the latest validated
+`CaseResult` as `report` when a session was leased; when the interrupt arrived
+before a session was leased, `report` is absent, so check it with `getattr`
+rather than assuming `None`. Cleanup continues in the native supervisor after
+the exception is raised; leaving the `with` block waits for it.
 
 ### Before: interrupt handling
 
@@ -91,8 +92,10 @@ pool = BrowserViewPool(engine="chromium", workers=1)
 try:
     result = pool.check(scenario=scenario, contract=contract, viewport=viewport)
 except RunCancelled as cancelled:
-    partial = cancelled.report
-    # Handle the partial report, then always close to wait for cleanup.
+    partial = getattr(cancelled, "report", None)
+    if partial is not None:
+        # Handle the partial report, then always close to wait for cleanup.
+        print(partial.status, partial.evidence)
 finally:
     try:
         pool.close()
@@ -124,7 +127,8 @@ retained scratch root.
 
 ## Migration checklist
 
-- [ ] Catch `RunCancelled` around `check()` and inspect `report`.
+- [ ] Catch `RunCancelled` around `check()` and inspect an optional `report`
+      with `getattr`.
 - [ ] Handle `RunError` from `close()` and `__exit__` when cleanup is
       unverified, and do not delete a retained scratch root blindly.
 - [ ] Handle `RunError` from `check()` on a closed pool.
@@ -133,9 +137,9 @@ retained scratch root.
 ## Common errors and fixes
 
 - **Error:** `RunCancelled: the width check was interrupted`
-  - **Fix:** Catch `RunCancelled` (or `KeyboardInterrupt`) and read
-    `cancelled.report`; cleanup completes in the supervisor and is awaited by
-    `close()`.
+  - **Fix:** Catch `RunCancelled` (or `KeyboardInterrupt`) and inspect
+    `getattr(cancelled, "report", None)`; cleanup completes in the supervisor
+    and is awaited by `close()`.
 - **Error:** `RunError: cannot remove the scratch root: browser cleanup was not
   verified`
   - **Fix:** Treat the scratch root reported by `pool.scratch_root` as retained
