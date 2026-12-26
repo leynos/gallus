@@ -401,6 +401,19 @@ exception is documented in the script. Its source and fixture constants live in
 `width_correspondence_checks.py`. It starts the fixture server in-process and
 launches no external commands.
 
+## Consumer check
+
+`[package.metadata.df12.consumer]` in `Cargo.toml` declares how the crate is
+checked as a new dependant would use it: built from its packaged archive, at
+`rust-version`, with freshly resolved dependencies. `consumer/canary.rs` is the
+program the check builds and runs. It must use the public API and need no
+network, credential or fixture.
+
+The check is the `fresh-consumer` action in `leynos/shared-actions`; its README
+describes every key. When a feature is added that enables an optional
+dependency, or that holds `dependency/feature`, name it in the default set, in
+a feature set or in `internal-features` with a reason.
+
 ## Release workflow
 
 Application projects render `.github/workflows/release.yml`. A tag push matching

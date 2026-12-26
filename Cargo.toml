@@ -2,12 +2,19 @@
 name = "gallus"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
 description = "A Rust toolkit for testing responsive web layouts."
 license = "ISC"
 repository = "https://github.com/leynos/gallus"
 readme = "README.md"
 keywords = ["rust", "template"]
 categories = ["development-tools"]
+
+# What a fresh consumer of the published crate is checked with: see
+# "Consumer check" in docs/developers-guide.md.
+[package.metadata.df12.consumer]
+canary = "consumer/canary.rs"
+no-default-features = true
 
 [dependencies]
 cap-std = "4.0.3"
