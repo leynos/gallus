@@ -13,6 +13,7 @@
 
 use std::{
     ffi::OsString,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, mpsc},
@@ -24,7 +25,7 @@ use wait_timeout::ChildExt;
 pub(crate) use super::process_deadline::Deadline;
 use super::{
     process_outcome::{Collection, resolve, termination_failure},
-    process_streams::{start_reader, start_writer},
+    process_streams::{emit_started, start_reader, start_writer},
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
 };
@@ -245,7 +246,7 @@ impl ProcessRunner for SystemRunner {
         let handed_off =
             wait_for_handoff(&handoff, wait_deadline, spec.cancellation.as_ref(), clock);
         if handed_off {
-            emit_started(spec.started_event);
+            emit_started_guarded(spec.started_event, &mut child, deadline, clock);
         }
         let wait = wait_for_child(&mut child, wait_deadline, spec.cancellation.as_ref(), clock);
         if wait.is_unsettled()
@@ -271,18 +272,18 @@ impl ProcessRunner for SystemRunner {
     }
 }
 
-/// Emits the structured start event after the child, its pipes, and its input
-/// handoff are all live.
-fn emit_started(maybe_event: Option<StartedEvent>) {
-    let Some(event) = maybe_event else {
-        return;
-    };
-    tracing::info!(
-        adapter_id = event.adapter_id,
-        generation = event.generation,
-        phase = event.stage,
-        "browser batch started"
-    );
+/// Emits the start event, terminating and reaping the direct child if the
+/// tracing callback panics so no spawned process is left unreaped.
+fn emit_started_guarded(
+    maybe_event: Option<StartedEvent>,
+    child: &mut Child,
+    deadline: Instant,
+    clock: &dyn Clock,
+) {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| emit_started(maybe_event))) {
+        drop(terminate(child, deadline, clock));
+        resume_unwind(payload);
+    }
 }
 
 /// Reports whether the launch token is already cancelled.

@@ -182,6 +182,17 @@ Under the same owner instruction and direction to action all requested review
 changes, the code ceiling is revised to 14,000 net code lines; the file,
 configuration and documentation ceilings remain 100, 200 and 800.
 
+The twenty-second repair round (a panic-fired handoff for the drop telemetry
+regression, a start-event panic guard that terminates and reaps the direct
+child, a Python-boundary budget-expiry regression in the new
+`pool_expiry_tests.rs`, and the users'-guide qualification of the panic rule)
+brings the verified working-tree comparison to 101 non-ExecPlan files, 14,261
+net code lines, 173 net configuration lines and 772 net documentation lines
+(ExecPlan excluded; untracked new files included). Under the same owner
+instruction and direction to action all requested review changes, the file and
+code ceilings are revised to 105 files and 14,500 net code lines; the
+configuration and documentation ceilings remain 200 and 800.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -696,6 +707,29 @@ development-only addition.
   `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
   `make nixie`, and `make audit` (no vulnerabilities; one allowed unmaintained
   warning).
+- [x] (2026-12-26 00:30Z) Twenty-second repair round, addressing the hosted
+  review findings at `bfe17f5`: `emit_started` now runs under a catch guard
+  that terminates and reaps the spawned direct child before resuming a callback
+  panic, with an isolated start-event subscriber regression proving the child
+  is dead, unreaped-entry free and its process group empty; the drop telemetry
+  panic regression waits on a subscriber panic-fired handoff before asserting
+  its flag or the blocked drop; the Python boundary now has an isolated
+  budget-expiry regression proving `check()` returns a pending-cleanup result
+  with its leased session evidence and records the pending-expiry event; the
+  users'-guide panic rule is qualified to panics before cleanup ownership is
+  verified, keeping adapter quarantine distinct from process-wide admission
+  after a clean rescan; and the developer guide records the new guard and
+  tests. Validation: `make fmt`, `make check-fmt`, `make markdownlint`,
+  `make spelling`, `make lint` (including Python clippy and Whitaker),
+  `make test` (nextest 372 passed, 27 skipped; 7 doctests),
+  `make test TEST_CMD=test` (260 and 112 passed, 17 and 10 ignored; 7 doctests),
+  `make test-ui`, `make test-workflow-contracts`, `make test-scripts` (54
+  passed), Python crate tests (30 passed, 5 ignored), `ruff check tests/python`,
+  `make width-adapter` (8 passed), `make width-python` (29 passed),
+  `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
+  `make nixie`, and `make audit` (no vulnerabilities; one allowed unmaintained
+  warning). The comparison is now 101 non-ExecPlan files, 14,261 net code
+  lines, 173 net configuration lines and 772 net documentation lines.
 - [ ] `EP-M3` remaining: confirm CI checks on the final head and merge PR #44.
 - [x] (2026-12-23 10:10Z) Second local review round: cancellation retains an
   observed non-zero exit through `Cancelled { observed_exit }` and
@@ -1260,6 +1294,19 @@ development-only addition.
   reassessment noted that the recorded code count exceeded its ceiling; the
   accurate counts at `6fd0393` and after this round, and the resulting ceiling
   revision, are recorded in Tolerances.
+- D41. The review findings at `bfe17f5` require three focused repairs. A
+  start-event callback panic now terminates and reaps the direct child before
+  propagating, and `process_streams.rs` owns the event emission beside the
+  handoff signal; the drop telemetry regression synchronizes on a bounded
+  panic-fired handoff rather than racing the drop thread; and the Python
+  boundary has an isolated budget-expiry regression using a clock that advances
+  only after readiness starts. The users'-guide panic rule is qualified to
+  panics before cleanup ownership is verified, preserving the distinction
+  between adapter quarantine and process-wide admission after a clean survivor
+  rescan. The comparison grew to 101 files, 14,261 code lines, 173
+  configuration lines and 772 documentation lines, so the file and code
+  ceilings are revised to 105 files and 14,500 net code lines under the same
+  owner authorization.
 
 ## Outcomes & retrospective
 

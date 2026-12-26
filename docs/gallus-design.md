@@ -819,10 +819,12 @@ releases the slot and admission before telemetry runs, withholding admission
 when ownership is unverified; a panic before lease ownership releases admission
 without an unverified cleanup record. The outer supervisor guard also covers
 entering the inherited caller span, so a tracing subscriber panicking on span
-entry still publishes a terminal outcome and releases waiters. Recursive
-directory removal and synchronous termination commands remain the accepted
-non-interruptible residual in
-[issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+entry still publishes a terminal outcome and releases waiters. The process
+runner likewise catches a tracing callback panic while emitting the batch start
+event, terminating and reaping the direct child before resuming the unwind so
+telemetry cannot leave an unreaped process. Recursive directory removal and
+synchronous termination commands remain the accepted non-interruptible residual
+in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.
 

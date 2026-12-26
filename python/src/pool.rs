@@ -245,6 +245,16 @@ impl BrowserViewPool {
         clock: SharedClock,
         supplied: SuppliedPaths,
     ) -> Result<Self, String> {
+        Self::construct_with_config(environment, clock, supplied, |_| {})
+    }
+
+    /// Builds one pool and lets the caller adjust the resolved configuration.
+    fn construct_with_config(
+        environment: Arc<dyn ScratchEnvironment>,
+        clock: SharedClock,
+        supplied: SuppliedPaths,
+        configure: impl FnOnce(&mut AgentBrowserConfig),
+    ) -> Result<Self, String> {
         let paths = resolve_pool_paths(
             supplied.executable,
             supplied.chrome,
@@ -256,6 +266,7 @@ impl BrowserViewPool {
         if let Some(chrome) = paths.chrome {
             config = config.with_chrome(chrome);
         }
+        configure(&mut config);
         Ok(Self {
             adapter: Arc::new(AgentBrowserAdapter::new(config)),
             scratch,
@@ -296,3 +307,7 @@ mod close_panic_tests;
 #[cfg(test)]
 #[path = "pool_drop_panic_tests.rs"]
 mod drop_panic_tests;
+
+#[cfg(test)]
+#[path = "pool_expiry_tests.rs"]
+mod expiry_tests;

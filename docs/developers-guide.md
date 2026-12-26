@@ -449,32 +449,35 @@ enum shared by staged measurement launches (an absolute case-deadline instant
 computed before command encoding and spans so a delayed supervisor cannot spawn
 a stage after expiry) and cleanup close (a budget measured from launch);
 `process_wait.rs` polls child waits and stream drains in cancellation-bounded
-slices; `process_outcome.rs` resolves wait and collection outcomes and carries
-the observed batch outcome with a process failure so a non-zero exit is not
-lost when collection fails, including a pre-launch flag for rejected launches
-that never spawned a child; `admission.rs` withholds process-wide admission
-after unverified cleanup, where ownership verification comes from the survivor
-rescan rather than a termination error; `drain.rs` tracks outstanding
-supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
-`drain_guard` can wait for them before process exit or during unwinding; and the
-`width_driver*.rs` test modules cover staging, prompt cancellation, admission
-retention, delayed removal and quarantine, shared-launch-deadline rejection at
-gated dispatch, lease acquisition and gated stage launch through the real
-`SystemRunner` (`width_driver_launch_deadline.rs` with `ManualClock`,
-`GatedAdmission`, and `LeaseGateClock` seams in
-`width_driver_deadline_support.rs`, plus launch cancellation, pre-spawn expiry
-and post-spawn wait-deadline regressions in
+slices; `process_streams.rs` also owns start-event emission, and `process.rs`
+catches a callback panic while emitting that event so it terminates and reaps
+the direct child before resuming the unwind; `process_outcome.rs` resolves wait
+and collection outcomes and carries the observed batch outcome with a process
+failure so a non-zero exit is not lost when collection fails, including a
+pre-launch flag for rejected launches that never spawned a child;
+`admission.rs` withholds process-wide admission after unverified cleanup, where
+ownership verification comes from the survivor rescan rather than a termination
+error; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
+`drain` and the `DrainGuard` returned by `drain_guard` can wait for them before
+process exit or during unwinding; and the `width_driver*.rs` test modules cover
+staging, prompt cancellation, admission retention, delayed removal and
+quarantine, shared-launch-deadline rejection at gated dispatch, lease
+acquisition and gated stage launch through the real `SystemRunner`
+(`width_driver_launch_deadline.rs` with `ManualClock`, `GatedAdmission`, and
+`LeaseGateClock` seams in `width_driver_deadline_support.rs`, plus launch
+cancellation, pre-spawn expiry and post-spawn wait-deadline regressions in
 `width_driver_process_deadline.rs`), survivor-scan retry after deadline
 truncation (`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
 (`width_driver_handoff_snapshot.rs`), drain-guard unwinding, one-shot telemetry
-panics after unverified cleanup and before lease ownership, a subscriber panic
-while entering the inherited caller span (`width_driver_span_panic.rs`, whose
-subscriber reports the entered caller span from `current_span` and panics only
-for that span ID), and oversized probe preparation with injected seams and a
-stand-in CLI. The unit test modules `cleanup_tests.rs`, `execute_tests.rs`,
-`process_outcome_tests.rs` and `width_driver_clock.rs` cover the cleanup
-allowance, progress aggregation, process outcomes and injected-clock waits
-respectively.
+panics after unverified cleanup and before lease ownership, subscriber panics
+while entering the inherited caller span or emitting the batch start event
+(`width_driver_span_panic.rs`, whose span subscriber reports the entered caller
+span from `current_span` and panics only for that span ID, while its
+start-event subscriber proves the direct child is terminated and reaped), and
+oversized probe preparation with injected seams and a stand-in CLI. The unit
+test modules `cleanup_tests.rs`, `execute_tests.rs`, `process_outcome_tests.rs`
+and `width_driver_clock.rs` cover the cleanup allowance, progress aggregation,
+process outcomes and injected-clock waits respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -523,14 +526,18 @@ unverified cleanup failure, and leaves process-wide admission withheld;
 unverified-cleanup warning, gating cleanup until the retry wait is reached and
 retrying `close()` to confirm pending cleanup and the retained unverified
 result; `pool_drop_panic_tests.rs` proves a drop telemetry panic still waits
-for every drained supervisor before propagating; `pool_tests.rs` covers path
-resolution and close gating. `check()` starts the core `CaseRun` supervisor,
-requests cancellation on a signal and returns `RunCancelled` with the latest
-partial report when evidence exists and without one before lease evidence; a
-non-`KeyboardInterrupt` signal-handler exception keeps its own type and
-message, with the partial report attached when available. On deadline expiry,
-the Python wait loop calls `CaseRun::expire_wait` with its measured elapsed
-time. Cancellation returns without joining the supervisor; `close()`,
+for every drained supervisor before propagating; `pool_expiry_tests.rs` proves
+the Python boundary returns a pending-cleanup result with session evidence and
+records the pending-expiry event when the whole-case budget expires;
+`pool_panic_support.rs` provides a panic-fired handoff so the drop regression
+does not assert its panic flag before the subscriber has run; `pool_tests.rs`
+covers path resolution and close gating. `check()` starts the core `CaseRun`
+supervisor, requests cancellation on a signal and returns `RunCancelled` with
+the latest partial report when evidence exists and without one before lease
+evidence; a non-`KeyboardInterrupt` signal-handler exception keeps its own type
+and message, with the partial report attached when available. On deadline
+expiry, the Python wait loop calls `CaseRun::expire_wait` with its measured
+elapsed time. Cancellation returns without joining the supervisor; `close()`,
 `__exit__`, and a destructor attached to Python wait with the GIL released,
 while a Rust-only drop with no attached interpreter still waits directly. The
 `pyo3` dependency omits the deprecated `extension-module` Cargo feature:

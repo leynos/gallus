@@ -139,6 +139,7 @@ pub(crate) struct PanicOnceSubscriber {
     target: &'static str,
     release: Option<PathBuf>,
     wait_signal: Mutex<Option<mpsc::Sender<()>>>,
+    panic_signal: Mutex<Option<mpsc::Sender<()>>>,
     next_span: AtomicU64,
 }
 
@@ -154,6 +155,7 @@ impl PanicOnceSubscriber {
             target,
             release,
             wait_signal: Mutex::new(None),
+            panic_signal: Mutex::new(None),
             next_span: AtomicU64::new(1),
         }
     }
@@ -166,6 +168,26 @@ impl PanicOnceSubscriber {
             *slot = Some(sender);
         }
         self
+    }
+
+    /// Signals once when the injected panic fires, so a test can wait for the
+    /// panic checkpoint before asserting its flag or the blocked drop.
+    pub(crate) fn with_panic_signal(self, sender: mpsc::Sender<()>) -> Self {
+        if let Ok(mut slot) = self.panic_signal.lock() {
+            *slot = Some(sender);
+        }
+        self
+    }
+
+    fn signal_panic(&self) {
+        let sender = self
+            .panic_signal
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(sender) = sender {
+            let _ = sender.send(()).ok();
+        }
     }
 
     fn signal_retry_wait(&self, is_wait_event: bool) {
@@ -207,6 +229,7 @@ impl Subscriber for PanicOnceSubscriber {
         }
         self.signal_retry_wait(is_wait_event);
         if visitor.message.contains(self.target) && !self.panicked.swap(true, Ordering::SeqCst) {
+            self.signal_panic();
             panic!("injected telemetry panic");
         }
     }

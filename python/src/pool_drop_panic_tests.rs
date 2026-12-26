@@ -52,11 +52,11 @@ fn drop_telemetry_panic_scenario() {
     let (pool, environment, scratch_path, handoff) = panic_pool(&root, true);
     let mut stranger = StrangerGuard::new(handoff.clone());
     let panicked = Arc::new(AtomicBool::new(false));
-    set_global_default(PanicOnceSubscriber::new(
-        Arc::clone(&panicked),
-        WAIT_TARGET,
-        None,
-    ))
+    let (panic_tx, panic_rx) = mpsc::channel();
+    set_global_default(
+        PanicOnceSubscriber::new(Arc::clone(&panicked), WAIT_TARGET, None)
+            .with_panic_signal(panic_tx),
+    )
     .expect("the isolated child should install its tracing subscriber");
 
     let run = registered_run(&pool);
@@ -71,6 +71,9 @@ fn drop_telemetry_panic_scenario() {
             wait_for_file(&handoff.join("close-waiting")),
             "the gated stand-in must reach its pending close"
         );
+        panic_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the drop wait telemetry panic must fire within the bound");
         assert!(
             panicked.load(Ordering::SeqCst),
             "the drop wait telemetry panic must have fired once"

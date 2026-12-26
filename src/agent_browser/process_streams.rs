@@ -3,7 +3,8 @@
 //! The input writer reports whether it handed the whole request to the child,
 //! so the runner can emit its start event only after confirmed handoff. Both
 //! output readers drain at most the configured stream cap and send one result
-//! to the collector.
+//! to the collector. The start event lives here so emission stays beside the
+//! handoff signal that authorizes it.
 
 use std::{
     io::{Read, Write as _},
@@ -12,7 +13,7 @@ use std::{
     thread,
 };
 
-use super::process::STREAM_LIMIT;
+use super::process::{STREAM_LIMIT, StartedEvent};
 use crate::case::MeasurementFailure;
 
 /// One owned child pipe, so both readers share one worker-spawn path.
@@ -113,4 +114,18 @@ fn read_limited(mut reader: impl Read) -> (Vec<u8>, bool) {
         return (bytes, true);
     }
     (bytes, false)
+}
+
+/// Emits the structured start event after the child, its pipes, and its input
+/// handoff are all live.
+pub(super) fn emit_started(maybe_event: Option<StartedEvent>) {
+    let Some(event) = maybe_event else {
+        return;
+    };
+    tracing::info!(
+        adapter_id = event.adapter_id,
+        generation = event.generation,
+        phase = event.stage,
+        "browser batch started"
+    );
 }
