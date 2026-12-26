@@ -208,10 +208,19 @@ retaining a child whose deferred wait fails, and adding the two deterministic
 failure seams with their regressions) brings the verified working-tree
 comparison to 109 non-ExecPlan files, 15,259 net code lines, 173 net
 configuration lines and 794 net documentation lines (ExecPlan excluded). The
-code count exceeds the 15,000-line ceiling by 250 lines; under the same owner
+code count exceeds the 15,000-line ceiling by 259 lines; under the same owner
 instruction and direction to action all requested review changes, the code
 ceiling is revised to 15,500 net code lines, while the file, configuration and
 documentation ceilings remain 115, 200 and 800.
+
+The twenty-fifth repair round (capping the refused-start fallback by the
+remaining teardown deadline, adding a retention worker for children that exit
+later, and adding regressions for an expired-deadline fallback and eventual
+retention reaping) brings the verified working-tree comparison to 109
+non-ExecPlan files, 15,376 net code lines, 173 net configuration lines and 797
+net documentation lines (ExecPlan excluded). The counts remain within the
+revised 115-file, 15,500-code-line, 200-configuration-line and
+800-documentation-line ceilings, so no ceiling changes are needed.
 
 ### Dependency escalation (recorded 2026-12-23)
 
@@ -877,6 +886,26 @@ development-only addition.
   `cs delta d2a82db` reports no introduced findings. Comparison: 109
   non-ExecPlan files, 15,259 net code lines, 173 net configuration lines, 794
   net documentation lines; code ceiling revised to 15,500.
+- [x] (2026-12-26 11:45Z) Twenty-fifth repair round, addressing the ExecPlan
+  and original-issue reassessment findings at `9549fa9`. `process_reap.rs` now
+  caps the refused-start fallback by the remaining teardown deadline
+  (`Duration::ZERO` once expired), starts a retention worker on the first
+  retained child that polls the list until it is empty, and returns
+  `Box<TeardownFailure<'_>>` to keep the error small. `process_reap_tests.rs`
+  adds `a_refused_reaper_start_after_the_deadline_does_not_wait_past_it` and
+  `a_retained_child_that_exits_later_is_reaped_without_another_failure`. The
+  twenty-fourth-round tolerance arithmetic is corrected to 259 lines.
+  Validation: `make fmt`, `make check-fmt`, `make lint` (including Python
+  clippy and Whitaker), `make test` (nextest 379 passed, 28 skipped; 7
+  doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make test-scripts` (54 passed), `make markdownlint` (28 files, 0 issues,
+  including spelling), `make nixie`, Python crate tests (30 passed, 5 ignored),
+  `ruff check tests/python`, `make width-adapter` (8 passed),
+  `make width-python` (29 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning). `cs delta d2a82db`
+  reports no introduced findings. Comparison: 109 non-ExecPlan files, 15,376
+  net code lines, 173 net configuration lines, 797 net documentation lines.
 
 ## Surprises & discoveries
 
@@ -1405,6 +1434,20 @@ development-only addition.
   109 files, 15,259 code lines, 173 configuration lines and 794 documentation
   lines, so the code ceiling is revised to 15,500 net code lines under the same
   owner authorization.
+- D43. The ExecPlan and original-issue reassessments at `9549fa9` found two
+  remaining teardown defects: retained children were only polled when another
+  child was retained, so a child exiting later could remain a zombie, and a
+  refused reaper start waited a fresh `REAP_GRACE` in `TeardownFailure::drop`,
+  which could extend past the teardown deadline. `process_reap.rs` now caps the
+  refused-start fallback by the remaining teardown deadline (`Duration::ZERO`
+  once expired), starts a retention worker on the first retained child that
+  polls the list until it is empty, and reaps exiting children without another
+  retention event. `process_reap_tests.rs` adds
+  `a_refused_reaper_start_after_the_deadline_does_not_wait_past_it` and
+  `a_retained_child_that_exits_later_is_reaped_without_another_failure`. The
+  arithmetic error in the twenty-fourth-round tolerance note is corrected to
+  259 lines, and the comparison is now 109 files, 15,376 code lines, 173
+  configuration lines and 797 documentation lines, within the existing ceilings.
 
 ## Outcomes & retrospective
 

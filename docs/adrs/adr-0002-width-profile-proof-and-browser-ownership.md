@@ -322,18 +322,19 @@ reaps the direct child before resuming the panic, so telemetry cannot leave an
 unreaped process behind. When the reap grace expires or the wait fails, the
 teardown failure in `process_reap.rs` retains the unreaped handle and hands it
 to a detached reaper on drop instead of abandoning the child. A refused reaper
-start falls back to one bounded grace before retaining the handle, and a
-deferred wait that does not confirm the reap retains it instead of reporting an
-unconfirmed reap, so neither failure path blocks indefinitely. The event
-emission lives in `process_streams.rs` just beside the handoff signal that
-authorizes it. The Python drop telemetry regression synchronizes on a bounded
-panic-fired handoff instead of racing the drop thread. A Python-boundary
-regression now proves a whole-case budget expiry returns a pending-cleanup
-result carrying the leased session evidence and records the pending-expiry
-event. The users' guide qualifies the fail-closed panic rule to panics before
-cleanup ownership is verified, preserving the distinction between adapter
-quarantine and process-wide admission after a clean survivor rescan. The
-original decisions remain accepted.
+start waits only the remaining teardown deadline before retaining the handle, a
+deferred wait that does not confirm the reap retains it too, and a retention
+worker retries retained children until they are reaped, so neither failure path
+blocks past the deadline or reports an unconfirmed reap. The event emission
+lives in `process_streams.rs` just beside the handoff signal that authorizes
+it. The Python drop telemetry regression synchronizes on a bounded panic-fired
+handoff instead of racing the drop thread. A Python-boundary regression now
+proves a whole-case budget expiry returns a pending-cleanup result carrying the
+leased session evidence and records the pending-expiry event. The users' guide
+qualifies the fail-closed panic rule to panics before cleanup ownership is
+verified, preserving the distinction between adapter quarantine and
+process-wide admission after a clean survivor rescan. The original decisions
+remain accepted.
 
 ## Consequences
 

@@ -454,10 +454,11 @@ slices; `process_streams.rs` also owns start-event emission and stream setup;
 return the spawned child with its bounding deadline; `process_reap.rs` owns
 bounded child teardown, retaining an unreaped `Child` inside the teardown
 failure so its drop hands the handle to a detached reaper instead of abandoning
-it, and a refused reaper start or a failed bounded deferred wait retains the
-handle itself rather than blocking without a deadline or claiming an
-unconfirmed reap; and `process.rs` catches a callback panic while emitting the
-start event so it terminates and reaps the direct child before resuming the
+it; a refused reaper start waits only the remaining teardown deadline before
+retaining the handle, a failed bounded deferred wait retains it rather than
+claiming an unconfirmed reap, and a retention worker retries retained children
+until they are reaped; and `process.rs` catches a callback panic while emitting
+the start event so it terminates and reaps the direct child before resuming the
 unwind, retaining ownership through `process_reap.rs` when the reap grace
 expires or the wait fails; `process_outcome.rs` resolves wait and collection
 outcomes and carries the observed batch outcome with a process failure so a
