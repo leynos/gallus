@@ -30,6 +30,10 @@ pub(super) const REAP_GRACE: Duration = Duration::from_secs(2);
 /// How often the retention worker checks retained children for exit.
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
+/// The bounded attempts to start the retention worker while holding the
+/// retention lock, so a refused start does not wait for another retention.
+const RETRY_WORKER_ATTEMPTS: usize = 3;
+
 /// Waits a bounded grace for a killed child, reporting whether it was reaped.
 ///
 /// `Ok(false)` means the grace expired with the child still unreaped and `Err`
@@ -107,6 +111,11 @@ pub(super) fn spawn_reaper(work: Box<dyn FnOnce() + Send + 'static>) -> std::io:
     spawn_worker("gallus-width-reap", work)
 }
 
+/// Starts the named detachment retry worker thread.
+fn spawn_retry_worker(work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+    spawn_worker("gallus-width-reap-retry", work)
+}
+
 /// Kills a retained child without waiting for it to exit.
 pub(super) fn kill_child(child: &mut Child) -> std::io::Result<()> { child.kill() }
 
@@ -129,25 +138,42 @@ pub(super) fn wait_for_deferred_reap(child: &mut Child) -> Result<(), String> {
 /// Previously retained children are polled once without blocking first, so a
 /// handle whose child has since exited is collected and the list does not grow
 /// unboundedly while unkillable children stay retained. The retry worker starts
-/// on the first retained child and polls until the list is empty, so a child
-/// that exits later is reaped without another retention event.
+/// on the first retained child, with bounded immediate retries if its thread
+/// cannot start, and polls until the list is empty, so a child that exits later
+/// is reaped without another retention event.
 pub(super) fn retain_unreaped_child(child: Child) {
-    let should_start = {
-        let mut retained = UNREAPED.lock().unwrap_or_else(PoisonError::into_inner);
+    retain_unreaped_with(child, spawn_retry_worker);
+}
+
+/// Retains the child and starts the retry worker through the given spawn seam.
+///
+/// The retention lock is held across the worker start attempts, so a
+/// concurrent retention cannot observe a stale in-progress state and leave its
+/// child without a worker. A transient refusal recovers within this call
+/// through the bounded immediate attempts. If the OS refuses every attempt,
+/// any child that has already exited is reaped synchronously and the remaining
+/// handles stay retained for the next retention; no other child is lost.
+fn retain_unreaped_with(child: Child, spawn: ReapSpawn) {
+    let mut retained = UNREAPED.lock().unwrap_or_else(PoisonError::into_inner);
+    retained.children.retain_mut(is_still_unreaped);
+    retained.children.push(child);
+    if retained.is_retrying {
+        return;
+    }
+    let mut started = false;
+    for _ in 0..RETRY_WORKER_ATTEMPTS {
+        if spawn(Box::new(retry_retained)).is_ok() {
+            started = true;
+            break;
+        }
+    }
+    retained.is_retrying = started;
+    if !started {
         retained.children.retain_mut(is_still_unreaped);
-        retained.children.push(child);
-        if retained.is_retrying {
-            false
-        } else {
-            retained.is_retrying = true;
-            true
-        }
-    };
-    if should_start && spawn_worker("gallus-width-reap-retry", retry_retained).is_err() {
-        {
-            let mut retained = UNREAPED.lock().unwrap_or_else(PoisonError::into_inner);
-            retained.is_retrying = false;
-        }
+    }
+    let has_unreaped = !retained.children.is_empty();
+    drop(retained);
+    if !started && has_unreaped {
         warn_unconfirmed_reap("retry_spawn_failed");
     }
 }
@@ -235,8 +261,7 @@ impl fmt::Display for TeardownFailure<'_> {
 impl Drop for TeardownFailure<'_> {
     fn drop(&mut self) {
         if let Some(child) = self.unreaped.take() {
-            let grace = remaining_grace(self.teardown.absolute, self.teardown.clock);
-            defer_reap(child, self.teardown.hooks, grace);
+            defer_reap(child, self.teardown);
         }
     }
 }
@@ -291,12 +316,15 @@ pub(super) fn terminate(
 ///
 /// When the reaper thread cannot start, the fallback waits only the remaining
 /// grace and then retains the handle, so teardown never blocks past its
-/// deadline.
-fn defer_reap(child: Child, hooks: ReapHooks, grace: Duration) {
+/// deadline. The remaining grace is recomputed at the wait boundary after the
+/// refused start and kill, not reused from an earlier calculation.
+fn defer_reap(child: Child, teardown: Teardown<'_>) {
+    let hooks = teardown.hooks;
     let slot = Arc::new(Mutex::new(Some(child)));
     let worker = Arc::clone(&slot);
     if (hooks.spawn)(Box::new(move || reap_retained(&worker, hooks))).is_err() {
         reap_child(&slot, hooks, "spawn_failed", |target| {
+            let grace = remaining_grace(teardown.absolute, teardown.clock);
             matches!((hooks.wait)(target, grace), Ok(true))
         });
     }
@@ -343,6 +371,10 @@ fn warn_unconfirmed_reap(outcome: &'static str) {
         );
     })));
 }
+
+#[cfg(test)]
+#[path = "process_reap_test_support.rs"]
+mod support;
 
 #[cfg(test)]
 #[path = "process_reap_tests.rs"]

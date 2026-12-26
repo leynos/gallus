@@ -222,6 +222,18 @@ net documentation lines (ExecPlan excluded). The counts remain within the
 revised 115-file, 15,500-code-line, 200-configuration-line and
 800-documentation-line ceilings, so no ceiling changes are needed.
 
+The twenty-sixth repair round (retrying a refused retention-worker start within
+the same retention call, synchronously reaping already-exited retained children
+if every start is refused, recomputing the refused-start fallback grace at the
+wait boundary, and splitting the teardown regression seams into
+`process_reap_test_support.rs`) brings the verified working-tree comparison to
+110 non-ExecPlan files, 15,663 net code lines, 173 net configuration lines and
+797 net documentation lines (ExecPlan excluded; untracked new files included).
+The code count exceeds the 15,500-line ceiling by 163 lines; under the same
+owner instruction and direction to action all requested review changes, the
+code ceiling is revised to 15,800 net code lines, while the file, configuration
+and documentation ceilings remain 115, 200 and 800.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -906,6 +918,31 @@ development-only addition.
   vulnerabilities; one allowed unmaintained warning). `cs delta d2a82db`
   reports no introduced findings. Comparison: 109 non-ExecPlan files, 15,376
   net code lines, 173 net configuration lines, 797 net documentation lines.
+- [x] (2026-12-26 14:40Z) Twenty-sixth repair round, addressing the ExecPlan
+  and original-issue reassessment findings at `17c3e64`. `process_reap.rs` now
+  retries a refused retention-worker start up to three times within the same
+  retention call while holding the retention lock, reaps already-exited
+  retained children synchronously if every start is refused, and recomputes
+  `remaining_grace` inside the fallback wait closure after the refused start
+  and kill. `process_reap_test_support.rs` holds the deterministic seams so the
+  regressions stay under the module limit. `process_reap_tests.rs` adds
+  regressions for a flaky retry start recovering in one retention, exhausted
+  retry starts reaping an exited child and leaving the next retention free, and
+  a stepping clock advancing the deadline between the first grace calculation
+  and the wait, with shared refusal-start setup extracted to avoid duplication.
+  The Tolerances section records 110 files, 15,663 net code lines, 173 net
+  configuration lines and 797 net documentation lines; the code ceiling is
+  revised to 15,800. Validation: `make fmt`, `make check-fmt` (27 files
+  unchanged), `make lint` (including Python clippy and Whitaker), `make test`
+  (nextest 382 passed, 28 skipped; 7 doctests), `make test-ui` (no compile
+  targets), `make test-workflow-contracts`, `make test-scripts` (54 passed),
+  `make markdownlint` (28 files, 0 issues, including spelling), `make nixie`,
+  Python crate tests (30 passed, 5 ignored), `ruff check tests/python` (all
+  checks passed), `make width-adapter` (8 passed), `make width-python` (29
+  passed), `make width-browser` (1 passed), `make verify-width` (14 verified, 0
+  errors), and `make audit` (no vulnerabilities; one allowed unmaintained
+  warning). `cs delta d2a82db` reports no introduced findings and `cs check`
+  reports 10.00 for the changed reaper files.
 
 ## Surprises & discoveries
 
@@ -1448,6 +1485,22 @@ development-only addition.
   arithmetic error in the twenty-fourth-round tolerance note is corrected to
   259 lines, and the comparison is now 109 files, 15,376 code lines, 173
   configuration lines and 797 documentation lines, within the existing ceilings.
+- D44. The ExecPlan and original-issue reassessments at `17c3e64` found two
+  remaining teardown defects: a refused retention-worker start cleared
+  `is_retrying` and scheduled no further attempt, so an exited retained child
+  could stay unreaped without another retention event, and a concurrent
+  retention could leave children without a worker; and the refused-start
+  fallback calculated `remaining_grace` before the reaper start and kill, so a
+  deadline passing during those steps could still receive a non-zero wait.
+  `process_reap.rs` now retries the worker start up to three times while
+  holding the retention lock, reaps already-exited retained children
+  synchronously when every attempt is refused, and recomputes `remaining_grace`
+  immediately before the fallback wait. The test seams move to
+  `process_reap_test_support.rs`, and new regressions cover a flaky worker
+  start, exhausted starts, and a stepping clock advancing the deadline before
+  the wait. The comparison is now 110 files, 15,663 code lines, 173
+  configuration lines and 797 documentation lines; the code ceiling is revised
+  to 15,800 under the same owner authorization.
 
 ## Outcomes & retrospective
 

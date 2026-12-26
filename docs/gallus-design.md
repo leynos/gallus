@@ -824,15 +824,15 @@ runner likewise catches a tracing callback panic while emitting the batch start
 event, terminating and reaping the direct child before resuming the unwind so
 telemetry cannot leave an unreaped process; if the reap grace expires or the
 wait fails, the teardown failure retains the unreaped handle and hands it to a
-detached reaper rather than dropping it. A refused reaper start waits only the
-remaining teardown deadline before retaining the handle, a deferred wait that
-does not confirm the reap retains it too, and a retention worker retries
-retained children until they are reaped, so teardown neither blocks past its
-deadline nor reports a reap that was not confirmed. Recursive directory removal
-and synchronous termination commands remain the accepted non-interruptible
-residual in [issue #25](https://github.com/leynos/gallus/issues/25); the
-caller-observed whole-case budget is bounded, but cleanup already started can
-still finish after the deadline.
+detached reaper rather than dropping it. A refused reaper start recomputes
+remaining grace at the wait boundary, a deferred wait that does not confirm the
+reap retains it too, and a retention worker retries retained children,
+including refused starts, so teardown neither blocks past its deadline nor
+reports a reap that was not confirmed. Recursive directory removal and
+synchronous termination commands remain the accepted non-interruptible residual
+in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+whole-case budget is bounded, but cleanup already started can still finish
+after the deadline.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,

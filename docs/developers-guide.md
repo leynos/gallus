@@ -454,25 +454,25 @@ slices; `process_streams.rs` also owns start-event emission and stream setup;
 return the spawned child with its bounding deadline; `process_reap.rs` owns
 bounded child teardown, retaining an unreaped `Child` inside the teardown
 failure so its drop hands the handle to a detached reaper instead of abandoning
-it; a refused reaper start waits only the remaining teardown deadline before
-retaining the handle, a failed bounded deferred wait retains it rather than
-claiming an unconfirmed reap, and a retention worker retries retained children
-until they are reaped; and `process.rs` catches a callback panic while emitting
-the start event so it terminates and reaps the direct child before resuming the
-unwind, retaining ownership through `process_reap.rs` when the reap grace
-expires or the wait fails; `process_outcome.rs` resolves wait and collection
-outcomes and carries the observed batch outcome with a process failure so a
-non-zero exit is not lost when collection fails, including a pre-launch flag
-for rejected launches that never spawned a child; `admission.rs` withholds
-process-wide admission after unverified cleanup, where ownership verification
-comes from the survivor rescan rather than a termination error; `drain.rs`
-tracks outstanding supervisors so `AgentBrowserAdapter`'s `drain` and the
-`DrainGuard` returned by `drain_guard` can wait for them before process exit or
-during unwinding; and the `width_driver*.rs` test modules cover staging, prompt
-cancellation, admission retention, delayed removal and quarantine,
-shared-launch-deadline rejection at gated dispatch, lease acquisition and gated
-stage launch through the real `SystemRunner` (`width_driver_launch_deadline.rs`
-with `ManualClock`, `GatedAdmission`, and `LeaseGateClock` seams in
+it; a refused reaper start recomputes remaining grace at the wait boundary, a
+failed bounded deferred wait retains it rather than claiming an unconfirmed
+reap, and a retention worker retries retained children, including refused
+starts; and `process.rs` catches a callback panic while emitting the start
+event so it terminates and reaps the direct child before resuming the unwind,
+retaining ownership through `process_reap.rs` when the reap grace expires or
+the wait fails; `process_outcome.rs` resolves wait and collection outcomes and
+carries the observed batch outcome with a process failure so a non-zero exit is
+not lost when collection fails, including a pre-launch flag for rejected
+launches that never spawned a child; `admission.rs` withholds process-wide
+admission after unverified cleanup, where ownership verification comes from the
+survivor rescan rather than a termination error; `drain.rs` tracks outstanding
+supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
+`drain_guard` can wait for them before process exit or during unwinding; and the
+`width_driver*.rs` test modules cover staging, prompt cancellation, admission
+retention, delayed removal and quarantine, shared-launch-deadline rejection at
+gated dispatch, lease acquisition and gated stage launch through the real
+`SystemRunner` (`width_driver_launch_deadline.rs` with `ManualClock`,
+`GatedAdmission`, and `LeaseGateClock` seams in
 `width_driver_deadline_support.rs`, plus launch cancellation, pre-spawn expiry
 and post-spawn wait-deadline regressions in
 `width_driver_process_deadline.rs`), survivor-scan retry after deadline
