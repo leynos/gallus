@@ -245,6 +245,16 @@ fn a_pre_lease_panic_releases_admission_without_an_unverified_cleanup_record() {
     let run = CaseRun::start(adapter.clone(), owned_request(), CancellationToken::new());
     let outcome = run.wait_completed();
 
+    assert_pre_lease_panic_state(&panicked, &run, &outcome);
+    assert_pre_lease_admission_released(&admission, &adapter, &root);
+}
+
+/// Asserts a pre-lease rollback panic records no cleanup and surfaces its error.
+fn assert_pre_lease_panic_state(
+    panicked: &AtomicBool,
+    run: &CaseRun,
+    outcome: &MeasurementOutcome,
+) {
     assert!(
         panicked.load(Ordering::SeqCst),
         "the injected lease rollback panic must have fired"
@@ -264,11 +274,20 @@ fn a_pre_lease_panic_releases_admission_without_an_unverified_cleanup_record() {
             .is_some_and(|failure| failure.to_string().contains("lease rollback panic")),
         "the rollback panic must surface as the transport failure: {outcome:?}"
     );
+}
+
+/// Asserts pre-lease panic releases admission, quarantines its slot and leaves
+/// a healthy adapter able to run.
+fn assert_pre_lease_admission_released(
+    admission: &Arc<SharedAdmission>,
+    adapter: &AgentBrowserAdapter,
+    root: &TempDir,
+) {
     assert!(
         admission.try_acquire().is_some(),
         "admission must be released after a panic before lease ownership"
     );
-    let poisoned = measure_on(&adapter);
+    let poisoned = measure_on(adapter);
     assert_eq!(
         poisoned.reason().name(),
         "quarantined",
@@ -283,14 +302,13 @@ fn a_pre_lease_panic_releases_admission_without_an_unverified_cleanup_record() {
     );
     let healthy = gated_adapter(
         FakeRunner::new(Mode::WellFormed(super::well_formed())) as Arc<dyn ProcessRunner>,
-        Arc::clone(&admission) as Arc<dyn Admission>,
-        short_config(&root),
+        Arc::clone(admission) as Arc<dyn Admission>,
+        short_config(root),
     );
-    let passed = measure_on(&healthy);
     assert_eq!(
-        passed.reason().name(),
+        measure_on(&healthy).reason().name(),
         "passed",
-        "a pre-lease panic must release process-wide admission for a healthy adapter: {passed:?}"
+        "a pre-lease panic must release process-wide admission for a healthy adapter"
     );
 }
 

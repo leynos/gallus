@@ -8,33 +8,23 @@ sharing state with the live width checks.
 from __future__ import annotations
 
 import os
-import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 import pytest
-from conftest import AGENT_BROWSER, CHROME, SOURCE
+from conftest import AGENT_BROWSER, CHROME
 from gallus import BrowserViewPool, ConfigurationError, RunError
-from interrupt_support import (
-    CHILD,
-    hanging_server,
-    process_session,
-    readiness_wrapper,
-    surviving_processes,
-    wait_for_path,
-)
-from process_handles import (
-    kill_process,
-    open_marker_process,
-    open_process,
-    process_exited,
-    wait_for_process_exit,
+from interrupt_support import CHILD
+from process_handles import open_process
+from readiness_run import (
+    ReadyChildOptions,
+    assert_followup_passed,
+    assert_no_survivors,
+    assert_prompt_run_cancelled,
+    run_ready_child,
 )
 
 COLLISION_CHILD = """\
@@ -234,109 +224,20 @@ def test_an_interrupted_readiness_wait_raises_run_cancelled(
     tmp_path: Path,
 ) -> None:
     """SIGINT during the readiness wait returns RunCancelled promptly."""
-    child = tmp_path / "interrupt_child.py"
-    child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
-    wrapper, marker, survivor_file = readiness_wrapper(tmp_path, AGENT_BROWSER)
-    requested = threading.Event()
-    server, url = hanging_server(requested)
-    control_url = url.replace("/never.html", "/control.html")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    environment = os.environ.copy()
-    environment["GALLUS_AGENT_BROWSER"] = str(wrapper)
-    process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]", control_url],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=environment,
+    outcome = run_ready_child(
+        tmp_path,
+        CHILD,
+        ReadyChildOptions(
+            child_name="interrupt_child.py",
+            pre_signal_survivor_message=(
+                "the owned survivor from the blocked readiness wait must exist"
+                " before SIGINT"
+            ),
+        ),
     )
-    wrapper_pid: int | None = None
-    wrapper_handle: int | None = None
-    survivor_handle: int | None = None
-    survivors_after: str | None = None
-    try:
-        assert wait_for_path(marker, 90), (
-            "the readiness wait must be positively recorded as in flight"
-            " before SIGINT"
-        )
-        wrapper_pid, wrapper_handle = open_marker_process(marker)
-        assert wrapper_handle is not None, (
-            f"the readiness wrapper process {wrapper_pid} must be alive before SIGINT"
-        )
-        survivor_pid, survivor_handle = open_marker_process(survivor_file)
-        assert survivor_handle is not None, (
-            f"the owned survivor process {survivor_pid} must be alive before SIGINT"
-        )
-        assert not process_exited(wrapper_handle), (
-            "the readiness wrapper must be alive immediately before SIGINT"
-        )
-        assert not process_exited(survivor_handle), (
-            "the owned survivor must be alive immediately before SIGINT"
-        )
-        session = process_session(str(wrapper_pid))
-        assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
-            f"the readiness process must carry a real session, got {session!r}"
-        )
-        assert surviving_processes(session), (
-            "the owned survivor from the blocked readiness wait must exist"
-            " before SIGINT"
-        )
-        signalled_at = time.monotonic()
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=90)
-        assert wait_for_process_exit(wrapper_handle, 10), (
-            "the readiness wrapper pidfd must report exit before fallback cleanup"
-        )
-        assert wait_for_process_exit(survivor_handle, 10), (
-            "the owned survivor pidfd must report exit before fallback cleanup"
-        )
-        survivors_after = surviving_processes(session)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=5)
-        kill_process(survivor_handle)
-        kill_process(wrapper_handle)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-    assert "RunCancelled" in stdout, (
-        "a confirmed-readiness interrupt must raise RunCancelled, not return or"
-        f" surface a raw interrupt: {stdout!r} {stderr!r}"
-    )
-    cancelled_lines = [
-        line for line in stdout.splitlines() if line.startswith("CANCELLED_AT=")
-    ]
-    assert cancelled_lines, (
-        f"the child must record when RunCancelled was raised: {stdout!r}"
-    )
-    cancelled_at = float(cancelled_lines[0].split("=", 1)[1])
-    elapsed = cancelled_at - signalled_at
-    assert elapsed < 2.0, (
-        f"RunCancelled must reach Python promptly after SIGINT, took {elapsed:.3f}s"
-    )
-    sessions = [
-        line.split("=", 1)[1]
-        for line in stdout.splitlines()
-        if line.startswith("SESSION=")
-    ]
-    assert sessions, f"RunCancelled must carry a partial report with a session: {stdout!r}"
-    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", sessions[0]), (
-        f"the partial report must carry a real session identifier, got {sessions[0]!r}"
-    )
-    assert sessions[0] == session, (
-        "the partial report must carry the interrupted invocation's session:"
-        f" expected {session!r}, got {sessions[0]!r}"
-    )
-    assert survivors_after is not None, "the survivor check must have run"
-    assert not survivors_after, (
-        f"the cancelled case must leave no surviving owned process: {survivors_after}"
-    )
-    assert "FOLLOWUP=passed" in stdout, (
-        "a clean follow-up case must pass after the verified cleanup:"
-        f" {stdout!r} {stderr!r}"
-    )
+    assert_prompt_run_cancelled(outcome)
+    assert_no_survivors(outcome, "the cancelled case")
+    assert_followup_passed(outcome, "a clean follow-up case after verified cleanup")
 
 
 def test_a_reused_pid_identity_is_rejected_without_signalling() -> None:

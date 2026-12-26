@@ -193,6 +193,16 @@ instruction and direction to action all requested review changes, the file and
 code ceilings are revised to 105 files and 14,500 net code lines; the
 configuration and documentation ceilings remain 200 and 800.
 
+The twenty-third repair round (retaining unreaped child ownership in a deferred
+reaper, decomposing the subprocess runner into launch, stream and reap modules,
+and refactoring the remaining CodeScene-introduced test and Python code-health
+findings) brings the verified working-tree comparison to 109 non-ExecPlan
+files, 14,975 net code lines, 173 net configuration lines and 786 net
+documentation lines (ExecPlan excluded; untracked new files included). Under
+the same owner instruction and direction to action all requested review
+changes, the file and code ceilings are revised to 115 files and 15,000 net
+code lines; the configuration and documentation ceilings remain 200 and 800.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -796,6 +806,47 @@ development-only addition.
   passed), `ruff check tests/python`, `make width-adapter` (7 passed),
   `make width-python` (23 passed), `make width-browser` (1 passed),
   `make verify-width` (14 verified, 0 errors), and `make audit`.
+
+- [x] (2026-12-26 02:20Z) Start-event reap-failure repair for the review
+  follow-up on finding 5055008139. `process_reap.rs` now owns bounded child
+  teardown: a failed reap wait or an expired grace keeps the unreaped `Child`
+  inside `TeardownFailure`, whose drop hands the handle to a detached reaper
+  instead of dropping it; `process.rs` moves the child through
+  `emit_started_guarded` and every teardown path so unwinding and error returns
+  never abandon an unreaped handle. `process_reap_tests.rs` proves deferred
+  reaping for both a failed wait and an expired grace, and the isolated
+  `width_driver_start_panic.rs` regression injects a failing reap wait and
+  proves the child is still reaped. Validation: `make check-fmt`, `make lint`,
+  `make test` (nextest 374 passed, 27 skipped; 7 doctests), `make markdownlint`
+  (28 files, 0 issues, including spelling), Python crate tests, ruff,
+  `make width-adapter`, `make width-python`, `make width-browser`,
+  `make verify-width`, `make nixie`, and `make audit`.
+- [x] (2026-12-26 02:11Z) Twenty-third repair round: clear the remaining
+  CodeScene-introduced findings without suppressions. The subprocess runner is
+  decomposed into `process_launch.rs` (pre-spawn deadline and cancellation
+  checks), `process_streams.rs` (`start_streams` setup) and `process_reap.rs`
+  (teardown and deferred reaping); `width_driver_event_expectations.rs` owns
+  the telemetry event expectation helpers; `width_driver_start_panic.rs` splits
+  the start-event panic tests out of `width_driver_span_panic.rs`. Test and
+  Python findings are cleared by shared helpers: a single
+  `rstest`-parameterized gated-launch rejection test, a shared readiness child
+  harness in `tests/python/readiness_run.py`, extracted wrapper script
+  templates in `tests/python/interrupt_wrapper_template.py` and
+  `tests/python/forwarding_wrapper_template.py`, and decomposed scenarios in
+  the Python crate (`pool_runs.rs` `RunWait`, `cancellation.rs` outcome helpers,
+  `pool_expiry_tests.rs`, `pool_close_panic_tests.rs`,
+  `pool_drop_panic_tests.rs`, `pool.rs` `__exit__`). `cs delta d2a82db` reports
+  no introduced findings. Validation: `make fmt`, `make check-fmt`, `make lint`
+  (including Python clippy and Whitaker), `make test` (nextest 375 passed, 28
+  skipped; 7 doctests), `make test-ui`, `make test-workflow-contracts`,
+  `make test-scripts` (54 passed), `make markdownlint` (28 files, 0 issues,
+  including spelling), `make nixie`, Python crate tests (30 passed, 5 ignored),
+  `ruff check tests/python`, and `make width-adapter` (8 passed). The width
+  browser lanes require provisioned Chrome for Testing, the agent-browser CLI
+  and the Python virtual environment, which are not currently installed in this
+  worktree's ignored `target/`. Comparison: 109 non-ExecPlan files, 14,975 net
+  code lines, 173 net configuration lines, 786 net documentation lines; file
+  and code ceilings revised to 115 and 15,000.
 
 ## Surprises & discoveries
 

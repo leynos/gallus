@@ -139,84 +139,110 @@ def _number(stdout: str, prefix: str) -> float:
     return float(value)
 
 
+class _LifecycleRun:
+    """State for one lifecycle child launch and its owned cleanup handles."""
+
+    def __init__(self, tmp_path: Path, child_source: str, hold_close: bool) -> None:
+        self.tmp_path = tmp_path
+        self.hold_close = hold_close
+        self.child = tmp_path / "lifecycle_child.py"
+        self.child.write_text(child_source.format(source=SOURCE), encoding="utf-8")
+        self.gate = close_gate_path(tmp_path) if hold_close else None
+        self.enter_marker = tmp_path / "child.enter"
+        self.wrapper, self.marker, self.survivor_file = readiness_wrapper(
+            tmp_path, AGENT_BROWSER, close_gate=self.gate
+        )
+        self.requested = threading.Event()
+        self.server, self.url = hanging_server(self.requested)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.handles: list[int | None] = []
+        self.process: subprocess.Popen[str] | None = None
+
+    def start(self) -> None:
+        """Starts the fixture server and the lifecycle child under the wrapper."""
+        self.thread.start()
+        environment = os.environ.copy()
+        environment["GALLUS_AGENT_BROWSER"] = str(self.wrapper)
+        environment["GALLUS_LIFECYCLE_ENTER"] = str(self.enter_marker)
+        self.process = subprocess.Popen(
+            [sys.executable, str(self.child), self.url, "[data-test-never]"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=environment,
+        )
+
+
+def _hold_close_gate(run: _LifecycleRun) -> float | None:
+    """Holds the gated close until the child reaches its close/drop call."""
+    assert run.gate is not None and run.process is not None
+    close_marker = close_started_path(run.tmp_path)
+    assert wait_for_path(close_marker, 90), (
+        "the gated close must run before the test releases it"
+    )
+    _, close_handle = open_marker_process(close_marker)
+    run.handles.append(close_handle)
+    assert wait_for_path(run.enter_marker, 90), (
+        "the child must reach its close or drop call before the gate releases"
+    )
+    released_at: float | None = None
+    try:
+        run.process.wait(timeout=0.05)
+    except subprocess.TimeoutExpired:
+        released_at = time.monotonic()
+    else:
+        if not process_exited(close_handle):
+            raise AssertionError(
+                "context exit or drop must not return while close cleanup is held"
+            )
+        # The runner killed the held close process at the cancellation cap.
+    run.gate.write_text("release", encoding="utf-8")
+    return released_at
+
+
 def _interrupt(
     tmp_path: Path, child_source: str, hold_close: bool = False
 ) -> tuple[str, str, str, float, str, float | None]:
     """Run a child, SIGINT it during readiness, and report its cleanup evidence."""
-    child = tmp_path / "lifecycle_child.py"
-    child.write_text(child_source.format(source=SOURCE), encoding="utf-8")
-    gate = close_gate_path(tmp_path) if hold_close else None
-    enter_marker = tmp_path / "child.enter"
-    wrapper, marker, survivor_file = readiness_wrapper(
-        tmp_path, AGENT_BROWSER, close_gate=gate
-    )
-    requested = threading.Event()
-    server, url = hanging_server(requested)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    environment = os.environ.copy()
-    environment["GALLUS_AGENT_BROWSER"] = str(wrapper)
-    environment["GALLUS_LIFECYCLE_ENTER"] = str(enter_marker)
-    process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=environment,
-    )
-    wrapper_handle: int | None = None
-    close_handle: int | None = None
-    survivor_handle: int | None = None
+    run = _LifecycleRun(tmp_path, child_source, hold_close)
+    run.start()
+    process = run.process
+    assert process is not None
     signalled_at = time.monotonic()
     released_at: float | None = None
     try:
-        assert wait_for_path(marker, 90), (
+        assert wait_for_path(run.marker, 90), (
             "the readiness wait must be positively recorded as in flight before SIGINT"
         )
-        _, wrapper_handle = open_marker_process(marker)
-        _, survivor_handle = open_marker_process(survivor_file)
+        _, wrapper_handle = open_marker_process(run.marker)
+        _, survivor_handle = open_marker_process(run.survivor_file)
+        run.handles.extend([survivor_handle, wrapper_handle])
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
-        if gate is not None:
-            close_marker = close_started_path(tmp_path)
-            assert wait_for_path(close_marker, 90), (
-                "the gated close must run before the test releases it"
-            )
-            _, close_handle = open_marker_process(close_marker)
-            assert wait_for_path(enter_marker, 90), (
-                "the child must reach its close or drop call before the gate releases"
-            )
-            try:
-                process.wait(timeout=0.05)
-            except subprocess.TimeoutExpired:
-                released_at = time.monotonic()
-            else:
-                if not process_exited(close_handle):
-                    raise AssertionError(
-                        "context exit or drop must not return while close cleanup is held"
-                    )
-                # The runner killed the held close process at the cancellation
-                # cap, so cleanup completed without waiting for the gate. That is
-                # a correct capped close; the caller still checks cleanup evidence.
-            gate.write_text("release", encoding="utf-8")
+        if run.gate is not None:
+            released_at = _hold_close_gate(run)
         stdout, stderr = process.communicate(timeout=90)
         session = _line(stdout, "SESSION=") or ""
         survivors = surviving_processes(session) if session else ""
         log_text = wrapper_log(tmp_path).read_text(encoding="utf-8")
     finally:
-        if gate is not None and not gate.exists():
-            gate.write_text("release", encoding="utf-8")
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=5)
-        kill_process(survivor_handle)
-        kill_process(close_handle)
-        kill_process(wrapper_handle)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        _cleanup_lifecycle(run)
     assert "Traceback" not in stderr, f"the child must not fail: {stderr!r}"
     return stdout, stderr, survivors, signalled_at, log_text, released_at
+
+
+def _cleanup_lifecycle(run: _LifecycleRun) -> None:
+    """Releases gates, kills process handles and stops the fixture server."""
+    if run.gate is not None and not run.gate.exists():
+        run.gate.write_text("release", encoding="utf-8")
+    if run.process is not None and run.process.poll() is None:
+        run.process.kill()
+        run.process.wait(timeout=5)
+    for handle in reversed(run.handles):
+        kill_process(handle)
+    run.server.shutdown()
+    run.server.server_close()
+    run.thread.join(timeout=5)
 
 
 def _check_after_close(pool: BrowserViewPool) -> None:
@@ -274,15 +300,11 @@ def test_check_after_scope_exit_is_rejected_without_recreating_scratch() -> None
     )
 
 
-def test_close_waits_for_verified_cleanup_before_removing_scratch(
-    tmp_path: Path,
-) -> None:
-    """Context exit returns only after verified cleanup removed the root."""
-    # The gated close holds supervisor cleanup until the test releases it, so
-    # context exit must still be waiting and the owned root must remain.
-    stdout, stderr, survivors, signalled_at, log_text, released_at = _interrupt(
-        tmp_path, CLOSE_CHILD, hold_close=True
-    )
+def _assert_lifecycle_common(
+    result: tuple[str, str, str, float, str, float | None]
+) -> tuple[str, str, float | None]:
+    """Asserts prompt cancellation and a real session for a lifecycle case."""
+    stdout, stderr, survivors, signalled_at, log_text, released_at = result
     assert _line(stdout, "CANCELLED_TYPE=") == "RunCancelled", (
         f"the interrupted case must raise RunCancelled: {stdout!r} {stderr!r}"
     )
@@ -295,12 +317,27 @@ def test_close_waits_for_verified_cleanup_before_removing_scratch(
     assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
         f"the partial report must carry a real session, got {session!r}"
     )
-    assert _line(stdout, "ROOT_DURING=") == "1", (
-        f"the scratch root must exist while the case is still in flight: {stdout!r}"
-    )
     assert "ROOT_AT_CLOSE=1" in log_text, (
         "the owned scratch root must still exist when cleanup begins closing: "
         f"{log_text!r}"
+    )
+    assert not survivors, (
+        f"the cancelled case must leave no surviving owned process: {survivors}"
+    )
+    return stdout, stderr, released_at
+
+
+def test_close_waits_for_verified_cleanup_before_removing_scratch(
+    tmp_path: Path,
+) -> None:
+    """Context exit returns only after verified cleanup removed the root."""
+    # The gated close holds supervisor cleanup until the test releases it, so
+    # context exit must still be waiting and the owned root must remain.
+    stdout, _stderr, released_at = _assert_lifecycle_common(
+        _interrupt(tmp_path, CLOSE_CHILD, hold_close=True)
+    )
+    assert _line(stdout, "ROOT_DURING=") == "1", (
+        f"the scratch root must exist while the case is still in flight: {stdout!r}"
     )
     closed_at = _number(stdout, "CLOSED_AT=")
     if released_at is not None:
@@ -311,34 +348,15 @@ def test_close_waits_for_verified_cleanup_before_removing_scratch(
     assert _line(stdout, "ROOT_AFTER=") == "0", (
         f"the owned scratch root must be removed after close returns: {stdout!r}"
     )
-    assert not survivors, (
-        f"the cancelled case must leave no surviving owned process: {survivors}"
-    )
 
 
 def test_drop_waits_for_an_outstanding_supervisor(tmp_path: Path) -> None:
     """Dropping a pool with an outstanding run waits for its cleanup."""
-    stdout, stderr, survivors, signalled_at, log_text, released_at = _interrupt(
-        tmp_path, DROP_CHILD, hold_close=True
-    )
-    assert _line(stdout, "CANCELLED_TYPE=") == "RunCancelled", (
-        f"the interrupted case must raise RunCancelled: {stdout!r} {stderr!r}"
-    )
-    cancelled_at = _number(stdout, "CANCELLED_AT=")
-    assert cancelled_at - signalled_at < 2.0, (
-        f"RunCancelled must arrive promptly after SIGINT, took "
-        f"{cancelled_at - signalled_at:.3f}s"
-    )
-    session = _line(stdout, "SESSION=") or ""
-    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
-        f"the partial report must carry a real session, got {session!r}"
+    stdout, stderr, released_at = _assert_lifecycle_common(
+        _interrupt(tmp_path, DROP_CHILD, hold_close=True)
     )
     assert "BEFORE_DROP" in stdout, (
         f"the child must reach the drop point: {stdout!r} {stderr!r}"
-    )
-    assert "ROOT_AT_CLOSE=1" in log_text, (
-        "the owned scratch root must still exist when cleanup begins closing: "
-        f"{log_text!r}"
     )
     dropped_at = _number(stdout, "DROPPED_AT=")
     if released_at is not None:
@@ -348,7 +366,4 @@ def test_drop_waits_for_an_outstanding_supervisor(tmp_path: Path) -> None:
         )
     assert _line(stdout, "CASE_DIRS=") == "0", (
         f"the supervisor must remove its case directory before drop returns: {stdout!r}"
-    )
-    assert not survivors, (
-        f"the drained supervisor must leave no surviving owned process: {survivors}"
     )

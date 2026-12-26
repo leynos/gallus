@@ -16,6 +16,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, Permissions, PermissionsExt as _},
 };
+use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{
@@ -259,6 +260,7 @@ struct GatedLaunchFixture {
     reached: mpsc::Receiver<()>,
     release: mpsc::Sender<()>,
     run: CaseRun,
+    token: CancellationToken,
 }
 
 /// Builds a real-runner stage launch held at its first invocation gate.
@@ -289,7 +291,7 @@ fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
         },
     );
     let started = adapter.now();
-    let run = CaseRun::start_at(adapter, owned_request(), token, started);
+    let run = CaseRun::start_at(adapter, owned_request(), token.clone(), started);
     GatedLaunchFixture {
         root,
         _fixture: fixture,
@@ -299,6 +301,7 @@ fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
         reached: reached_rx,
         release: release_tx,
         run,
+        token,
     }
 }
 
@@ -328,8 +331,49 @@ fn assert_stage_launch_rejected(
     );
 }
 
-#[test]
-fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() {
+/// How a gated stage launch is rejected before it starts any child.
+#[derive(Clone, Copy)]
+enum StageRejection {
+    Deadline,
+    Cancelled,
+}
+
+/// Applies the rejection to a gated stage launch fixture before release.
+fn reject_stage_launch(rejection: StageRejection, clock: &ManualClock, token: &CancellationToken) {
+    match rejection {
+        StageRejection::Deadline => clock.advance(Duration::from_secs(1)),
+        StageRejection::Cancelled => token.cancel(),
+    }
+}
+
+/// Asserts the rejection's failure matches the expected pre-launch outcome.
+fn assert_rejection_failure(rejection: StageRejection, outcome: &MeasurementOutcome) {
+    match rejection {
+        StageRejection::Deadline => assert!(
+            matches!(
+                outcome.failure.as_ref(),
+                Some(MeasurementFailure::Timeout { phase }) if phase == "batch"
+            ),
+            "the expired stage launch must report a batch timeout: {outcome:?}"
+        ),
+        StageRejection::Cancelled => assert!(
+            matches!(
+                outcome.failure.as_ref(),
+                Some(MeasurementFailure::Cancelled {
+                    batch: BatchOutcome::Unobserved
+                })
+            ),
+            "a cancellation before release must outrank timeout: {outcome:?}"
+        ),
+    }
+}
+
+#[rstest]
+#[case(StageRejection::Deadline)]
+#[case(StageRejection::Cancelled)]
+fn a_gated_stage_launch_rejected_before_release_starts_no_child_and_still_cleans_up(
+    #[case] rejection: StageRejection,
+) {
     let GatedLaunchFixture {
         root,
         _fixture,
@@ -339,54 +383,16 @@ fn a_gated_stage_launch_past_the_deadline_starts_no_child_and_still_cleans_up() 
         reached,
         release: release_sender,
         run,
+        token,
     } = gated_launch_fixture(CancellationToken::new());
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the first stage must reach the launch gate");
     let mut release = GateRelease::new(release_sender);
-    clock.advance(Duration::from_secs(1));
+    reject_stage_launch(rejection, &clock, &token);
     release.send();
     let outcome = run.wait_completed();
 
     assert_stage_launch_rejected(&marker, &root, &shared, &outcome);
-    assert!(
-        matches!(
-            outcome.failure.as_ref(),
-            Some(MeasurementFailure::Timeout { phase }) if phase == "batch"
-        ),
-        "the expired stage launch must report a batch timeout: {outcome:?}"
-    );
-}
-
-#[test]
-fn a_gated_stage_launch_cancelled_before_release_starts_no_child_and_still_cleans_up() {
-    let token = CancellationToken::new();
-    let GatedLaunchFixture {
-        root,
-        _fixture,
-        marker,
-        shared,
-        reached,
-        release: release_sender,
-        run,
-        ..
-    } = gated_launch_fixture(token.clone());
-    reached
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the first stage must reach the launch gate");
-    let mut release = GateRelease::new(release_sender);
-    token.cancel();
-    release.send();
-    let outcome = run.wait_completed();
-
-    assert_stage_launch_rejected(&marker, &root, &shared, &outcome);
-    assert!(
-        matches!(
-            outcome.failure.as_ref(),
-            Some(MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Unobserved
-            })
-        ),
-        "a cancellation before release must outrank timeout: {outcome:?}"
-    );
+    assert_rejection_failure(rejection, &outcome);
 }

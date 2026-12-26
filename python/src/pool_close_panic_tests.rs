@@ -16,11 +16,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gallus_core::agent_browser::CaseRun;
 use pyo3::Python;
 use tempfile::TempDir;
 use tracing::subscriber::set_global_default;
 
 use super::{
+    BrowserViewPool,
     panic_support::{
         PanicOnceSubscriber,
         panic_pool,
@@ -80,22 +82,25 @@ fn assert_unverified_close_retained(
     );
 }
 
-/// A wait telemetry panic must retain the pending run for a retry to await.
-fn wait_telemetry_panic_scenario() {
-    Python::initialize();
-    let root = TempDir::new().expect("the temporary root should exist");
-    let (mut pool, environment, scratch_path, handoff) = panic_pool(&root, true);
-    let mut stranger = StrangerGuard::new(handoff.clone());
-    let panicked = Arc::new(AtomicBool::new(false));
+/// Installs a wait-telemetry panic subscriber and returns its signal endpoints.
+fn install_wait_panic_subscriber(panicked: &Arc<AtomicBool>) -> mpsc::Receiver<()> {
     let (retry_wait_tx, retry_wait_rx) = mpsc::channel();
     set_global_default(
-        PanicOnceSubscriber::new(Arc::clone(&panicked), WAIT_TARGET, None)
+        PanicOnceSubscriber::new(Arc::clone(panicked), WAIT_TARGET, None)
             .with_wait_signal(retry_wait_tx),
     )
     .expect("the isolated child should install its tracing subscriber");
+    retry_wait_rx
+}
 
-    let run = registered_run(&pool);
-    let first = catch_unwind(AssertUnwindSafe(|| Python::attach(|py| pool.close(py))));
+/// Asserts the first close unwound through the wait telemetry panic while the
+/// run stayed pending and its gated close began.
+fn assert_first_close_unwound(
+    first: Result<Result<(), pyo3::PyErr>, Box<dyn std::any::Any + Send>>,
+    panicked: &AtomicBool,
+    run: &CaseRun,
+    handoff: &Path,
+) {
     assert!(
         first.is_err(),
         "the injected wait telemetry panic must unwind the first close"
@@ -112,8 +117,17 @@ fn wait_telemetry_panic_scenario() {
         wait_for_file(&handoff.join("close-waiting")),
         "the gated stand-in must reach its pending close"
     );
+}
+
+/// Runs the retry close in a thread while proving it waits on the gated cleanup.
+fn run_gated_retry(
+    pool: &mut BrowserViewPool,
+    run: &CaseRun,
+    handoff: &Path,
+    retry_wait_rx: mpsc::Receiver<()>,
+) -> Option<Result<(), pyo3::PyErr>> {
     let (done_tx, done_rx) = mpsc::channel();
-    let second = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let retry = scope.spawn(|| {
             let result = Python::attach(|py| pool.close(py));
             let _ = done_tx.send(()).ok();
@@ -133,9 +147,25 @@ fn wait_telemetry_panic_scenario() {
             ),
             "the retry close must wait while the supervisor's cleanup is gated"
         );
-        write_release_close(&handoff);
-        retry.join().expect("the retry close thread should finish")
-    });
+        write_release_close(handoff);
+        Some(retry.join().expect("the retry close thread should finish"))
+    })
+}
+
+/// A wait telemetry panic must retain the pending run for a retry to await.
+fn wait_telemetry_panic_scenario() {
+    Python::initialize();
+    let root = TempDir::new().expect("the temporary root should exist");
+    let (mut pool, environment, scratch_path, handoff) = panic_pool(&root, true);
+    let mut stranger = StrangerGuard::new(handoff.clone());
+    let panicked = Arc::new(AtomicBool::new(false));
+    let retry_wait_rx = install_wait_panic_subscriber(&panicked);
+
+    let run = registered_run(&pool);
+    let first = catch_unwind(AssertUnwindSafe(|| Python::attach(|py| pool.close(py))));
+    assert_first_close_unwound(first, &panicked, &run, &handoff);
+    let second = run_gated_retry(&mut pool, &run, &handoff, retry_wait_rx)
+        .expect("the retry close must have run");
     assert_unverified_close_retained(
         second,
         environment.remove_calls(),

@@ -45,7 +45,7 @@ use super::{
     lock_state,
     panic_support::run_isolated_child,
 };
-use crate::{clock::Clock, scratch::SystemEnvironment};
+use crate::{CaseResult, clock::Clock, scratch::SystemEnvironment};
 
 /// A stand-in CLI returning valid setup rows and blocking in readiness.
 const SCRIPT: &str = r#"#!/usr/bin/env python3
@@ -162,9 +162,17 @@ fn write_stand_in(root: &Path) -> (PathBuf, PathBuf) {
     (root.join("stand-in"), marker)
 }
 
-/// Runs the budget-expiry scenario in the calling process.
-fn budget_expiry_scenario() {
-    Python::initialize();
+/// The stand-in pool's construction inputs for the budget-expiry scenario.
+struct ExpiryFixture {
+    root: TempDir,
+    executable: PathBuf,
+    scratch: PathBuf,
+    clock: Arc<ExpiryClock>,
+    seen: Arc<AtomicBool>,
+}
+
+/// Creates the stand-in CLI and scratch roots under a temporary root.
+fn expiry_fixture() -> ExpiryFixture {
     let root = TempDir::new().expect("the temporary root should exist");
     let (executable, marker) = write_stand_in(root.path());
     let scratch = root.path().join("scratch");
@@ -174,57 +182,67 @@ fn budget_expiry_scenario() {
         .expect("the runtime root should be creatable");
     let budget = Duration::from_secs(1);
     let clock = Arc::new(ExpiryClock::new(budget, marker));
-    let seen = Arc::new(AtomicBool::new(false));
-    let executable_text = executable.display().to_string();
-    let scratch_text = scratch.display().to_string();
-    let mut pool = BrowserViewPool::construct_with_config(
+    ExpiryFixture {
+        root,
+        executable,
+        scratch,
+        clock,
+        seen: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+/// Builds a pool configured with the short expiry budget and injected clock.
+fn expiry_pool(fixture: &ExpiryFixture, budget: Duration) -> BrowserViewPool {
+    let executable_text = fixture.executable.display().to_string();
+    let scratch_text = fixture.scratch.display().to_string();
+    BrowserViewPool::construct_with_config(
         Arc::new(SystemEnvironment),
-        Arc::clone(&clock) as Arc<dyn Clock>,
+        Arc::clone(&fixture.clock) as Arc<dyn Clock>,
         SuppliedPaths {
             executable: Some(executable_text),
             chrome: None,
             scratch_root: Some(scratch_text),
         },
         |config| {
-            config.runtime_root = root.path().join("runtime");
-            config.browser_root = root.path().join("browsers");
+            config.runtime_root = fixture.root.path().join("runtime");
+            config.browser_root = fixture.root.path().join("browsers");
             config.case_budget = budget;
             config.cleanup_budget = Duration::from_millis(400);
             config.readiness_budget = Duration::from_secs(30);
         },
     )
-    .expect("the pool should construct");
-    let contract = Contract::from_galen(
-        "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 \
-         to 720 px\n",
-        "galen-core-v1",
-    )
-    .expect("the contract should compile");
-    let scenario = CoreScenario::new(
-        Url::new("http://127.0.0.1:9/control.html").expect("the URL should be admitted"),
-        Selector::new("[data-test-ready]").expect("the selector should be admitted"),
-        "budget-expiry",
-        "width-v1",
-    )
-    .expect("the scenario should be admitted");
-    let viewport = CoreViewport::new(
-        1280,
-        800,
-        Dpr::new(1.0).expect("the DPR should be admitted"),
-    )
-    .expect("the viewport should be admitted");
-    let result = with_default(
+    .expect("the pool should construct")
+}
+
+/// Runs one check against the pool with the expiry tracing subscriber.
+fn run_expiry_check(pool: &BrowserViewPool, seen: &Arc<AtomicBool>) -> CaseResult {
+    with_default(
         ExpirySubscriber {
-            seen: Arc::clone(&seen),
+            seen: Arc::clone(seen),
         },
         || {
             Python::attach(|py| {
-                let py_scenario = Py::new(py, PyScenario { inner: scenario })
-                    .expect("the Python scenario should allocate");
-                let py_contract = Py::new(py, PyContract { inner: contract })
-                    .expect("the Python contract should allocate");
-                let py_viewport = Py::new(py, PyViewport { inner: viewport })
-                    .expect("the Python viewport should allocate");
+                let py_scenario = Py::new(
+                    py,
+                    PyScenario {
+                        inner: expiry_scenario(),
+                    },
+                )
+                .expect("the Python scenario should allocate");
+                let py_contract = Py::new(
+                    py,
+                    PyContract {
+                        inner: expiry_contract(),
+                    },
+                )
+                .expect("the Python contract should allocate");
+                let py_viewport = Py::new(
+                    py,
+                    PyViewport {
+                        inner: expiry_viewport(),
+                    },
+                )
+                .expect("the Python viewport should allocate");
                 pool.check(
                     py,
                     py_scenario.bind(py).borrow(),
@@ -233,8 +251,43 @@ fn budget_expiry_scenario() {
                 )
             })
         },
-    );
-    let result = result.expect("a budget expiry must return a case result");
+    )
+    .expect("a budget expiry must return a case result")
+}
+
+/// The contract compiled for the budget-expiry scenario.
+fn expiry_contract() -> Contract {
+    Contract::from_galen(
+        "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 \
+         to 720 px\n",
+        "galen-core-v1",
+    )
+    .expect("the contract should compile")
+}
+
+/// The scenario admitted for the budget-expiry scenario.
+fn expiry_scenario() -> CoreScenario {
+    CoreScenario::new(
+        Url::new("http://127.0.0.1:9/control.html").expect("the URL should be admitted"),
+        Selector::new("[data-test-ready]").expect("the selector should be admitted"),
+        "budget-expiry",
+        "width-v1",
+    )
+    .expect("the scenario should be admitted")
+}
+
+/// The viewport admitted for the budget-expiry scenario.
+fn expiry_viewport() -> CoreViewport {
+    CoreViewport::new(
+        1280,
+        800,
+        Dpr::new(1.0).expect("the DPR should be admitted"),
+    )
+    .expect("the viewport should be admitted")
+}
+
+/// Asserts the expired check reports pending cleanup with leased evidence.
+fn assert_expiry_result(result: &CaseResult, seen: &AtomicBool) {
     let reason = result.inner.reason();
     let detail = reason.detail().unwrap_or_default().to_owned();
     let evidence = result
@@ -261,6 +314,16 @@ fn budget_expiry_scenario() {
         seen.load(Ordering::SeqCst),
         "the pending-expiry event must be recorded at the Python boundary"
     );
+}
+
+/// Runs the budget-expiry scenario in the calling process.
+fn budget_expiry_scenario() {
+    Python::initialize();
+    let fixture = expiry_fixture();
+    let budget = Duration::from_secs(1);
+    let mut pool = expiry_pool(&fixture, budget);
+    let result = run_expiry_check(&pool, &fixture.seen);
+    assert_expiry_result(&result, &fixture.seen);
     for run in lock_state(&pool.state).drain() {
         run.cancel();
         drop(run.wait_completed());

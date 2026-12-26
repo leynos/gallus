@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gallus_core::agent_browser::CaseRun;
 use pyo3::Python;
 use tempfile::TempDir;
 use tracing::subscriber::set_global_default;
@@ -43,6 +44,29 @@ fn wait_for_file(path: &Path) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     path.exists()
+}
+
+/// Asserts the drop thread is waiting on gated cleanup after a telemetry panic.
+fn assert_drop_waits_after_panic(
+    run: &CaseRun,
+    panicked: &AtomicBool,
+    done_rx: &mpsc::Receiver<()>,
+) {
+    assert!(
+        panicked.load(Ordering::SeqCst),
+        "the drop wait telemetry panic must have fired once"
+    );
+    assert!(
+        matches!(
+            done_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "drop must wait for cleanup even after its telemetry panics"
+    );
+    assert!(
+        !run.is_finished(),
+        "the supervisor must stay pending until its cleanup gate releases"
+    );
 }
 
 /// A telemetry panic during drop must not unwind before cleanup finishes.
@@ -74,21 +98,7 @@ fn drop_telemetry_panic_scenario() {
         panic_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("the drop wait telemetry panic must fire within the bound");
-        assert!(
-            panicked.load(Ordering::SeqCst),
-            "the drop wait telemetry panic must have fired once"
-        );
-        assert!(
-            matches!(
-                done_rx.recv_timeout(Duration::from_millis(100)),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ),
-            "drop must wait for cleanup even after its telemetry panics"
-        );
-        assert!(
-            !run.is_finished(),
-            "the supervisor must stay pending until its cleanup gate releases"
-        );
+        assert_drop_waits_after_panic(&run, &panicked, &done_rx);
         write_release_close(&handoff);
         dropper.join().expect("the dropping thread should finish")
     });

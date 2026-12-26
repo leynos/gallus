@@ -29,6 +29,8 @@ mod directory_tests;
 mod drain_guard;
 #[path = "width_driver_errors.rs"]
 mod errors;
+#[path = "width_driver_event_expectations.rs"]
+mod event_expectations;
 #[path = "width_driver_event_fields.rs"]
 mod event_fields;
 #[path = "width_driver_fake.rs"]
@@ -73,6 +75,8 @@ mod scan_retry;
 mod snapshot_tests;
 #[path = "width_driver_span_panic.rs"]
 mod span_panic;
+#[path = "width_driver_start_panic.rs"]
+mod start_panic;
 #[path = "width_driver_support.rs"]
 mod support;
 #[path = "width_driver_table.rs"]

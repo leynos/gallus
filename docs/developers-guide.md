@@ -449,35 +449,44 @@ enum shared by staged measurement launches (an absolute case-deadline instant
 computed before command encoding and spans so a delayed supervisor cannot spawn
 a stage after expiry) and cleanup close (a budget measured from launch);
 `process_wait.rs` polls child waits and stream drains in cancellation-bounded
-slices; `process_streams.rs` also owns start-event emission, and `process.rs`
-catches a callback panic while emitting that event so it terminates and reaps
-the direct child before resuming the unwind; `process_outcome.rs` resolves wait
-and collection outcomes and carries the observed batch outcome with a process
-failure so a non-zero exit is not lost when collection fails, including a
-pre-launch flag for rejected launches that never spawned a child;
-`admission.rs` withholds process-wide admission after unverified cleanup, where
-ownership verification comes from the survivor rescan rather than a termination
-error; `drain.rs` tracks outstanding supervisors so `AgentBrowserAdapter`'s
-`drain` and the `DrainGuard` returned by `drain_guard` can wait for them before
-process exit or during unwinding; and the `width_driver*.rs` test modules cover
-staging, prompt cancellation, admission retention, delayed removal and
-quarantine, shared-launch-deadline rejection at gated dispatch, lease
-acquisition and gated stage launch through the real `SystemRunner`
-(`width_driver_launch_deadline.rs` with `ManualClock`, `GatedAdmission`, and
-`LeaseGateClock` seams in `width_driver_deadline_support.rs`, plus launch
-cancellation, pre-spawn expiry and post-spawn wait-deadline regressions in
+slices; `process_streams.rs` also owns start-event emission and stream setup;
+`process_launch.rs` owns the pre-spawn deadline and cancellation checks that
+return the spawned child with its bounding deadline; `process_reap.rs` owns
+bounded child teardown, retaining an unreaped `Child` inside the teardown
+failure so its drop hands the handle to a detached reaper instead of abandoning
+it; and `process.rs` catches a callback panic while emitting the start event so
+it terminates and reaps the direct child before resuming the unwind, retaining
+ownership through `process_reap.rs` when the reap grace expires or the wait
+fails; `process_outcome.rs` resolves wait and collection outcomes and carries
+the observed batch outcome with a process failure so a non-zero exit is not
+lost when collection fails, including a pre-launch flag for rejected launches
+that never spawned a child; `admission.rs` withholds process-wide admission
+after unverified cleanup, where ownership verification comes from the survivor
+rescan rather than a termination error; `drain.rs` tracks outstanding
+supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
+`drain_guard` can wait for them before process exit or during unwinding; and the
+`width_driver*.rs` test modules cover staging, prompt cancellation, admission
+retention, delayed removal and quarantine, shared-launch-deadline rejection at
+gated dispatch, lease acquisition and gated stage launch through the real
+`SystemRunner` (`width_driver_launch_deadline.rs` with `ManualClock`,
+`GatedAdmission`, and `LeaseGateClock` seams in
+`width_driver_deadline_support.rs`, plus launch cancellation, pre-spawn expiry
+and post-spawn wait-deadline regressions in
 `width_driver_process_deadline.rs`), survivor-scan retry after deadline
 truncation (`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
 (`width_driver_handoff_snapshot.rs`), drain-guard unwinding, one-shot telemetry
 panics after unverified cleanup and before lease ownership, subscriber panics
-while entering the inherited caller span or emitting the batch start event
-(`width_driver_span_panic.rs`, whose span subscriber reports the entered caller
-span from `current_span` and panics only for that span ID, while its
-start-event subscriber proves the direct child is terminated and reaped), and
-oversized probe preparation with injected seams and a stand-in CLI. The unit
-test modules `cleanup_tests.rs`, `execute_tests.rs`, `process_outcome_tests.rs`
-and `width_driver_clock.rs` cover the cleanup allowance, progress aggregation,
-process outcomes and injected-clock waits respectively.
+while entering the inherited caller span (`width_driver_span_panic.rs`, whose
+subscriber reports the entered caller span from `current_span` and panics only
+for that span ID), a start-event subscriber (`width_driver_start_panic.rs`,
+which proves the direct child is terminated and reaped, and with an injected
+failing reap wait proves the child is retained and still reaped by the deferred
+reaper), and oversized probe preparation with injected seams and a stand-in
+CLI. The unit test module `process_reap_tests.rs` covers deferred reaping on a
+failed wait and an expired grace. The unit test modules `cleanup_tests.rs`,
+`execute_tests.rs`, `process_outcome_tests.rs` and `width_driver_clock.rs`
+cover the cleanup allowance, progress aggregation, process outcomes and
+injected-clock waits respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured

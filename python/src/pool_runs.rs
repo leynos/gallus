@@ -58,10 +58,12 @@ pub(crate) fn wait_for_runs(
 ) -> Option<String> {
     wait_for_runs_with(
         runs,
-        operation,
-        clock,
+        RunWait {
+            operation,
+            clock,
+            policy: TelemetryPanicPolicy::Propagate,
+        },
         record_unverified,
-        TelemetryPanicPolicy::Propagate,
     )
 }
 
@@ -74,20 +76,33 @@ pub(crate) fn wait_for_dropped_runs(
 ) -> Option<String> {
     wait_for_runs_with(
         runs,
-        operation,
-        clock,
+        RunWait {
+            operation,
+            clock,
+            policy: TelemetryPanicPolicy::DeferUntilWaited,
+        },
         |_| {},
-        TelemetryPanicPolicy::DeferUntilWaited,
     )
+}
+
+/// The operation, clock and telemetry policy governing one run wait.
+#[derive(Clone, Copy)]
+struct RunWait<'a> {
+    operation: &'static str,
+    clock: &'a dyn Clock,
+    policy: TelemetryPanicPolicy,
 }
 
 fn wait_for_runs_with(
     runs: &[CaseRun],
-    operation: &'static str,
-    clock: &dyn Clock,
+    wait: RunWait<'_>,
     mut record_unverified: impl FnMut(String),
-    policy: TelemetryPanicPolicy,
 ) -> Option<String> {
+    let RunWait {
+        operation,
+        clock,
+        policy,
+    } = wait;
     let outstanding = runs.len();
     let started = clock.now();
     let mut panic_payload = None;

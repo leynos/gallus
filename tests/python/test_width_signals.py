@@ -10,29 +10,22 @@ type and message survive the cancellation path instead of being replaced by
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
 import pytest
-from conftest import AGENT_BROWSER, CHROME, SOURCE
-from interrupt_support import (
-    hanging_server,
-    process_session,
-    readiness_wrapper,
-    surviving_processes,
-    wait_for_path,
-)
-from process_handles import (
-    kill_process,
-    open_marker_process,
-    process_exited,
-    wait_for_process_exit,
+from conftest import CHROME, SOURCE
+from interrupt_support import wait_for_path
+from readiness_run import (
+    InterruptOutcome,
+    ReadyChildOptions,
+    assert_followup_passed,
+    assert_no_survivors,
+    run_ready_child,
 )
 
 PRE_LEASE_CHILD = """\
@@ -147,21 +140,40 @@ print("FOLLOWUP=" + follow.status, flush=True)
 """
 
 
+def _read_trace(trace_path: Path) -> str:
+    """Reads the partial strace output, tolerating its absence."""
+    try:
+        return trace_path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
+def _is_blocked_lease_line(line: str) -> bool:
+    """Reports whether a trace line is a partial lease mkdirat entry."""
+    if "mkdirat(" not in line:
+        return False
+    if "case-" not in line:
+        return False
+    return ") = " not in line
+
+
+def _blocked_lease_line(contents: str) -> str | None:
+    """Returns the first partial mkdirat line naming a case directory."""
+    for line in contents.splitlines():
+        if _is_blocked_lease_line(line):
+            return line
+    return None
+
+
 def wait_for_blocked_lease(trace_path: Path, timeout: float) -> str:
     """Waits for a partial trace line proving the lease mkdirat is delayed."""
     deadline = time.monotonic() + timeout
+    contents = ""
     while time.monotonic() < deadline:
-        try:
-            contents = trace_path.read_text(encoding="utf-8", errors="replace")
-        except FileNotFoundError:
-            contents = ""
-        for line in contents.splitlines():
-            if (
-                "mkdirat(" in line
-                and "case-" in line
-                and ") = " not in line
-            ):
-                return line
+        contents = _read_trace(trace_path)
+        blocked = _blocked_lease_line(contents)
+        if blocked is not None:
+            return blocked
         time.sleep(0.005)
     raise AssertionError(
         f"the supervisor did not reach the delayed lease mkdirat; trace={contents!r}"
@@ -183,10 +195,8 @@ def traced_child_pid(strace_pid: int, timeout: float) -> int:
     raise AssertionError(f"strace process {strace_pid} has no traced child")
 
 
-def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> None:
-    """SIGINT before lease evidence is published returns RunCancelled promptly."""
-    if shutil.which("strace") is None:
-        pytest.skip("strace is not installed")
+def _pre_lease_command(tmp_path: Path) -> tuple[list[str], Path, Path]:
+    """Builds the traced pre-lease command and returns its scratch and marker."""
     child = tmp_path / "pre_lease_child.py"
     child.write_text(PRE_LEASE_CHILD.format(source=SOURCE), encoding="utf-8")
     scratch = tmp_path / "scratch"
@@ -196,8 +206,6 @@ def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> No
     dummy = tmp_path / "dummy-agent-browser"
     dummy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     dummy.chmod(0o755)
-    # Delay the supervisor's lease mkdirat by one second so the trace shows a
-    # partial line before the lease returns and evidence is published.
     command = [
         "strace",
         "--kill-on-exit",
@@ -217,6 +225,36 @@ def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> No
         str(dummy),
         CHROME,
     ]
+    return command, scratch, marker
+
+
+def _assert_pre_lease_output(stdout: str, stderr: str, elapsed: float) -> None:
+    """Asserts the pre-lease SIGINT returned a reportless prompt cancellation."""
+    assert "TYPE=RunCancelled" in stdout, (
+        "a pre-lease interrupt must raise RunCancelled:"
+        f" {stdout!r} {stderr!r}"
+    )
+    assert "REPORT_NONE=1" in stdout, (
+        "a pre-lease interrupt must not invent a partial report:"
+        f" {stdout!r} {stderr!r}"
+    )
+    assert "SESSION=" not in stdout, (
+        f"a pre-lease interrupt must not report a session: {stdout!r}"
+    )
+    assert "RETURNED" not in stdout and "OTHER_TYPE=" not in stdout, (
+        f"the pre-lease interrupt must not return or surface another error: {stdout!r}"
+    )
+    assert elapsed < 2.0, (
+        f"RunCancelled must reach Python promptly before lease evidence, took {elapsed:.3f}s"
+    )
+
+
+def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> None:
+    """SIGINT before lease evidence is published returns RunCancelled promptly."""
+    if shutil.which("strace") is None:
+        pytest.skip("strace is not installed")
+    command, scratch, marker = _pre_lease_command(tmp_path)
+    trace = tmp_path / "trace.log"
     environment = os.environ.copy()
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     process = subprocess.Popen(
@@ -245,100 +283,22 @@ def test_a_pre_lease_interrupt_reports_no_invented_session(tmp_path: Path) -> No
     assert process.returncode == 0, (
         f"the traced child must exit normally: {stdout!r} {stderr!r}"
     )
-    assert "TYPE=RunCancelled" in stdout, (
-        "a pre-lease interrupt must raise RunCancelled:"
-        f" {stdout!r} {stderr!r}"
-    )
-    assert "REPORT_NONE=1" in stdout, (
-        "a pre-lease interrupt must not invent a partial report:"
-        f" {stdout!r} {stderr!r}"
-    )
-    assert "SESSION=" not in stdout, (
-        f"a pre-lease interrupt must not report a session: {stdout!r}"
-    )
-    assert "RETURNED" not in stdout and "OTHER_TYPE=" not in stdout, (
-        f"the pre-lease interrupt must not return or surface another error: {stdout!r}"
-    )
     cancelled_lines = [
         line for line in stdout.splitlines() if line.startswith("CANCELLED_AT=")
     ]
     assert cancelled_lines, f"the child must record RunCancelled time: {stdout!r}"
     elapsed = float(cancelled_lines[0].split("=", 1)[1]) - signalled_at
-    assert elapsed < 2.0, (
-        f"RunCancelled must reach Python promptly before lease evidence, took {elapsed:.3f}s"
-    )
+    _assert_pre_lease_output(stdout, stderr, elapsed)
     leftovers = list(scratch.iterdir())
     assert not leftovers, (
         f"the started run must clean up its lease directories: {leftovers!r}"
     )
 
 
-def test_a_custom_signal_handler_keeps_its_exception_type_and_message(
-    tmp_path: Path,
-) -> None:
-    """A non-KeyboardInterrupt handler error is preserved with its report."""
-    child = tmp_path / "custom_signal_child.py"
-    child.write_text(CUSTOM_SIGNAL_CHILD.format(source=SOURCE), encoding="utf-8")
-    wrapper, marker, survivor_file = readiness_wrapper(tmp_path, AGENT_BROWSER)
-    requested = threading.Event()
-    server, url = hanging_server(requested)
-    control_url = url.replace("/never.html", "/control.html")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    environment = os.environ.copy()
-    environment["GALLUS_AGENT_BROWSER"] = str(wrapper)
-    process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]", control_url],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=environment,
-    )
-    wrapper_pid: int | None = None
-    wrapper_handle: int | None = None
-    survivor_handle: int | None = None
-    survivors_after: str | None = None
-    try:
-        assert wait_for_path(marker, 90), (
-            "the readiness wait must be in flight before SIGINT"
-        )
-        wrapper_pid, wrapper_handle = open_marker_process(marker)
-        assert wrapper_handle is not None, (
-            f"the readiness wrapper process {wrapper_pid} must be alive before SIGINT"
-        )
-        survivor_pid, survivor_handle = open_marker_process(survivor_file)
-        assert survivor_handle is not None, (
-            f"the owned survivor process {survivor_pid} must be alive before SIGINT"
-        )
-        assert not process_exited(wrapper_handle), (
-            "the readiness wrapper must be alive immediately before SIGINT"
-        )
-        assert not process_exited(survivor_handle), (
-            "the owned survivor must be alive immediately before SIGINT"
-        )
-        session = process_session(str(wrapper_pid))
-        assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", session), (
-            f"the readiness process must carry a real session, got {session!r}"
-        )
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=90)
-        assert wait_for_process_exit(wrapper_handle, 10), (
-            "the readiness wrapper pidfd must report exit before fallback cleanup"
-        )
-        assert wait_for_process_exit(survivor_handle, 10), (
-            "the owned survivor pidfd must report exit before fallback cleanup"
-        )
-        survivors_after = surviving_processes(session)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=5)
-        kill_process(survivor_handle)
-        kill_process(wrapper_handle)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-    assert process.returncode == 0, (
+def _assert_custom_signal_preserved(outcome: InterruptOutcome) -> None:
+    """Asserts a custom handler error kept its type, message and partial report."""
+    stdout, stderr = outcome.stdout, outcome.stderr
+    assert outcome.returncode == 0, (
         f"the child must exit normally: {stdout!r} {stderr!r}"
     )
     assert "ERROR_TYPE=RuntimeError" in stdout, (
@@ -357,18 +317,24 @@ def test_a_custom_signal_handler_keeps_its_exception_type_and_message(
         for line in stdout.splitlines()
         if line.startswith("REPORT_SESSION=")
     ]
-    assert sessions == [session], (
+    assert sessions == [outcome.session], (
         "the preserved exception must carry the interrupted invocation's session:"
-        f" expected {[session]!r}, got {sessions!r}; stdout={stdout!r}"
+        f" expected {[outcome.session]!r}, got {sessions!r}; stdout={stdout!r}"
     )
     assert "REPORT_NONE=1" not in stdout, (
         f"the started run must attach its partial report: {stdout!r}"
     )
-    assert survivors_after is not None, "the survivor check must have run"
-    assert not survivors_after, (
-        f"the interrupted case must leave no surviving owned process: {survivors_after}"
+
+
+def test_a_custom_signal_handler_keeps_its_exception_type_and_message(
+    tmp_path: Path,
+) -> None:
+    """A non-KeyboardInterrupt handler error is preserved with its report."""
+    outcome = run_ready_child(
+        tmp_path,
+        CUSTOM_SIGNAL_CHILD,
+        ReadyChildOptions(child_name="custom_signal_child.py"),
     )
-    assert "FOLLOWUP=passed" in stdout, (
-        "a clean follow-up case must pass after verified cleanup:"
-        f" {stdout!r} {stderr!r}"
-    )
+    _assert_custom_signal_preserved(outcome)
+    assert_no_survivors(outcome, "the interrupted case")
+    assert_followup_passed(outcome, "a clean follow-up case after verified cleanup")

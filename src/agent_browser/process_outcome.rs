@@ -94,10 +94,8 @@ pub(super) fn resolve(
 ) -> Result<ProcessOutput, ProcessFailure> {
     let observed = observed_batch(wait.status);
     if let Some(detail) = wait.wait_error {
-        return Err(ProcessFailure::new(
-            wait_error_failure(&detail, &collected),
-            observed,
-        ));
+        let failure = wait_error_failure(&detail, &collected);
+        return Err(ProcessFailure::new(failure, observed));
     }
     if wait.is_cancelled {
         return cancellation_outcome(collected, wait.status)
@@ -117,40 +115,31 @@ pub(super) fn resolve(
             is_truncated,
         }),
         Collection::Open {
-            teardown: Ok(()),
-            cancelled: true,
-        } => Err(ProcessFailure::new(
-            MeasurementFailure::Cancelled { batch: observed },
-            observed,
-        )),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: false,
-        } => Err(ProcessFailure::new(
-            MeasurementFailure::Transport(
-                "the measurement process left its output streams open".to_owned(),
-            ),
-            observed,
-        )),
-        Collection::Open {
-            teardown: Err(error),
-            cancelled: true,
-        } => Err(ProcessFailure::new(
-            MeasurementFailure::Transport(format!(
-                "cannot confirm termination after cancellation; teardown failed: {error}"
-            )),
-            observed,
-        )),
-        Collection::Open {
-            teardown: Err(error),
-            cancelled: false,
-        } => Err(ProcessFailure::new(
-            MeasurementFailure::Transport(format!(
-                "the measurement process left its output streams open; teardown failed: {error}"
-            )),
-            observed,
-        )),
+            teardown,
+            cancelled,
+        } => open_outcome(teardown, cancelled, observed),
     }
+}
+
+/// Classifies an open-stream collection with its teardown result.
+fn open_outcome(
+    teardown: Result<(), String>,
+    cancelled: bool,
+    observed: BatchOutcome,
+) -> Result<ProcessOutput, ProcessFailure> {
+    let failure = match (teardown, cancelled) {
+        (Ok(()), true) => MeasurementFailure::Cancelled { batch: observed },
+        (Ok(()), false) => MeasurementFailure::Transport(
+            "the measurement process left its output streams open".to_owned(),
+        ),
+        (Err(error), true) => MeasurementFailure::Transport(format!(
+            "cannot confirm termination after cancellation; teardown failed: {error}"
+        )),
+        (Err(error), false) => MeasurementFailure::Transport(format!(
+            "the measurement process left its output streams open; teardown failed: {error}"
+        )),
+    };
+    Err(ProcessFailure::new(failure, observed))
 }
 
 /// Builds the failure for a wait error, retaining any drain teardown detail.

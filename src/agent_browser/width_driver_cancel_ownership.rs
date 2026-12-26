@@ -65,6 +65,32 @@ fn a_deadline_return_keeps_admission_until_cleanup_verifies() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the close stage must be reached");
     let deadline_result = run.wait_until_result(Duration::from_millis(400));
+    assert_pending_cleanup_deadline(&deadline_result);
+    assert_eq!(
+        measure_on(&contender).reason().name(),
+        "busy",
+        "admission must remain held while cleanup is pending"
+    );
+    release.send(()).expect("the close gate should release");
+    let finished = run.wait_completed_result();
+    assert_eq!(
+        finished.status(),
+        CaseStatus::Passed,
+        "verified cleanup must allow the passing measurement: {finished:?}"
+    );
+    assert_eq!(
+        measure_on(&contender).status(),
+        CaseStatus::Passed,
+        "the slot must be reusable after verified cleanup"
+    );
+    assert!(
+        super::fake::is_empty(root.path()),
+        "the delayed cleanup must remove the scratch directory"
+    );
+}
+
+/// Asserts a deadline return reports pending cleanup with the measured width.
+fn assert_pending_cleanup_deadline(deadline_result: &crate::case::CaseResult) {
     assert_eq!(
         deadline_result.status(),
         CaseStatus::Error,
@@ -86,29 +112,6 @@ fn a_deadline_return_keeps_admission_until_cleanup_verifies() {
         deadline_result.measured(),
         Some(720),
         "the pending deadline report must retain the completed measurement: {deadline_result:?}"
-    );
-    let busy = measure_on(&contender);
-    assert_eq!(
-        busy.reason().name(),
-        "busy",
-        "admission must remain held while cleanup is pending: {busy:?}"
-    );
-    release.send(()).expect("the close gate should release");
-    let finished = run.wait_completed_result();
-    assert_eq!(
-        finished.status(),
-        CaseStatus::Passed,
-        "verified cleanup must allow the passing measurement: {finished:?}"
-    );
-    let next = measure_on(&contender);
-    assert_eq!(
-        next.status(),
-        CaseStatus::Passed,
-        "the slot must be reusable after verified cleanup: {next:?}"
-    );
-    assert!(
-        super::fake::is_empty(root.path()),
-        "the delayed cleanup must remove the scratch directory"
     );
 }
 

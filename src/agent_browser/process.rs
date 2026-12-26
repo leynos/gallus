@@ -20,12 +20,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use wait_timeout::ChildExt;
-
 pub(crate) use super::process_deadline::Deadline;
 use super::{
+    process_launch::{Launch, launch},
     process_outcome::{Collection, resolve, termination_failure},
-    process_streams::{emit_started, start_reader, start_writer},
+    process_reap::{REAP_GRACE, ReapWait, Teardown, terminate, wait_for_reap},
+    process_streams::{emit_started, start_streams},
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
 };
@@ -35,8 +35,6 @@ use crate::case::{BatchOutcome, CancellationToken, MeasurementFailure};
 pub(crate) const STREAM_LIMIT: usize = 64 * 1024;
 /// The post-exit drain budget; also the most the reap may take.
 const COLLECT_GRACE: Duration = Duration::from_secs(2);
-/// The most a killed child may keep the wait bound before it is abandoned.
-const REAP_GRACE: Duration = Duration::from_secs(2);
 
 /// One bounded subprocess request.
 pub(crate) struct ProcessSpec {
@@ -142,11 +140,24 @@ pub(crate) trait ProcessRunner: Send + Sync {
 /// The production runner.
 pub(crate) struct SystemRunner {
     clock: Arc<dyn Clock>,
+    reap_wait: ReapWait,
 }
 
 impl SystemRunner {
     /// Builds a runner whose waits and deadlines follow the injected clock.
-    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self { Self { clock } }
+    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            reap_wait: wait_for_reap,
+        }
+    }
+
+    /// Builds a runner with an injected reap wait so a test can force the
+    /// unconfirmed-teardown ownership path deterministically.
+    #[cfg(test)]
+    pub(crate) fn with_reap_wait(clock: Arc<dyn Clock>, reap_wait: ReapWait) -> Self {
+        Self { clock, reap_wait }
+    }
 }
 
 impl Default for SystemRunner {
@@ -154,7 +165,7 @@ impl Default for SystemRunner {
 }
 
 /// Builds the child command with its environment and, on Unix, its own group.
-fn build_command(spec: &ProcessSpec) -> Command {
+pub(super) fn build_command(spec: &ProcessSpec) -> Command {
     let mut command = Command::new(&spec.program);
     command
         .args(&spec.arguments)
@@ -184,28 +195,12 @@ impl ProcessRunner for SystemRunner {
 
     fn run_observed(&self, spec: &ProcessSpec) -> Result<ProcessOutput, ProcessFailure> {
         let clock = self.clock.as_ref();
-        // An exhausted allowance or a cancellation observed at launch rejects
-        // the command before a child exists, so a delayed supervisor cannot
-        // spawn new measurement work after expiry or interruption.
-        let started = clock.now();
-        let (deadline, budget) = spec.deadline.resolve(started);
-        if budget.is_zero() || is_cancelled(spec) {
-            return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
-        }
-        // Recheck cancellation and the absolute deadline immediately before
-        // spawning so a request or expiry that arrived during deadline
-        // resolution, command encoding or scheduling still prevents a new
-        // measurement child from starting. Scheduling and `spawn()` are not
-        // atomic, so a small interval between this check and the OS spawn
-        // remains unavoidable; the documented boundary is that no child is
-        // started once the runner has observed the expiry.
-        let mut command = build_command(spec);
-        if is_cancelled(spec) || clock.now() >= deadline {
-            return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| ProcessFailure::before_launch(spawn_failure(spec, &error)))?;
+        let Launch {
+            started,
+            deadline,
+            budget,
+            mut child,
+        } = launch(spec, clock)?;
         // One absolute deadline bounds the waits, reap and drain. The wait
         // budget is anchored to `started`, so spawn and pipe setup time cannot
         // grant the child a fresh deadline. The teardown graces are reserved
@@ -215,79 +210,90 @@ impl ProcessRunner for SystemRunner {
         // in issue #25). A short budget instead keeps half of itself for the
         // wait, because killing a child that had almost finished is worse than
         // a brief overrun.
-        let teardown = REAP_GRACE + COLLECT_GRACE;
-        let wait_budget = (budget / 2).max(budget.saturating_sub(teardown));
+        let teardown_graces = REAP_GRACE + COLLECT_GRACE;
+        let wait_budget = (budget / 2).max(budget.saturating_sub(teardown_graces));
         let wait_deadline = started
             .checked_add(wait_budget)
             .map_or(Some(deadline), |limit| Some(limit.min(deadline)));
         let (sender, receiver) = mpsc::channel();
         // A worker that cannot be spawned leaves the already-started child
         // without its pipes drained, so it must be terminated and reaped here.
-        let setup = start_writer(&mut child, spec.stdin.clone()).and_then(|handoff| {
-            start_reader(&mut child, false, sender.clone())
-                .and_then(|()| start_reader(&mut child, true, sender))
-                .map(|()| handoff)
-        });
+        let setup = start_streams(&mut child, spec.stdin.clone(), sender);
+        let teardown = Teardown::new(deadline, clock, self.reap_wait);
         let handoff = match setup {
             Ok(handoff) => handoff,
-            Err(failure) => {
-                // The child has started, so it must be terminated and reaped
-                // even though its pipes are incomplete; a teardown failure is
-                // retained alongside the setup failure rather than silently
-                // discarded.
-                return Err(match terminate(&mut child, deadline, clock) {
-                    Ok(()) => ProcessFailure::unobserved(failure),
-                    Err(cleanup) => ProcessFailure::unobserved(MeasurementFailure::Transport(
-                        format!("{failure}; teardown failed: {cleanup}"),
-                    )),
-                });
-            }
+            Err(failure) => return Err(setup_teardown_failure(child, failure, teardown)),
         };
         let handed_off =
             wait_for_handoff(&handoff, wait_deadline, spec.cancellation.as_ref(), clock);
         if handed_off {
-            emit_started_guarded(spec.started_event, &mut child, deadline, clock);
+            child = emit_started_guarded(spec.started_event, child, teardown);
         }
         let wait = wait_for_child(&mut child, wait_deadline, spec.cancellation.as_ref(), clock);
-        if wait.is_unsettled()
-            && let Err(cleanup) = terminate(&mut child, deadline, clock)
-        {
-            return Err(ProcessFailure::unobserved(termination_failure(
-                &wait, &cleanup,
-            )));
+        if wait.is_unsettled() {
+            child = match terminate(child, teardown) {
+                Ok(reaped) => reaped,
+                Err(cleanup) => {
+                    return Err(ProcessFailure::unobserved(termination_failure(
+                        &wait,
+                        cleanup.detail(),
+                    )));
+                }
+            };
         }
         // The drain shares the absolute deadline. A timed-out or cancelled
         // child was killed, so its output is irrelevant, but a teardown failure
         // that leaves termination unconfirmed must still outrank either.
         let collected = collect(
             &receiver,
-            &mut child,
+            child,
             CollectionBudget {
                 absolute: deadline,
                 cancellation: spec.cancellation.as_ref(),
                 clock,
+                teardown,
             },
         );
         resolve(wait, collected)
     }
 }
 
-/// Emits the start event, terminating and reaping the direct child if the
-/// tracing callback panics so no spawned process is left unreaped.
-fn emit_started_guarded(
-    maybe_event: Option<StartedEvent>,
-    child: &mut Child,
-    deadline: Instant,
-    clock: &dyn Clock,
-) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| emit_started(maybe_event))) {
-        drop(terminate(child, deadline, clock));
-        resume_unwind(payload);
+/// Terminates the child after a setup failure, retaining any teardown failure
+/// detail alongside the setup failure.
+fn setup_teardown_failure(
+    child: Child,
+    failure: MeasurementFailure,
+    teardown: Teardown<'_>,
+) -> ProcessFailure {
+    match terminate(child, teardown) {
+        Ok(_) => ProcessFailure::unobserved(failure),
+        Err(cleanup) => ProcessFailure::unobserved(MeasurementFailure::Transport(format!(
+            "{failure}; teardown failed: {cleanup}"
+        ))),
     }
 }
 
+/// Emits the start event, terminating and reaping the direct child if the
+/// tracing callback panics so no spawned process is left unreaped.
+///
+/// The child is moved into the termination so that, when the reap wait fails,
+/// the returned teardown failure retains ownership until its drop hands the
+/// child to the deferred reaper. Unwinding therefore never drops an unreaped
+/// handle.
+fn emit_started_guarded(
+    maybe_event: Option<StartedEvent>,
+    child: Child,
+    teardown: Teardown<'_>,
+) -> Child {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| emit_started(maybe_event))) {
+        drop(terminate(child, teardown));
+        resume_unwind(payload);
+    }
+    child
+}
+
 /// Reports whether the launch token is already cancelled.
-fn is_cancelled(spec: &ProcessSpec) -> bool {
+pub(super) fn is_cancelled(spec: &ProcessSpec) -> bool {
     spec.cancellation
         .as_ref()
         .is_some_and(CancellationToken::is_cancelled)
@@ -295,7 +301,7 @@ fn is_cancelled(spec: &ProcessSpec) -> bool {
 
 /// Builds the pre-launch failure for an expired launch, keeping cancellation
 /// ahead of timeout without spawning a child.
-fn expired_launch_failure(spec: &ProcessSpec) -> MeasurementFailure {
+pub(super) fn expired_launch_failure(spec: &ProcessSpec) -> MeasurementFailure {
     if is_cancelled(spec) {
         MeasurementFailure::Cancelled {
             batch: BatchOutcome::Unobserved,
@@ -307,7 +313,7 @@ fn expired_launch_failure(spec: &ProcessSpec) -> MeasurementFailure {
     }
 }
 
-fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {
+pub(super) fn spawn_failure(spec: &ProcessSpec, error: &std::io::Error) -> MeasurementFailure {
     if error.kind() == std::io::ErrorKind::NotFound {
         MeasurementFailure::Unavailable(format!("cannot start {}: {error}", spec.program.display()))
     } else {
@@ -321,17 +327,19 @@ struct CollectionBudget<'a> {
     absolute: Instant,
     cancellation: Option<&'a CancellationToken>,
     clock: &'a dyn Clock,
+    teardown: Teardown<'a>,
 }
 
 fn collect(
     receiver: &mpsc::Receiver<(bool, Vec<u8>, bool)>,
-    child: &mut Child,
+    child: Child,
     budget: CollectionBudget<'_>,
 ) -> Collection {
     let CollectionBudget {
         absolute,
         cancellation,
         clock,
+        teardown,
     } = budget;
     // The drain is capped by a short post-exit grace but never past the run's
     // absolute deadline, so neither a lingering descendant nor a timed-out
@@ -345,7 +353,9 @@ fn collect(
         else {
             let cancelled = cancellation.is_some_and(CancellationToken::is_cancelled);
             return Collection::Open {
-                teardown: terminate(child, deadline, clock),
+                teardown: terminate(child, teardown)
+                    .map(|_| ())
+                    .map_err(|failure| failure.detail().to_owned()),
                 cancelled,
             };
         };
@@ -359,41 +369,5 @@ fn collect(
     Collection::Complete {
         stdout: stdout_bytes,
         is_truncated: stdout_truncated || stderr_truncated,
-    }
-}
-
-/// Terminates the child and its group, returning any teardown failure.
-///
-/// The reap wait is capped by `absolute` so it does not add a fresh grace past
-/// the run's budget. The synchronous termination commands and `child.kill`
-/// have no interruptible form and can start after or overrun the deadline
-/// (the accepted residual in issue #25). A child already reaped by the wait
-/// still has its process group signalled so lingering descendants release the
-/// output pipes.
-fn terminate(child: &mut Child, absolute: Instant, clock: &dyn Clock) -> Result<(), String> {
-    let mut failures = Vec::new();
-    let is_reaped = child.try_wait().ok().flatten().is_some();
-    // The subprocess runner owns this direct group signal because it signals
-    // the process group it just spawned, rather than a table-scanned survivor;
-    // the adapter's ProcessTable seam remains for ownership scans.
-    #[cfg(unix)]
-    if let Err(error) = super::termination::kill_group(child.id()) {
-        failures.push(error);
-    }
-    if !is_reaped {
-        if let Err(error) = child.kill() {
-            failures.push(format!("cannot kill child: {error}"));
-        }
-        let reap = REAP_GRACE.min(absolute.saturating_duration_since(clock.now()));
-        match child.wait_timeout(reap.max(Duration::from_millis(1))) {
-            Ok(Some(_)) => {}
-            Ok(None) => failures.push("the child was not reaped within its grace".to_owned()),
-            Err(error) => failures.push(format!("cannot wait for child: {error}")),
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("; "))
     }
 }

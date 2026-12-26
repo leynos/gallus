@@ -3,15 +3,10 @@
 //! The supervisor thread enters the caller's active span before publishing its
 //! outcome. A subscriber that panics during `Span::enter` must still produce a
 //! terminal `CaseRun` outcome so callers and pool close never wait forever.
-//! A subscriber that panics on the batch start event must also leave the direct
-//! child terminated and reaped rather than unwinding past its ownership. Both
-//! scenarios install a process-wide subscriber and run in isolated child test
-//! processes.
+//! Both scenarios install a process-wide subscriber and run in isolated child
+//! test processes.
 
 use std::{
-    ffi::OsString,
-    panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
     sync::{
         Arc,
         Mutex,
@@ -21,13 +16,11 @@ use std::{
     time::Duration,
 };
 
-use cap_std::{ambient_authority, fs::Dir};
 use tempfile::TempDir;
 use tracing::{
     Event,
     Metadata,
     Subscriber,
-    field::{Field, Visit},
     span::{Attributes, Id, Record},
     subscriber::set_global_default,
 };
@@ -36,7 +29,6 @@ use tracing_core::span::Current;
 use super::{
     cancel_support::{gated_adapter, owned_request, short_config},
     fake::{FakeRunner, Mode},
-    live::{is_alive, recorded, settles_within},
     metrics::run_isolated_children,
 };
 use crate::{
@@ -44,8 +36,7 @@ use crate::{
         AgentBrowserAdapter,
         WaitOutcome,
         admission::{Admission, SharedAdmission},
-        process::{Deadline, ProcessRunner, ProcessSpec, StartedEvent, SystemRunner},
-        termination,
+        process::ProcessRunner,
     },
     case::{CancellationToken, MeasurementFailure, MeasurementOutcome},
 };
@@ -257,140 +248,3 @@ fn a_span_entry_panic_still_completes_the_case_run() {
 #[test]
 #[ignore = "isolated child scenario for a_span_entry_panic_still_completes_the_case_run"]
 fn span_entry_panic_isolated_child() { span_entry_panic_scenario(); }
-
-/// A tracing subscriber that panics once on the batch start event.
-struct PanicOnStartSubscriber {
-    panicked: Arc<AtomicBool>,
-}
-
-impl Subscriber for PanicOnStartSubscriber {
-    fn enabled(&self, _metadata: &Metadata<'_>) -> bool { true }
-
-    fn new_span(&self, _span: &Attributes<'_>) -> Id { Id::from_u64(1) }
-
-    fn record(&self, _span: &Id, _values: &Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut visitor = StartMessageVisitor::default();
-        event.record(&mut visitor);
-        if visitor.message.contains("browser batch started")
-            && !self.panicked.swap(true, Ordering::SeqCst)
-        {
-            panic!("injected start-event panic");
-        }
-    }
-
-    fn enter(&self, _span: &Id) {}
-
-    fn exit(&self, _span: &Id) {}
-}
-
-/// Captures the formatted event message for the start-event subscriber.
-#[derive(Default)]
-struct StartMessageVisitor {
-    message: String,
-}
-
-impl Visit for StartMessageVisitor {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        }
-    }
-}
-
-/// Escapes a path for interpolation into a `/bin/sh` script.
-fn shell_path(path: &Path) -> String { path.to_string_lossy().replace('\'', "'\\''") }
-
-/// Reports whether `/proc/<pid>` exists, so a zombie differs from a reaped
-/// child.
-fn proc_entry_exists(pid: u32) -> bool {
-    Dir::open_ambient_dir(format!("/proc/{pid}"), ambient_authority()).is_ok()
-}
-
-/// Runs the start-event panic scenario in an isolated child process.
-fn start_event_panic_scenario() {
-    let panicked = Arc::new(AtomicBool::new(false));
-    set_global_default(PanicOnStartSubscriber {
-        panicked: Arc::clone(&panicked),
-    })
-    .expect("the isolated child should install its tracing subscriber");
-    let root = TempDir::new().expect("the scratch root should exist");
-    let handoff = root.path().join("handoff");
-    Dir::create_ambient_dir_all(&handoff, ambient_authority())
-        .expect("the handoff directory should be creatable");
-    let pid_path = handoff.join("child.pid");
-    let script = format!(
-        "printf '%s' \"$$\" > '{}'; cat >/dev/null; exec sleep 30",
-        shell_path(&pid_path)
-    );
-    let spec = ProcessSpec {
-        program: PathBuf::from("/bin/sh"),
-        arguments: vec![OsString::from("-c"), OsString::from(script)],
-        environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
-        working_directory: Some(handoff),
-        // The child records its pid, then drains this pipe before sleeping, so
-        // handoff completes only after the pid is observable and the child is
-        // still alive when the start event panics.
-        stdin: vec![b'x'; 128 * 1024],
-        deadline: Deadline::after(Duration::from_secs(10)),
-        cancellation: None,
-        started_event: Some(StartedEvent {
-            adapter_id: 7,
-            generation: 3,
-            stage: "readiness",
-        }),
-    };
-    let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
-        SystemRunner::default().run_observed(&spec)
-    })) else {
-        panic!("the start-event panic must propagate out of the runner");
-    };
-    let message = payload
-        .downcast_ref::<&str>()
-        .map(|text| (*text).to_owned())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_default();
-    assert!(
-        panicked.load(Ordering::SeqCst),
-        "the one-shot start-event subscriber panic must have fired"
-    );
-    assert!(
-        message.contains("injected start-event panic"),
-        "the caught panic must be the injected start-event panic: {message}"
-    );
-    let pid = recorded(root.path(), "child.pid")
-        .expect("the child must publish its pid before handoff completes");
-    assert!(
-        !is_alive(pid).expect("the child liveness must be inspectable"),
-        "the start-event panic must terminate the direct child: pid {pid}"
-    );
-    let settled = settles_within(Duration::from_secs(3), || {
-        Ok(!termination::process_group_exists(pid) && !proc_entry_exists(pid))
-    })
-    .expect("the process liveness must be inspectable");
-    assert!(
-        settled,
-        "the start-event panic must reap the direct child and leave no group member: pgid {pid}"
-    );
-    assert!(
-        !proc_entry_exists(pid),
-        "the direct child must be reaped rather than left as a zombie: pid {pid}"
-    );
-}
-
-/// Runs the start-event panic scenario in a fresh process so its global
-/// subscriber is isolated from other tests.
-#[test]
-fn a_start_event_panic_terminates_and_reaps_the_child() {
-    run_isolated_children(&[
-        "agent_browser::width_driver::span_panic::start_event_panic_isolated_child",
-    ]);
-}
-
-/// The ignored child scenario for the start-event panic regression.
-#[test]
-#[ignore = "isolated child scenario for a_start_event_panic_terminates_and_reaps_the_child"]
-fn start_event_panic_isolated_child() { start_event_panic_scenario(); }

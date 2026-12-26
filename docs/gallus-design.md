@@ -822,7 +822,9 @@ entering the inherited caller span, so a tracing subscriber panicking on span
 entry still publishes a terminal outcome and releases waiters. The process
 runner likewise catches a tracing callback panic while emitting the batch start
 event, terminating and reaping the direct child before resuming the unwind so
-telemetry cannot leave an unreaped process. Recursive directory removal and
+telemetry cannot leave an unreaped process; if the reap grace expires or the
+wait fails, the teardown failure retains the unreaped handle and hands it to a
+detached reaper rather than dropping it. Recursive directory removal and
 synchronous termination commands remain the accepted non-interruptible residual
 in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish

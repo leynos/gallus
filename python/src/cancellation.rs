@@ -86,37 +86,14 @@ pub(crate) fn wait_for_case(
     let budget = run.case_budget();
     loop {
         if let Err(signal) = py.check_signals() {
-            let adapter_id = run.adapter_id();
-            let generation = run.generation().unwrap_or(0);
-            let elapsed_ms = duration_millis(clock.now().saturating_duration_since(started));
-            let cancelled_at = clock.now();
-            run.cancel();
-            run.observer().cancellation_requested();
-            let report = run
-                .cancellation_outcome()
-                .map(|outcome| render_case_result(run, &outcome));
-            let cancellation_return_ms =
-                duration_millis(clock.now().saturating_duration_since(cancelled_at));
-            tracing::info!(
-                adapter_id,
-                generation,
-                category = "cancelled",
-                elapsed_ms,
-                cancellation_return_ms,
-                "python width check interrupted; returning RunCancelled"
-            );
-            return CheckOutcome::Interrupted { signal, report };
+            return interrupted_outcome(run, started, clock, signal);
         }
         if run.is_finished() {
             return CheckOutcome::Finished(render_case_result(run, &run.wait_completed()));
         }
         let elapsed = clock.now().saturating_duration_since(started);
         if elapsed >= budget {
-            let wait = run.expire_wait(elapsed);
-            if let Some(expired_after) = wait.expired_after() {
-                run.observer().pending_expiry(expired_after);
-            }
-            return CheckOutcome::Finished(render_case_result(run, wait.outcome()));
+            return expired_outcome(run, elapsed);
         }
         let slice = budget.saturating_sub(elapsed).min(POLL_INTERVAL);
         // Releasing the GIL lets other Python threads run (including a
@@ -124,6 +101,45 @@ pub(crate) fn wait_for_case(
         // supervisor proceeds.
         py.detach(|| thread::sleep(slice));
     }
+}
+
+/// Cancels the supervised run and reports the pending signal with its report.
+fn interrupted_outcome(
+    run: &CaseRun,
+    started: Instant,
+    clock: &dyn Clock,
+    signal: PyErr,
+) -> CheckOutcome {
+    let adapter_id = run.adapter_id();
+    let generation = run.generation().unwrap_or(0);
+    let elapsed_ms = duration_millis(clock.now().saturating_duration_since(started));
+    let cancelled_at = clock.now();
+    run.cancel();
+    run.observer().cancellation_requested();
+    let report = run
+        .cancellation_outcome()
+        .map(|outcome| render_case_result(run, &outcome));
+    let cancellation_return_ms =
+        duration_millis(clock.now().saturating_duration_since(cancelled_at));
+    tracing::info!(
+        adapter_id,
+        generation,
+        category = "cancelled",
+        elapsed_ms,
+        cancellation_return_ms,
+        "python width check interrupted; returning RunCancelled"
+    );
+    CheckOutcome::Interrupted { signal, report }
+}
+
+/// Reports the caller wait expiry with the best available result while the
+/// supervisor retains ownership until cleanup verifies.
+fn expired_outcome(run: &CaseRun, elapsed: Duration) -> CheckOutcome {
+    let wait = run.expire_wait(elapsed);
+    if let Some(expired_after) = wait.expired_after() {
+        run.observer().pending_expiry(expired_after);
+    }
+    CheckOutcome::Finished(render_case_result(run, wait.outcome()))
 }
 
 /// Converts a duration to whole milliseconds for bounded event fields.

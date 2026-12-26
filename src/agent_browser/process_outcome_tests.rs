@@ -51,13 +51,7 @@ fn process_failure(outcome: Result<ProcessOutput, ProcessFailure>) -> ProcessFai
 
 #[test]
 fn a_timed_out_wait_with_successful_teardown_stays_a_timeout() {
-    let failure = process_failure(resolve(
-        timed_out(),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: false,
-        },
-    ));
+    let failure = open_failure(timed_out(), Ok(()), false);
     assert!(
         matches!(
             failure.failure(),
@@ -69,32 +63,13 @@ fn a_timed_out_wait_with_successful_teardown_stays_a_timeout() {
 
 #[test]
 fn a_timed_out_wait_with_failed_teardown_reports_the_teardown_failure() {
-    let failure = process_failure(resolve(
-        timed_out(),
-        Collection::Open {
-            teardown: Err("kill denied".to_owned()),
-            cancelled: false,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail)
-                if detail.contains("teardown") && detail.contains("kill denied")
-        ),
-        "an unconfirmed teardown must outrank the timeout: {failure:?}"
-    );
+    let failure = open_failure(timed_out(), Err("kill denied".to_owned()), false);
+    assert_transport_contains(&failure, &["teardown", "kill denied"]);
 }
 
 #[test]
 fn a_cancelled_wait_with_successful_teardown_is_cancelled() {
-    let failure = process_failure(resolve(
-        cancelled(),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: false,
-        },
-    ));
+    let failure = open_failure(cancelled(), Ok(()), false);
     assert!(
         matches!(failure.failure(), MeasurementFailure::Cancelled { .. }),
         "a clean teardown after cancellation must report cancellation: {failure:?}"
@@ -103,22 +78,8 @@ fn a_cancelled_wait_with_successful_teardown_is_cancelled() {
 
 #[test]
 fn cancellation_during_collection_reports_a_failed_batch_for_a_nonzero_exit() {
-    let failure = process_failure(resolve(
-        completed(Some(7)),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: true,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Failed
-            }
-        ),
-        "cancellation after a non-zero exit must report a failed batch: {failure:?}"
-    );
+    let failure = open_failure(completed(Some(7)), Ok(()), true);
+    assert_cancelled_batch(&failure, BatchOutcome::Failed);
     assert_eq!(
         failure.observed_batch(),
         BatchOutcome::Failed,
@@ -128,80 +89,30 @@ fn cancellation_during_collection_reports_a_failed_batch_for_a_nonzero_exit() {
 
 #[test]
 fn cancellation_during_collection_keeps_a_zero_exit_unobserved() {
-    let failure = process_failure(resolve(
-        completed(Some(0)),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: true,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Unobserved
-            }
-        ),
-        "a zero exit before cancellation must not complete or fail the batch: {failure:?}"
-    );
+    let failure = open_failure(completed(Some(0)), Ok(()), true);
+    assert_cancelled_batch(&failure, BatchOutcome::Unobserved);
 }
 
 #[test]
 fn cancellation_before_an_observed_exit_keeps_the_batch_unobserved() {
-    let failure = process_failure(resolve(
-        cancelled(),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: true,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Cancelled {
-                batch: BatchOutcome::Unobserved
-            }
-        ),
-        "cancellation before any observed exit must keep the batch unobserved: {failure:?}"
-    );
+    let failure = open_failure(cancelled(), Ok(()), true);
+    assert_cancelled_batch(&failure, BatchOutcome::Unobserved);
 }
 
 #[test]
 fn a_cancelled_wait_with_failed_teardown_reports_the_teardown_failure() {
-    let failure = process_failure(resolve(
-        cancelled(),
-        Collection::Open {
-            teardown: Err("kill denied".to_owned()),
-            cancelled: false,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail)
-                if detail.contains("cancellation") && detail.contains("kill denied")
-        ),
-        "an unconfirmed teardown must outrank cancellation: {failure:?}"
-    );
+    let failure = open_failure(cancelled(), Err("kill denied".to_owned()), false);
+    assert_transport_contains(&failure, &["cancellation", "kill denied"]);
 }
 
 #[test]
 fn a_wait_error_retains_collection_teardown_details() {
-    let failure = process_failure(resolve(
+    let failure = open_failure(
         wait_error("wait failed"),
-        Collection::Open {
-            teardown: Err("kill denied".to_owned()),
-            cancelled: false,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail)
-                if detail.contains("wait failed") && detail.contains("kill denied")
-        ),
-        "the wait error must retain the collection teardown detail: {failure:?}"
+        Err("kill denied".to_owned()),
+        false,
     );
+    assert_transport_contains(&failure, &["wait failed", "kill denied"]);
 }
 
 #[test]
@@ -213,31 +124,13 @@ fn a_wait_error_with_clean_collection_reports_the_wait_error() {
             is_truncated: false,
         },
     ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail) if detail.contains("wait failed")
-        ),
-        "a wait error with a complete drain must stay a transport failure: {failure:?}"
-    );
+    assert_transport_contains(&failure, &["wait failed"]);
 }
 
 #[test]
 fn a_completed_wait_with_open_streams_is_a_transport_failure() {
-    let failure = process_failure(resolve(
-        completed(Some(0)),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: false,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail) if detail.contains("output streams")
-        ),
-        "open streams after a completed child are a transport failure: {failure:?}"
-    );
+    let failure = open_failure(completed(Some(0)), Ok(()), false);
+    assert_transport_contains(&failure, &["output streams"]);
     assert_eq!(
         failure.observed_batch(),
         BatchOutcome::Unobserved,
@@ -247,24 +140,49 @@ fn a_completed_wait_with_open_streams_is_a_transport_failure() {
 
 #[test]
 fn a_nonzero_exit_with_open_streams_preserves_the_failed_batch() {
-    let failure = process_failure(resolve(
-        completed(Some(7)),
-        Collection::Open {
-            teardown: Ok(()),
-            cancelled: false,
-        },
-    ));
-    assert!(
-        matches!(
-            failure.failure(),
-            MeasurementFailure::Transport(detail) if detail.contains("output streams")
-        ),
-        "open streams after a non-zero exit remain a transport failure: {failure:?}"
-    );
+    let failure = open_failure(completed(Some(7)), Ok(()), false);
+    assert_transport_contains(&failure, &["output streams"]);
     assert_eq!(
         failure.observed_batch(),
         BatchOutcome::Failed,
         "the observed non-zero exit must be retained when collection fails: {failure:?}"
+    );
+}
+
+/// Resolves an open-collection failure with the supplied teardown and cancel state.
+fn open_failure(
+    wait: WaitOutcome,
+    teardown: Result<(), String>,
+    cancelled: bool,
+) -> ProcessFailure {
+    process_failure(resolve(
+        wait,
+        Collection::Open {
+            teardown,
+            cancelled,
+        },
+    ))
+}
+
+/// Asserts a failure is a transport error mentioning every expected detail.
+fn assert_transport_contains(failure: &ProcessFailure, needles: &[&str]) {
+    let MeasurementFailure::Transport(detail) = failure.failure() else {
+        panic!("expected a transport failure, got {failure:?}");
+    };
+    assert!(
+        needles.iter().all(|needle| detail.contains(needle)),
+        "the transport detail must contain {needles:?}: {detail}"
+    );
+}
+
+/// Asserts a failure reports cancellation with the expected observed batch.
+fn assert_cancelled_batch(failure: &ProcessFailure, expected: BatchOutcome) {
+    assert!(
+        matches!(
+            failure.failure(),
+            MeasurementFailure::Cancelled { batch } if *batch == expected
+        ),
+        "cancellation must report the expected batch {expected:?}: {failure:?}"
     );
 }
 

@@ -130,8 +130,8 @@ fn assert_known_cleanup(result: &CaseResult, context: &str, expects_pending: boo
     }
 }
 
-/// Runs the blocking telemetry scenario in an isolated child process.
-fn handoff_snapshot_scenario() {
+/// Builds a blocking-telemetry fixture and returns its channel endpoints.
+fn install_blocking_subscriber() -> (mpsc::Sender<()>, mpsc::Receiver<()>) {
     let (reached_tx, reached_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     set_global_default(BlockingQuarantineSubscriber {
@@ -139,7 +139,50 @@ fn handoff_snapshot_scenario() {
         release: Mutex::new(Some(release_rx)),
     })
     .expect("the isolated child should install its tracing subscriber");
+    // Keeping the sender alive ensures the subscriber can block once.
+    (release_tx, reached_rx)
+}
 
+/// Asserts the deadline, expiry and interrupt snapshots retain the cleanup.
+fn assert_blocked_snapshots(run: &CaseRun) {
+    let deadline = run.wait_until_result(Duration::ZERO);
+    assert_known_cleanup(&deadline, "the deadline observation", true);
+    assert_eq!(
+        deadline.measured(),
+        Some(720),
+        "the deadline snapshot must retain the completed measurement: {deadline:?}"
+    );
+    let expired = crate::agent_browser::render_case_result(
+        run,
+        &run.expire_wait(Duration::from_millis(77)).into_outcome(),
+    );
+    assert_known_cleanup(&expired, "the polling expiry observation", true);
+    assert_interrupt_handoff(run);
+}
+
+/// Asserts the interrupt snapshot keeps the cleanup failure and handoff state.
+fn assert_interrupt_handoff(run: &CaseRun) {
+    let interrupt = run
+        .cancellation_outcome()
+        .expect("a leased run must expose an interrupt snapshot");
+    let cleanup = interrupt
+        .cleanup
+        .as_ref()
+        .expect("the interrupt snapshot must include the published cleanup failure");
+    let detail = cleanup.to_string();
+    assert!(
+        detail.contains("owned processes survived close"),
+        "the interrupt snapshot must include the known cleanup failure: {detail}"
+    );
+    assert!(
+        detail.contains("cleanup ownership handoff remains unfinished"),
+        "the interrupt snapshot must still report the unfinished handoff: {detail}"
+    );
+}
+
+/// Runs the blocking telemetry scenario in an isolated child process.
+fn handoff_snapshot_scenario() {
+    let (release_tx, reached_rx) = install_blocking_subscriber();
     let root = TempDir::new().expect("the scratch root should exist");
     let admission = Arc::new(SharedAdmission::default());
     let table = Arc::new(FakeProcessTable::new(vec![
@@ -164,37 +207,7 @@ fn handoff_snapshot_scenario() {
         !run.is_finished(),
         "the blocked telemetry must leave the supervisor unfinished"
     );
-
-    let deadline = run.wait_until_result(Duration::ZERO);
-    assert_known_cleanup(&deadline, "the deadline observation", true);
-    assert_eq!(
-        deadline.measured(),
-        Some(720),
-        "the deadline snapshot must retain the completed measurement: {deadline:?}"
-    );
-    let expired = crate::agent_browser::render_case_result(
-        &run,
-        &run.expire_wait(Duration::from_millis(77)).into_outcome(),
-    );
-    assert_known_cleanup(&expired, "the polling expiry observation", true);
-
-    let interrupt = run
-        .cancellation_outcome()
-        .expect("a leased run must expose an interrupt snapshot");
-    let cleanup = interrupt
-        .cleanup
-        .as_ref()
-        .expect("the interrupt snapshot must include the published cleanup failure");
-    let detail = cleanup.to_string();
-    assert!(
-        detail.contains("owned processes survived close"),
-        "the interrupt snapshot must include the known cleanup failure: {detail}"
-    );
-    assert!(
-        detail.contains("cleanup ownership handoff remains unfinished"),
-        "the interrupt snapshot must still report the unfinished handoff: {detail}"
-    );
-
+    assert_blocked_snapshots(&run);
     release_tx
         .send(())
         .expect("the quarantine telemetry gate should release");

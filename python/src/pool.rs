@@ -93,12 +93,14 @@ impl BrowserViewPool {
     /// Leaves the resource scope and removes an owned scratch root.
     fn __exit__(
         &mut self,
-        py: Python<'_>,
         _exception_type: Option<&Bound<'_, PyAny>>,
         _exception_value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<bool> {
-        self.close(py)?;
+        // PyO3 only needs the token for detaching; `Python::attach` reuses the
+        // active interpreter, keeping the protocol signature to its three
+        // mandated exception arguments.
+        Python::attach(|py| self.close(py))?;
         Ok(false)
     }
 

@@ -73,6 +73,18 @@ pub(super) fn start_writer(
     Ok(receiver)
 }
 
+/// Starts the input writer and both output readers under one result.
+pub(super) fn start_streams(
+    child: &mut Child,
+    input: Vec<u8>,
+    sender: mpsc::Sender<(bool, Vec<u8>, bool)>,
+) -> Result<mpsc::Receiver<bool>, MeasurementFailure> {
+    let handoff = start_writer(child, input)?;
+    start_reader(child, false, sender.clone())?;
+    start_reader(child, true, sender)?;
+    Ok(handoff)
+}
+
 /// Starts a detached reader for one child output stream.
 pub(super) fn start_reader(
     child: &mut Child,
