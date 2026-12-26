@@ -24,7 +24,7 @@ pub(crate) use super::process_deadline::Deadline;
 use super::{
     process_launch::{Launch, launch},
     process_outcome::{Collection, resolve, termination_failure},
-    process_reap::{REAP_GRACE, ReapWait, Teardown, terminate, wait_for_reap},
+    process_reap::{REAP_GRACE, ReapHooks, Teardown, terminate},
     process_streams::{emit_started, start_streams},
     process_wait::{receive_stream, wait_for_child, wait_for_handoff},
     trace::{Clock, SystemClock},
@@ -140,7 +140,7 @@ pub(crate) trait ProcessRunner: Send + Sync {
 /// The production runner.
 pub(crate) struct SystemRunner {
     clock: Arc<dyn Clock>,
-    reap_wait: ReapWait,
+    hooks: ReapHooks,
 }
 
 impl SystemRunner {
@@ -148,15 +148,24 @@ impl SystemRunner {
     pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
         Self {
             clock,
-            reap_wait: wait_for_reap,
+            hooks: ReapHooks::production(),
         }
     }
 
     /// Builds a runner with an injected reap wait so a test can force the
     /// unconfirmed-teardown ownership path deterministically.
     #[cfg(test)]
-    pub(crate) fn with_reap_wait(clock: Arc<dyn Clock>, reap_wait: ReapWait) -> Self {
-        Self { clock, reap_wait }
+    pub(crate) fn with_reap_wait(
+        clock: Arc<dyn Clock>,
+        reap_wait: super::process_reap::ReapWait,
+    ) -> Self {
+        Self {
+            clock,
+            hooks: ReapHooks {
+                wait: reap_wait,
+                ..ReapHooks::production()
+            },
+        }
     }
 }
 
@@ -219,7 +228,7 @@ impl ProcessRunner for SystemRunner {
         // A worker that cannot be spawned leaves the already-started child
         // without its pipes drained, so it must be terminated and reaped here.
         let setup = start_streams(&mut child, spec.stdin.clone(), sender);
-        let teardown = Teardown::new(deadline, clock, self.reap_wait);
+        let teardown = Teardown::new(deadline, clock, self.hooks);
         let handoff = match setup {
             Ok(handoff) => handoff,
             Err(failure) => return Err(setup_teardown_failure(child, failure, teardown)),

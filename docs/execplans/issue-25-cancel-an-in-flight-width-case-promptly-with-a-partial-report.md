@@ -203,6 +203,16 @@ the same owner instruction and direction to action all requested review
 changes, the file and code ceilings are revised to 115 files and 15,000 net
 code lines; the configuration and documentation ceilings remain 200 and 800.
 
+The twenty-fourth repair round (bounding the deferred-reaper fallback,
+retaining a child whose deferred wait fails, and adding the two deterministic
+failure seams with their regressions) brings the verified working-tree
+comparison to 109 non-ExecPlan files, 15,259 net code lines, 173 net
+configuration lines and 794 net documentation lines (ExecPlan excluded). The
+code count exceeds the 15,000-line ceiling by 250 lines; under the same owner
+instruction and direction to action all requested review changes, the code
+ceiling is revised to 15,500 net code lines, while the file, configuration and
+documentation ceilings remain 115, 200 and 800.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -847,6 +857,26 @@ development-only addition.
   worktree's ignored `target/`. Comparison: 109 non-ExecPlan files, 14,975 net
   code lines, 173 net configuration lines, 786 net documentation lines; file
   and code ceilings revised to 115 and 15,000.
+- [x] (2026-12-26 08:45Z) Twenty-fourth repair round, addressing the ExecPlan
+  and original-issue reassessment findings at `d003dce`. `process_reap.rs` now
+  injects the reap seams through `ReapHooks`, bounds a refused reaper start to
+  one `REAP_GRACE` before retaining the handle through the retention seam with
+  a caught warning, retains a child whose deferred wait fails instead of
+  reporting an unconfirmed reap, and shares one `reap_child` helper so
+  CodeScene reports no introduced duplication. `process_reap_tests.rs` adds
+  deterministic regressions for the refused spawn and failed deferred wait, and
+  `process.rs` threads the hooks through `SystemRunner`. Validation: `make fmt`,
+  `make check-fmt`, `make lint` (including Python clippy and Whitaker),
+  `make test` (nextest 377 passed, 28 skipped; 7 doctests), `make test-ui`,
+  `make test-workflow-contracts`, `make test-scripts` (54 passed),
+  `make markdownlint` (28 files, 0 issues, including spelling), `make nixie`,
+  Python crate tests (30 passed, 5 ignored), `ruff check tests/python`,
+  `make width-adapter` (8 passed), `make width-python` (29 passed),
+  `make width-browser` (1 passed), `make verify-width` (14 verified, 0 errors),
+  and `make audit` (no vulnerabilities; one allowed unmaintained warning).
+  `cs delta d2a82db` reports no introduced findings. Comparison: 109
+  non-ExecPlan files, 15,259 net code lines, 173 net configuration lines, 794
+  net documentation lines; code ceiling revised to 15,500.
 
 ## Surprises & discoveries
 
@@ -1357,6 +1387,23 @@ development-only addition.
   rescan. The comparison grew to 101 files, 14,261 code lines, 173
   configuration lines and 772 documentation lines, so the file and code
   ceilings are revised to 105 files and 14,500 net code lines under the same
+  owner authorization.
+- D42. The ExecPlan and original-issue reassessments at `d003dce` both found
+  that the deferred-reaper fallback could block indefinitely: when the reaper
+  thread could not start, `TeardownFailure::drop` called `Child::wait()` with
+  no deadline, and the deferred `wait()` discarded its error without
+  establishing that reaping succeeded. `process_reap.rs` now injects the reap
+  seams (`ReapHooks`: wait, reaper spawn, deferred wait, kill and retention). A
+  refused reaper start falls back to one `REAP_GRACE` bounded wait and then
+  retains the handle through the retention seam with a caught warning; a failed
+  or expired deferred wait retains the handle the same way instead of claiming
+  a reap. The retention seam keeps unreaped handles in a process-wide list and
+  prunes entries that have since exited. Two deterministic regressions in
+  `process_reap_tests.rs` inject a refused spawn and a failing deferred wait
+  and assert the bounded fallback grace and retention. The design, developer
+  guide and ADR amendment record the bounded fallback; the comparison is now
+  109 files, 15,259 code lines, 173 configuration lines and 794 documentation
+  lines, so the code ceiling is revised to 15,500 net code lines under the same
   owner authorization.
 
 ## Outcomes & retrospective

@@ -2,11 +2,17 @@
 //!
 //! A failing reap wait must keep the unreaped [`Child`] inside the teardown
 //! failure and hand it to the deferred reaper on drop, so the direct child is
-//! still reaped instead of being abandoned as a zombie.
+//! still reaped instead of being abandoned as a zombie. A refused reaper start
+//! and a failed deferred wait must retain the handle through the injected
+//! retention seam without falling back to an unbounded synchronous wait.
 
 use std::{
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -16,8 +22,20 @@ use tempfile::TempDir;
 
 use super::{
     super::trace::{Clock, SystemClock},
+    REAP_GRACE,
+    ReapHooks,
     Teardown,
 };
+
+/// Children handed to the test retention seam, keyed by process id so tests
+/// running in parallel in one test process stay isolated.
+static RETAINED: Mutex<Vec<(u32, Child)>> = Mutex::new(Vec::new());
+
+/// Bounded wait calls made by the spawn-failure fallback stub.
+static FALLBACK_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// The grace the fallback passed to its bounded wait, in milliseconds.
+static FALLBACK_GRACE_MS: AtomicUsize = AtomicUsize::new(0);
 
 /// Reports whether `/proc/<pid>` exists, so a zombie differs from a reaped
 /// child.
@@ -32,7 +50,7 @@ fn proc_entry_exists(pid: u32) -> bool {
     reason = "the child is handed to terminate and then the deferred reaper; the slot is only a \
               fallback for a panicking assertion"
 )]
-fn sleeping_child(root: &TempDir) -> (Arc<std::sync::Mutex<Option<Child>>>, u32) {
+fn sleeping_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
     let pid_file = root.path().join("child.pid");
     let script = format!(
         "printf '%s' \"$$\" > '{}'; exec sleep 30",
@@ -54,7 +72,7 @@ fn sleeping_child(root: &TempDir) -> (Arc<std::sync::Mutex<Option<Child>>>, u32)
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
         if let Some(pid) = published {
-            return (Arc::new(std::sync::Mutex::new(Some(child))), pid);
+            return (Arc::new(Mutex::new(Some(child))), pid);
         }
         assert!(
             Instant::now() < deadline,
@@ -66,7 +84,7 @@ fn sleeping_child(root: &TempDir) -> (Arc<std::sync::Mutex<Option<Child>>>, u32)
 }
 
 /// Takes the child out of its guard slot for a teardown call.
-fn take_child(slot: &Arc<std::sync::Mutex<Option<Child>>>) -> Child {
+fn take_child(slot: &Arc<Mutex<Option<Child>>>) -> Child {
     slot.lock()
         .ok()
         .and_then(|mut guard| guard.take())
@@ -90,6 +108,87 @@ fn expired_reap_wait(_child: &mut Child, grace: Duration) -> Result<bool, String
     }
 }
 
+/// A reaper start that is always refused.
+fn refused_spawn(_work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+    Err(std::io::Error::other("injected reaper start failure"))
+}
+
+/// A bounded wait for the spawn-failure fallback that records its grace and
+/// reports the grace expired, as an unkillable child would.
+fn recording_expired_reap_wait(_child: &mut Child, grace: Duration) -> Result<bool, String> {
+    if grace.is_zero() {
+        Err("the reap grace must be non-zero".to_owned())
+    } else {
+        FALLBACK_CALLS.fetch_add(1, Ordering::SeqCst);
+        FALLBACK_GRACE_MS.store(
+            usize::try_from(grace.as_millis()).unwrap_or(usize::MAX),
+            Ordering::SeqCst,
+        );
+        Ok(std::hint::black_box(false))
+    }
+}
+
+/// A deferred wait that always fails.
+fn failing_deferred_wait(_child: &mut Child) -> Result<(), String> {
+    Err("injected deferred wait failure".to_owned())
+}
+
+/// Records a retained handle so the test can assert and clean it up.
+fn recording_retain(child: Child) {
+    let pid = child.id();
+    RETAINED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((pid, child));
+}
+
+/// Takes the retained handle for one process id, if the seam received it.
+fn take_retained(pid: u32) -> Option<Child> {
+    let mut retained = RETAINED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = retained.iter().position(|(entry, _)| *entry == pid)?;
+    Some(retained.remove(index).1)
+}
+
+/// Asserts the retention seam received the direct child, then waits on the
+/// retained handle so the test leaves no zombie behind.
+fn assert_retained_and_reap(pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut retained = loop {
+        if let Some(child) = take_retained(pid) {
+            break child;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the retention seam must receive the direct child: pid {pid}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    drop(retained.kill());
+    drop(retained.wait());
+    assert!(
+        !proc_entry_exists(pid),
+        "the test must reap its retained child: pid {pid}"
+    );
+}
+
+/// Production hooks with the injected overrides applied.
+fn hooks_with(
+    wait: super::ReapWait,
+    spawn: super::ReapSpawn,
+    deferred: super::DeferredWait,
+    retain: super::RetainChild,
+) -> ReapHooks {
+    ReapHooks {
+        wait,
+        spawn,
+        deferred,
+        kill: super::kill_child,
+        retain,
+    }
+}
+
 /// Waits for the child to disappear from `/proc`, meaning it was reaped.
 fn wait_until_reaped(pid: u32) -> bool {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -102,21 +201,27 @@ fn wait_until_reaped(pid: u32) -> bool {
     false
 }
 
-#[test]
-fn a_failed_reap_retains_child_ownership_and_defers_the_reap() {
+/// Runs one teardown whose reap wait does not confirm the reap and asserts the
+/// deferred reaper reaps the child after the failure is dropped.
+fn assert_deferred_reaper_reaps(wait: super::ReapWait, expected_detail: &str) {
     let root = TempDir::new().expect("the scratch root should exist");
     let (slot, pid) = sleeping_child(&root);
     let clock = SystemClock;
     let teardown = Teardown::new(
         clock.now() + Duration::from_secs(5),
         &clock,
-        failing_reap_wait,
+        hooks_with(
+            wait,
+            super::spawn_reaper,
+            super::wait_for_deferred_reap,
+            super::retain_unreaped_child,
+        ),
     );
     let failure = super::terminate(take_child(&slot), teardown)
-        .expect_err("an injected reap failure must be reported as teardown failure");
+        .expect_err("an unconfirmed reap must be reported as teardown failure");
     assert!(
-        failure.detail().contains("injected reap wait failure"),
-        "teardown must retain the reap failure detail: {}",
+        failure.detail().contains(expected_detail),
+        "teardown must retain the reap failure detail {expected_detail:?}: {}",
         failure.detail()
     );
     assert!(
@@ -130,28 +235,71 @@ fn a_failed_reap_retains_child_ownership_and_defers_the_reap() {
     );
 }
 
+#[test]
+fn a_failed_reap_retains_child_ownership_and_defers_the_reap() {
+    assert_deferred_reaper_reaps(failing_reap_wait, "injected reap wait failure");
+}
+
 /// The deferred reaper must also reap a child left unreaped because the grace
 /// expired (`Ok(false)`), not only when the wait returned an error.
 #[test]
 fn a_grace_expiry_retains_child_ownership_for_the_deferred_reaper() {
+    assert_deferred_reaper_reaps(expired_reap_wait, "not reaped within its grace");
+}
+
+/// A refused reaper start must use one bounded wait and retain the handle
+/// instead of falling back to an unbounded synchronous wait.
+#[test]
+fn a_refused_reaper_start_waits_one_bounded_grace_and_retains_the_child() {
+    let root = TempDir::new().expect("the scratch root should exist");
+    let (slot, pid) = sleeping_child(&root);
+    let clock = SystemClock;
+    let before = FALLBACK_CALLS.load(Ordering::SeqCst);
+    let teardown = Teardown::new(
+        clock.now() + Duration::from_millis(500),
+        &clock,
+        hooks_with(
+            recording_expired_reap_wait,
+            refused_spawn,
+            super::wait_for_deferred_reap,
+            recording_retain,
+        ),
+    );
+    let failure = super::terminate(take_child(&slot), teardown)
+        .expect_err("an expired reap grace must be reported as teardown failure");
+    drop(failure);
+    assert_eq!(
+        FALLBACK_CALLS.load(Ordering::SeqCst),
+        before + 2,
+        "a refused reaper start must add exactly one bounded fallback wait after teardown's"
+    );
+    assert_eq!(
+        FALLBACK_GRACE_MS.load(Ordering::SeqCst),
+        usize::try_from(REAP_GRACE.as_millis()).unwrap_or(usize::MAX),
+        "the fallback wait must be capped at one reap grace rather than unbounded"
+    );
+    assert_retained_and_reap(pid);
+}
+
+/// A failed deferred wait must retain the handle instead of reporting a
+/// confirmed reap.
+#[test]
+fn a_failed_deferred_wait_retains_the_child() {
     let root = TempDir::new().expect("the scratch root should exist");
     let (slot, pid) = sleeping_child(&root);
     let clock = SystemClock;
     let teardown = Teardown::new(
         clock.now() + Duration::from_secs(5),
         &clock,
-        expired_reap_wait,
+        hooks_with(
+            expired_reap_wait,
+            super::spawn_reaper,
+            failing_deferred_wait,
+            recording_retain,
+        ),
     );
     let failure = super::terminate(take_child(&slot), teardown)
         .expect_err("an expired reap grace must be reported as teardown failure");
-    assert!(
-        failure.detail().contains("not reaped within its grace"),
-        "teardown must report the expired reap grace: {}",
-        failure.detail()
-    );
     drop(failure);
-    assert!(
-        wait_until_reaped(pid),
-        "the expired grace must still reap through the deferred reaper: pid {pid}"
-    );
+    assert_retained_and_reap(pid);
 }

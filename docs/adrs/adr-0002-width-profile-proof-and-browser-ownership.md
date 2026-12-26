@@ -321,7 +321,10 @@ tracing subscriber panics while handling that event, the runner terminates and
 reaps the direct child before resuming the panic, so telemetry cannot leave an
 unreaped process behind. When the reap grace expires or the wait fails, the
 teardown failure in `process_reap.rs` retains the unreaped handle and hands it
-to a detached reaper on drop instead of abandoning the child. The event
+to a detached reaper on drop instead of abandoning the child. A refused reaper
+start falls back to one bounded grace before retaining the handle, and a
+deferred wait that does not confirm the reap retains it instead of reporting an
+unconfirmed reap, so neither failure path blocks indefinitely. The event
 emission lives in `process_streams.rs` just beside the handoff signal that
 authorizes it. The Python drop telemetry regression synchronizes on a bounded
 panic-fired handoff instead of racing the drop thread. A Python-boundary
