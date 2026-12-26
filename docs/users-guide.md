@@ -5,6 +5,12 @@ Python. This version delivers the first width slice of roadmap task 1.1.2: one
 Galen-compatible width contract, one scenario, one viewport, and one actionable
 result.
 
+## Supported Rust version
+
+A project that depends on the `gallus` library needs Rust 1.91 or newer, as
+`rust-version` in `Cargo.toml` declares. Building this repository itself uses
+the toolchain that `rust-toolchain.toml` pins.
+
 ## Supported subset
 
 The `galen-core-v1` profile admits:
