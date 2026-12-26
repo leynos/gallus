@@ -1,26 +1,35 @@
 //! The agent-browser process adapter.
 //!
 //! One case owns one unique session, namespace, home directory, daemon, and
-//! browser process tree. The adapter sends a single `batch --json --bail`
-//! request, verifies every echoed command and response, performs a read-only
-//! probe pass, and closes the session within the cleanup budget on a
-//! best-effort basis: a synchronous termination or directory removal that has
-//! already started may finish after the deadline. A cleanup failure quarantines
-//! the adapter so a later case cannot reuse uncertain state. JSON, process
-//! handles, and session names stay outside the domain.
+//! browser process tree. The adapter sends setup, readiness, and probe batches,
+//! verifies every echoed command and response, and closes the session within
+//! the cleanup budget on a best-effort basis: a synchronous termination or
+//! directory removal that has already started may finish after the deadline.
+//! A cleanup failure quarantines the adapter so a later case cannot reuse
+//! uncertain state. A supervised case retains admission and cleanup ownership
+//! after a caller deadline or cancellation. JSON, process handles, and session
+//! names stay outside the domain.
 
 mod admission;
 mod cleanup;
+mod cleanup_deadline;
 mod close;
 mod commands;
+mod drain;
 mod execute;
 mod fs;
 mod lease;
 mod ownership;
 mod process;
+mod process_deadline;
+mod process_launch;
 mod process_outcome;
+mod process_reap;
+mod process_streams;
+mod process_wait;
 mod protocol;
 mod rows;
+mod run;
 mod termination;
 mod trace;
 #[cfg(test)]
@@ -45,6 +54,8 @@ use std::{
 static NEXT_ADAPTER: AtomicU64 = AtomicU64::new(0);
 
 use admission::{Admission, GlobalAdmission};
+pub use drain::DrainGuard;
+use drain::{Outstanding, Registration};
 use fs::{DirectoryOps, SystemDirectoryOps};
 use lease::Lease;
 /// Verified ownership of a case's process tree.
@@ -54,6 +65,7 @@ use lease::Lease;
 pub use ownership::{CaseOwnership, OwnershipScan, scan_owned_processes};
 use ownership::{ProcessTable, SystemProcessTable};
 use process::{ProcessRunner, SystemRunner};
+pub use run::{CaseRun, CaseRunObserver, WaitOutcome, render_case_result};
 use trace::{Clock, SystemClock, failure_category, outcome_category};
 
 use crate::case::{CaseRequest, MeasurementFailure, MeasurementOutcome, MeasurementPort};
@@ -151,12 +163,17 @@ pub(crate) struct Support {
 }
 
 /// An adapter that measures one fresh case at a time.
+///
+/// Cloning an adapter shares its slot and counters, so a supervisor thread
+/// cloned from the caller keeps the same ownership and quarantine state.
+#[derive(Clone)]
 pub struct AgentBrowserAdapter {
     support: Support,
     config: AgentBrowserConfig,
-    slot: Mutex<Slot>,
+    slot: Arc<Mutex<Slot>>,
+    outstanding: Arc<Outstanding>,
     id: u64,
-    serial: AtomicU64,
+    serial: Arc<AtomicU64>,
 }
 
 impl AgentBrowserAdapter {
@@ -175,7 +192,7 @@ impl AgentBrowserAdapter {
         Self::with_support(
             config,
             Support {
-                runner: Arc::new(SystemRunner),
+                runner: Arc::new(SystemRunner::default()),
                 processes: Arc::new(SystemProcessTable),
                 directories: Arc::new(SystemDirectoryOps),
                 clock: Arc::new(SystemClock),
@@ -190,61 +207,84 @@ impl AgentBrowserAdapter {
         Self {
             support,
             config,
-            slot: Mutex::new(Slot::default()),
+            slot: Arc::new(Mutex::new(Slot::default())),
+            outstanding: Arc::new(Outstanding::default()),
             id: NEXT_ADAPTER.fetch_add(1, Ordering::Relaxed),
-            serial: AtomicU64::new(0),
+            serial: Arc::new(AtomicU64::new(0)),
         }
     }
-}
 
-impl MeasurementPort for AgentBrowserAdapter {
-    /// Measures one case by launching the configured browser process and
-    /// writing per-case directories under the configured roots, then removing
-    /// them during cleanup. The adapter holds the single active-case slot for
-    /// the whole duration.
+    /// Blocks until every supervisor started by this adapter has finished
+    /// cleanup and released its slot and admission.
     ///
-    /// # Parameters
+    /// A bounded `measure` can return before its supervisor finishes cleanup;
+    /// callers that are about to exit the process should call `drain` first,
+    /// so no owned browser tree or scratch directory outlives the process.
+    /// Prefer [`Self::drain_guard`] for a scope that may unwind.
+    pub fn drain(&self) { self.outstanding.wait_idle(); }
+
+    /// Returns a guard that drains this adapter's supervisors when dropped.
     ///
-    /// - `request`: the compiled contract, scenario, and requested viewport.
+    /// Hold the guard across assertions that may unwind after a bounded case
+    /// returns with pending cleanup. Call [`DrainGuard::drain`] before
+    /// inspecting process survivors; dropping the guard also waits during
+    /// unwinding.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    ///
+    /// use gallus::agent_browser::{AgentBrowserAdapter, AgentBrowserConfig};
+    ///
+    /// let adapter = AgentBrowserAdapter::new(AgentBrowserConfig::new(
+    ///     PathBuf::from("/usr/bin/agent-browser"),
+    ///     PathBuf::from("/tmp/gallus-drain-example"),
+    /// ));
+    /// let guard = adapter.drain_guard();
+    /// guard.drain();
+    /// drop(guard);
+    /// ```
+    #[must_use]
+    pub fn drain_guard(&self) -> DrainGuard { DrainGuard::new(self.clone()) }
+
+    pub(crate) fn register_supervisor(&self) -> Registration { self.outstanding.register() }
+
+    /// Returns the current instant from the adapter's injected clock.
     ///
     /// # Returns
     ///
-    /// The measurement outcome, including any later cleanup failure.
+    /// The adapter's monotonic clock reading, shared with supervised runs.
+    #[must_use]
+    pub fn now(&self) -> Instant { self.support.clock.now() }
+}
+
+impl MeasurementPort for AgentBrowserAdapter {
+    /// Measures one case through a supervised run.
+    ///
+    /// The caller deadline starts before the supervisor is dispatched, so
+    /// dispatch and registration time count against the whole-case budget. A
+    /// cancellation or cleanup that outlasts the caller is retained by the
+    /// supervisor, which keeps admission and the slot until cleanup is
+    /// verified.
     fn measure(&self, request: &CaseRequest<'_>) -> MeasurementOutcome {
-        let case_started = self.support.clock.now();
-        let Some(_admission) = self.support.admission.try_acquire() else {
-            return *self.busy_outcome();
-        };
-        let (mut slot, generation) = match self.open_case() {
-            Ok(opened) => opened,
-            Err(outcome) => return *outcome,
-        };
-        let span = tracing::info_span!("agent_browser.case", adapter_id = self.id, generation);
-        let _case_span = span.enter();
-        let lease = match self.acquire_lease(generation) {
-            Ok(lease) => lease,
-            Err(outcome) => return *outcome,
-        };
-        let (batch_exit, measured) = self.execute_at(&lease, request, case_started);
-        let cleanup = self.cleanup_at(&lease, case_started);
-        let outcome = rows::assemble(measured, cleanup, &lease, batch_exit);
-        self.record_quarantine(&mut slot, &outcome, generation);
-        metrics::counter!(
-            "gallus.browser.case.outcomes",
-            "category" => outcome_category(&outcome)
-        )
-        .increment(1);
-        metrics::histogram!(
-            "gallus.browser.case.duration_ms",
-            "category" => outcome_category(&outcome)
-        )
-        .record(trace::duration_millis_f64(
-            self.support
-                .clock
-                .now()
-                .saturating_duration_since(case_started),
-        ));
-        outcome
+        let started = self.support.clock.now();
+        let owned = crate::case::OwnedCaseRequest::new(
+            request.contract.clone(),
+            request.scenario.clone(),
+            request.viewport,
+        );
+        let run = CaseRun::start_at(
+            self.clone(),
+            owned,
+            crate::case::CancellationToken::new(),
+            started,
+        );
+        let wait = run.wait_until_since(started, self.config.case_budget);
+        if let Some(elapsed) = wait.expired_after() {
+            run.observer().pending_expiry(elapsed);
+        }
+        wait.into_outcome()
     }
 }
 
@@ -321,21 +361,19 @@ impl AgentBrowserAdapter {
             Box::new(rows::failure_outcome(failure))
         })
     }
-    fn record_quarantine(&self, slot: &mut Slot, outcome: &MeasurementOutcome, generation: u64) {
-        let Some(failure) = &outcome.cleanup else {
-            return;
-        };
-        slot.quarantined = Some(failure.to_string());
+
+    pub(super) fn record_outcome_metrics(&self, outcome: &MeasurementOutcome, started: Instant) {
         metrics::counter!(
-            "gallus.browser.quarantine",
-            "category" => failure_category(failure)
+            "gallus.browser.case.outcomes",
+            "category" => outcome_category(outcome)
         )
         .increment(1);
-        tracing::warn!(
-            adapter_id = self.id,
-            generation,
-            category = failure_category(failure),
-            "browser adapter entered quarantine"
-        );
+        metrics::histogram!(
+            "gallus.browser.case.duration_ms",
+            "category" => outcome_category(outcome)
+        )
+        .record(trace::duration_millis_f64(
+            self.support.clock.now().saturating_duration_since(started),
+        ));
     }
 }

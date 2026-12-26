@@ -1,14 +1,17 @@
-//! Conversion of batch rows into typed measurements and outcomes.
+//! Conversion of staged batch rows into typed measurements and outcomes.
 //!
 //! Rows are read in request order after the protocol parser has verified their
-//! command echoes. A measured pass and a cleanup failure can coexist, so the
-//! assembly keeps both for the case evaluator.
+//! command echoes. Setup rows establish the emulation mode, the readiness row
+//! proves the marker was visible, and the probe rows carry the viewport and
+//! object measurement. A measured pass and a cleanup failure can coexist, so
+//! the assembly keeps both for the case evaluator.
 
 use super::{
     Lease,
     protocol::{ProtocolError, Row},
 };
 use crate::case::{
+    BatchOutcome,
     Measurement,
     MeasurementFailure,
     MeasurementOutcome,
@@ -34,56 +37,70 @@ pub(super) fn assemble(
     measured: Result<Measurement, MeasurementFailure>,
     cleanup: Option<MeasurementFailure>,
     lease: &Lease,
-    batch_exit: Option<i32>,
+    batch: BatchOutcome,
 ) -> MeasurementOutcome {
+    let evidence = Some(lease.evidence(batch));
     match measured {
         Ok(measurement) => MeasurementOutcome {
             measurement: Some(measurement),
             failure: None,
             cleanup,
-            evidence: Some(lease.evidence(batch_exit)),
+            evidence,
         },
         Err(failure) => MeasurementOutcome {
             measurement: None,
             failure: Some(failure),
             cleanup,
-            evidence: Some(lease.evidence(batch_exit)),
+            evidence,
         },
     }
 }
 
-pub(super) fn measurement_from_rows(
+/// Reads the setup rows and returns the emulated mobile flag.
+///
+/// The setup batch is `open`, `set viewport`, and `navigate`. Every row must
+/// succeed; a failed row is reported by its command category without echoing
+/// arguments.
+pub(super) fn setup_mobile(rows: &[Row]) -> Result<bool, MeasurementFailure> {
+    if let Some(failed) = rows.iter().position(|row| !row.is_success()) {
+        let category = row_category(rows, failed);
+        return Err(MeasurementFailure::Transport(format!(
+            "the {category} command failed"
+        )));
+    }
+    row(rows, 1)?
+        .boolean("mobile")
+        .map_err(|error| protocol_failure(&error))
+}
+
+/// Validates the single readiness row.
+pub(super) fn readiness_ok(rows: &[Row]) -> Result<(), MeasurementFailure> {
+    if rows.iter().all(Row::is_success) {
+        Ok(())
+    } else {
+        Err(MeasurementFailure::Readiness(
+            "the readiness marker was not visible".to_owned(),
+        ))
+    }
+}
+
+/// Reads the probe rows into a measurement.
+///
+/// The probe batch is the first viewport read, selection count, visibility,
+/// two box reads separated by two animation frames, a second viewport read,
+/// the transform descriptor, and the storage sentinel.
+pub(super) fn measurement_from_probe(
     rows: &[Row],
+    mobile: bool,
     evidence: SessionEvidence,
 ) -> Result<Measurement, MeasurementFailure> {
     let failure = rows.iter().position(|row| !row.is_success());
-    if let Some(failed) = failure {
-        let failed_command = rows
-            .get(failed)
-            .map_or_else(Vec::new, |row| row.command().to_vec());
-        if failed_command.first().map(String::as_str) == Some("wait") {
-            return Err(MeasurementFailure::Readiness(
-                "the readiness marker was not visible".to_owned(),
-            ));
-        }
-        if failed < 4 {
-            let category = failed_command.first().map_or("unknown", String::as_str);
-            return Err(MeasurementFailure::Transport(format!(
-                "the {category} command failed"
-            )));
-        }
-    }
-    if failure == Some(4) {
+    if failure == Some(0) {
         return Err(MeasurementFailure::Protocol(
             "the viewport probe failed".to_owned(),
         ));
     }
-    let viewport = viewport_from(row(rows, 4)?)?;
-    let set_row = row(rows, 1)?;
-    let mobile = set_row
-        .boolean("mobile")
-        .map_err(|error| protocol_failure(&error))?;
-    let observed_viewport = viewport.into_observed(mobile);
+    let observed_viewport = viewport_from(row(rows, 0)?)?.into_observed(mobile);
     let Some(failed) = failure else {
         return complete_measurement_with_evidence(rows, observed_viewport, evidence);
     };
@@ -97,12 +114,9 @@ pub(super) fn measurement_from_rows(
     }
     // The backend's error text is not echoed: it can contain a navigation URL
     // or query credentials. Only the row index and its command are reported.
-    let category = rows
-        .get(failed)
-        .and_then(|row| row.command().first())
-        .map_or("unknown", String::as_str);
+    let category = row_category(rows, failed);
     Err(MeasurementFailure::Protocol(format!(
-        "the batch failed at row {failed} ({category})"
+        "the probe pass failed at row {failed} ({category})"
     )))
 }
 
@@ -113,14 +127,14 @@ pub(super) fn measurement_from_rows(
 /// a successful box probe already establishes the conflict.
 fn zero_count_probe(rows: &[Row]) -> Result<ZeroCountProbe, MeasurementFailure> {
     let selection_count = selection_count(rows)?;
-    let visibility = match rows.get(6).filter(|row| row.is_success()) {
+    let visibility = match rows.get(2).filter(|row| row.is_success()) {
         Some(row) => Some(
             row.boolean("visible")
                 .map_err(|error| protocol_failure(&error))?,
         ),
         None => None,
     };
-    let box_probe_succeeded = rows.get(7).is_some_and(Row::is_success);
+    let box_probe_succeeded = rows.get(3).is_some_and(Row::is_success);
     Ok(ZeroCountProbe {
         selection_count,
         visibility,
@@ -134,21 +148,21 @@ fn complete_measurement_with_evidence(
     evidence: SessionEvidence,
 ) -> Result<Measurement, MeasurementFailure> {
     let count = u64::try_from(
-        row(rows, 5)?
+        row(rows, 1)?
             .integer("count")
             .map_err(|error| protocol_failure(&error))?,
     )
     .map_err(|_| MeasurementFailure::Protocol("a negative selection count".to_owned()))?;
-    let displayed = row(rows, 6)?
+    let displayed = row(rows, 2)?
         .boolean("visible")
         .map_err(|error| protocol_failure(&error))?;
-    let first_frame = raw_rect(row(rows, 7)?)?;
-    let after_frames = raw_rect(row(rows, 9)?)?;
-    let final_viewport = viewport_from(row(rows, 10)?)?;
-    let transform = row(rows, 11)?
+    let first_frame = raw_rect(row(rows, 3)?)?;
+    let after_frames = raw_rect(row(rows, 5)?)?;
+    let final_viewport = viewport_from(row(rows, 6)?)?.into_observed(observed_viewport.mobile);
+    let transform = row(rows, 7)?
         .eval_string()
         .map_err(|error| protocol_failure(&error))?;
-    let sentinel = row(rows, 12)?
+    let sentinel = row(rows, 8)?
         .optional_string()
         .map_err(|error| protocol_failure(&error))?;
     Ok(Measurement {
@@ -158,7 +172,7 @@ fn complete_measurement_with_evidence(
             displayed,
             raw_rect: first_frame,
             after_frames,
-            final_viewport: final_viewport.into_observed(observed_viewport.mobile),
+            final_viewport,
             transform,
         }),
         storage_sentinel: StorageSentinel(sentinel),
@@ -167,7 +181,7 @@ fn complete_measurement_with_evidence(
 }
 
 fn selection_count(rows: &[Row]) -> Result<u64, MeasurementFailure> {
-    let row = row(rows, 5)?;
+    let row = row(rows, 1)?;
     if !row.is_success() {
         return Err(MeasurementFailure::Protocol(
             "the selection count command failed".to_owned(),
@@ -181,7 +195,7 @@ fn selection_count(rows: &[Row]) -> Result<u64, MeasurementFailure> {
 }
 
 fn is_object_probe(rows: &[Row], index: usize) -> bool {
-    if index < 6 {
+    if index < 2 {
         return false;
     }
     rows.get(index).is_some_and(|row| {
@@ -209,6 +223,12 @@ fn row(rows: &[Row], index: usize) -> Result<&Row, MeasurementFailure> {
     rows.get(index).ok_or_else(|| {
         MeasurementFailure::Protocol(format!("the batch response has no row {index}"))
     })
+}
+
+fn row_category(rows: &[Row], index: usize) -> &str {
+    rows.get(index)
+        .and_then(|row| row.command().first())
+        .map_or("unknown", String::as_str)
 }
 
 struct ViewportValues {

@@ -98,7 +98,7 @@ fn process_vanished(pid: u32) -> bool {
 
 /// Reports whether any process belongs to the process group `pgid`, or whether
 /// that absence could not be established reliably.
-fn process_group_exists(pgid: u32) -> bool {
+pub(super) fn process_group_exists(pgid: u32) -> bool {
     let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
         return true;
     };
@@ -151,7 +151,7 @@ fn probe_group(proc_dir: &Dir, name: &str) -> GroupProbe {
     group.map_or(GroupProbe::Unreadable, GroupProbe::Group)
 }
 
-fn is_gone(error: &std::io::Error) -> bool {
+pub(super) fn is_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound) || error.raw_os_error() == Some(ESRCH)
 }
 

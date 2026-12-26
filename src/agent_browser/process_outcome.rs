@@ -2,37 +2,67 @@
 //!
 //! The runner keeps waiting, reaping and draining under one deadline. This
 //! module turns those observations into a failure precedence that never hides
-//! an unconfirmed teardown behind a timeout or a wait error.
+//! an unconfirmed teardown behind a timeout, a cancellation, or a wait error.
 
 use std::process::ExitStatus;
 
-use super::process::ProcessOutput;
-use crate::case::MeasurementFailure;
+use super::process::{ProcessFailure, ProcessOutput};
+use crate::case::{BatchOutcome, MeasurementFailure};
 
 /// The outcome of waiting for the child to exit.
 pub(super) struct WaitOutcome {
     status: Option<i32>,
     is_timed_out: bool,
+    is_cancelled: bool,
     wait_error: Option<String>,
 }
 
 impl WaitOutcome {
+    #[cfg(test)]
+    pub(super) const fn classify_for_test(status: Option<i32>) -> Self {
+        Self {
+            status,
+            is_timed_out: false,
+            is_cancelled: false,
+            wait_error: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn classify_cancelled_for_test() -> Self {
+        Self {
+            status: None,
+            is_timed_out: false,
+            is_cancelled: true,
+            wait_error: None,
+        }
+    }
+
     /// Classifies the wait result.
-    pub(super) fn classify(wait: std::io::Result<Option<ExitStatus>>) -> Self {
+    pub(super) fn classify(wait: std::io::Result<Option<ExitStatus>>, is_cancelled: bool) -> Self {
         match wait {
             Ok(Some(status)) => Self {
                 status: status.code(),
                 is_timed_out: false,
+                is_cancelled: false,
+                wait_error: None,
+            },
+            Ok(None) if is_cancelled => Self {
+                status: None,
+                is_timed_out: false,
+                is_cancelled: true,
                 wait_error: None,
             },
             Ok(None) => Self {
                 status: None,
                 is_timed_out: true,
+                is_cancelled: false,
                 wait_error: None,
             },
             Err(error) => Self {
                 status: None,
                 is_timed_out: false,
+                is_cancelled: false,
                 wait_error: Some(error.to_string()),
             },
         }
@@ -40,7 +70,7 @@ impl WaitOutcome {
 
     /// Whether the child must be terminated before its streams are read.
     pub(super) const fn is_unsettled(&self) -> bool {
-        self.is_timed_out || self.wait_error.is_some()
+        self.is_timed_out || self.is_cancelled || self.wait_error.is_some()
     }
 }
 
@@ -48,47 +78,32 @@ impl WaitOutcome {
 pub(super) enum Collection {
     /// Both streams closed within the drain deadline.
     Complete { stdout: Vec<u8>, is_truncated: bool },
-    /// The drain deadline elapsed; teardown reports whether termination was
-    /// confirmed.
-    Open { teardown: Result<(), String> },
+    /// The drain deadline elapsed or cancellation stopped it; teardown reports
+    /// whether termination was confirmed.
+    Open {
+        teardown: Result<(), String>,
+        cancelled: bool,
+    },
 }
 
-/// Combines the wait and collection observations with failure precedence.
+/// Combines the wait and collection observations with failure precedence,
+/// retaining any observed non-zero exit for the batch progress tracker.
 pub(super) fn resolve(
     wait: WaitOutcome,
     collected: Collection,
-) -> Result<ProcessOutput, MeasurementFailure> {
+) -> Result<ProcessOutput, ProcessFailure> {
+    let observed = observed_batch(wait.status);
     if let Some(detail) = wait.wait_error {
-        let message = match &collected {
-            Collection::Complete { .. } => {
-                format!("cannot wait for the measurement process: {detail}")
-            }
-            Collection::Open { teardown: Ok(()) } => format!(
-                "cannot wait for the measurement process: {detail}; the measurement process left \
-                 its output streams open"
-            ),
-            Collection::Open {
-                teardown: Err(error),
-            } => format!(
-                "cannot wait for the measurement process: {detail}; the measurement process left \
-                 its output streams open; teardown failed: {error}"
-            ),
-        };
-        return Err(MeasurementFailure::Transport(message));
+        let failure = wait_error_failure(&detail, &collected);
+        return Err(ProcessFailure::new(failure, observed));
+    }
+    if wait.is_cancelled {
+        return cancellation_outcome(collected, wait.status)
+            .map_err(|failure| ProcessFailure::new(failure, observed));
     }
     if wait.is_timed_out {
-        return match collected {
-            Collection::Open {
-                teardown: Err(error),
-            } => Err(MeasurementFailure::Transport(format!(
-                "cannot confirm termination after the batch timeout; teardown failed: {error}"
-            ))),
-            Collection::Complete { .. } | Collection::Open { teardown: Ok(()) } => {
-                Err(MeasurementFailure::Timeout {
-                    phase: "batch".to_owned(),
-                })
-            }
-        };
+        return timeout_outcome(collected)
+            .map_err(|failure| ProcessFailure::new(failure, observed));
     }
     match collected {
         Collection::Complete {
@@ -99,14 +114,108 @@ pub(super) fn resolve(
             stdout,
             is_truncated,
         }),
-        Collection::Open { teardown: Ok(()) } => Err(MeasurementFailure::Transport(
+        Collection::Open {
+            teardown,
+            cancelled,
+        } => open_outcome(teardown, cancelled, observed),
+    }
+}
+
+/// Classifies an open-stream collection with its teardown result.
+fn open_outcome(
+    teardown: Result<(), String>,
+    cancelled: bool,
+    observed: BatchOutcome,
+) -> Result<ProcessOutput, ProcessFailure> {
+    let failure = match (teardown, cancelled) {
+        (Ok(()), true) => MeasurementFailure::Cancelled { batch: observed },
+        (Ok(()), false) => MeasurementFailure::Transport(
             "the measurement process left its output streams open".to_owned(),
+        ),
+        (Err(error), true) => MeasurementFailure::Transport(format!(
+            "cannot confirm termination after cancellation; teardown failed: {error}"
         )),
+        (Err(error), false) => MeasurementFailure::Transport(format!(
+            "the measurement process left its output streams open; teardown failed: {error}"
+        )),
+    };
+    Err(ProcessFailure::new(failure, observed))
+}
+
+/// Builds the failure for a wait error, retaining any drain teardown detail.
+fn wait_error_failure(detail: &str, collected: &Collection) -> MeasurementFailure {
+    let message = match collected {
+        Collection::Complete { .. } => {
+            format!("cannot wait for the measurement process: {detail}")
+        }
+        Collection::Open {
+            teardown: Ok(()), ..
+        } => format!(
+            "cannot wait for the measurement process: {detail}; the measurement process left its \
+             output streams open"
+        ),
         Collection::Open {
             teardown: Err(error),
+            ..
+        } => format!(
+            "cannot wait for the measurement process: {detail}; the measurement process left its \
+             output streams open; teardown failed: {error}"
+        ),
+    };
+    MeasurementFailure::Transport(message)
+}
+
+/// Maps a timed-out wait, preserving an unconfirmed teardown.
+fn timeout_outcome(collected: Collection) -> Result<ProcessOutput, MeasurementFailure> {
+    match collected {
+        Collection::Open {
+            teardown: Err(error),
+            ..
         } => Err(MeasurementFailure::Transport(format!(
-            "the measurement process left its output streams open; teardown failed: {error}"
+            "cannot confirm termination after the batch timeout; teardown failed: {error}"
         ))),
+        Collection::Complete { .. }
+        | Collection::Open {
+            teardown: Ok(()), ..
+        } => Err(MeasurementFailure::Timeout {
+            phase: "batch".to_owned(),
+        }),
+    }
+}
+
+/// Maps an interrupted run to cancellation unless teardown is unconfirmed.
+///
+/// A clean termination after cancellation is reported as
+/// [`MeasurementFailure::Cancelled`] with the domain batch outcome already
+/// observed; a failed teardown outranks it so a live child is never hidden
+/// behind a clean cancellation.
+fn cancellation_outcome(
+    collected: Collection,
+    observed_exit: Option<i32>,
+) -> Result<ProcessOutput, MeasurementFailure> {
+    match collected {
+        Collection::Complete { .. }
+        | Collection::Open {
+            teardown: Ok(()), ..
+        } => Err(MeasurementFailure::Cancelled {
+            batch: observed_batch(observed_exit),
+        }),
+        Collection::Open {
+            teardown: Err(error),
+            ..
+        } => Err(MeasurementFailure::Transport(format!(
+            "cannot confirm termination after cancellation; teardown failed: {error}"
+        ))),
+    }
+}
+
+/// Classifies the raw observed exit status into the domain batch outcome at
+/// the port boundary; raw exit codes remain adapter telemetry.
+fn observed_batch(observed_exit: Option<i32>) -> BatchOutcome {
+    if observed_exit.is_some_and(|status| status != 0) {
+        BatchOutcome::Failed
+    } else {
+        BatchOutcome::Unobserved
     }
 }
 
@@ -125,137 +234,5 @@ pub(super) fn termination_failure(wait: &WaitOutcome, cleanup: &str) -> Measurem
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for wait and drain failure precedence.
-
-    use super::{Collection, WaitOutcome, resolve, termination_failure};
-    use crate::case::MeasurementFailure;
-
-    fn completed(status: Option<i32>) -> WaitOutcome {
-        WaitOutcome {
-            status,
-            is_timed_out: false,
-            wait_error: None,
-        }
-    }
-
-    fn timed_out() -> WaitOutcome {
-        WaitOutcome {
-            status: None,
-            is_timed_out: true,
-            wait_error: None,
-        }
-    }
-
-    fn wait_error(detail: &str) -> WaitOutcome {
-        WaitOutcome {
-            status: None,
-            is_timed_out: false,
-            wait_error: Some(detail.to_owned()),
-        }
-    }
-
-    #[test]
-    fn a_timed_out_wait_with_successful_teardown_stays_a_timeout() {
-        let outcome = resolve(timed_out(), Collection::Open { teardown: Ok(()) });
-        assert!(
-            matches!(
-                outcome,
-                Err(MeasurementFailure::Timeout { ref phase }) if phase == "batch"
-            ),
-            "a clean teardown after timeout must preserve the timeout: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn a_timed_out_wait_with_failed_teardown_reports_the_teardown_failure() {
-        let outcome = resolve(
-            timed_out(),
-            Collection::Open {
-                teardown: Err("kill denied".to_owned()),
-            },
-        );
-        assert!(
-            matches!(
-                outcome,
-                Err(MeasurementFailure::Transport(ref detail))
-                    if detail.contains("teardown") && detail.contains("kill denied")
-            ),
-            "an unconfirmed teardown must outrank the timeout: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn a_wait_error_retains_collection_teardown_details() {
-        let outcome = resolve(
-            wait_error("wait failed"),
-            Collection::Open {
-                teardown: Err("kill denied".to_owned()),
-            },
-        );
-        assert!(
-            matches!(
-                outcome,
-                Err(MeasurementFailure::Transport(ref detail))
-                    if detail.contains("wait failed") && detail.contains("kill denied")
-            ),
-            "the wait error must retain the collection teardown detail: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn a_wait_error_with_clean_collection_reports_the_wait_error() {
-        let outcome = resolve(
-            wait_error("wait failed"),
-            Collection::Complete {
-                stdout: Vec::new(),
-                is_truncated: false,
-            },
-        );
-        assert!(
-            matches!(
-                outcome,
-                Err(MeasurementFailure::Transport(ref detail))
-                    if detail.contains("wait failed")
-            ),
-            "a wait error with a complete drain must stay a transport failure: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn a_completed_wait_with_open_streams_is_a_transport_failure() {
-        let outcome = resolve(completed(Some(0)), Collection::Open { teardown: Ok(()) });
-        assert!(
-            matches!(
-                outcome,
-                Err(MeasurementFailure::Transport(ref detail))
-                    if detail.contains("output streams")
-            ),
-            "open streams after a completed child are a transport failure: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn a_completed_wait_returns_the_collected_output() {
-        let outcome = resolve(
-            completed(Some(3)),
-            Collection::Complete {
-                stdout: b"ok".to_vec(),
-                is_truncated: false,
-            },
-        );
-        let output = outcome.expect("a completed drain must return the output");
-        assert_eq!(output.status, Some(3), "the exit status must be retained");
-        assert_eq!(output.stdout, b"ok", "stdout must be returned");
-    }
-
-    #[test]
-    fn an_initial_termination_failure_retains_a_wait_error() {
-        let failure = termination_failure(&wait_error("wait failed"), "kill denied");
-        let message = failure.to_string();
-        assert!(
-            message.contains("wait failed") && message.contains("kill denied"),
-            "the termination failure must retain the wait error: {message}"
-        );
-    }
-}
+#[path = "process_outcome_tests.rs"]
+mod tests;

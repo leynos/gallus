@@ -785,13 +785,54 @@ assertion set as a successful run.
 
 ### 11.1. Bounded work and scripting
 
-The following bounds are targets. Today an interrupted Python check waits for
-the native worker and attaches its `CaseResult` to `RunCancelled`. Even a
-passing measurement cannot establish successful completion of the interrupted
-operation. Test that distinction through Python. Resolve the teardown limit in
-[issue #25](https://github.com/leynos/gallus/issues/25) before relying on a
-hard deadline. If it remains best-effort, revise the contract and acceptance
-criteria explicitly before composing cases.
+The following bounds are targets. An interrupted Python check now cancels the
+in-flight native case promptly and attaches the latest validated partial
+`CaseResult` to `RunCancelled`; the readiness wait and probe process groups are
+terminated through a per-invocation cancellation token, while cleanup continues
+in the native supervisor and holds admission until verified. The caller's
+deadline starts before dispatch or registration, so dispatch and registration
+time count against the whole-case budget, and the supervisor shares that
+original start instant rather than restarting its clock. An expired dispatch or
+lease acquisition is rejected with a `dispatch`-phase timeout before any
+measurement stage launches; when a lease was already acquired, cleanup still
+runs its verified survivor scan and directory removals without spawning a close
+child. Each measurement stage carries the same absolute case deadline past
+command encoding and tracing into the system runner, so a delayed stage launch
+is rejected without spawning a child and a lease whose stage never launched
+gets verified cleanup without a graceful close. The system runner checks
+cancellation and the absolute deadline immediately before spawning as well as
+at launch entry, and anchors both its stdin handoff and child waits to the
+original launch instant capped by the absolute deadline, so setup delay cannot
+grant a fresh wait budget; it rejects a zero-budget command before spawning a
+child, with cancellation still outranking timeout. Scheduling and the OS spawn
+are not atomic, so the pre-spawn check bounds the interval between observation
+and child start rather than eliminating it. A deadline expiry returns pending
+cleanup with the supervisor still owning the slot and records the caller's
+measured elapsed wait; completion that wins the race returns the final result
+without an expiry event. A cleanup that fails verification withholds
+process-wide browser admission, so a fresh adapter cannot overlap a possibly
+live tree; a clean survivor rescan makes a close, removal, or termination
+failure ownership-verified and releases admission. An unexpected supervisor
+panic fails closed the same way: a lease-owning panic keeps the slot
+quarantined, preserves the pending cleanup record for pool closure, and
+releases the slot and admission before telemetry runs, withholding admission
+when ownership is unverified; a panic before lease ownership releases admission
+without an unverified cleanup record. The outer supervisor guard also covers
+entering the inherited caller span, so a tracing subscriber panicking on span
+entry still publishes a terminal outcome and releases waiters. The process
+runner likewise catches a tracing callback panic while emitting the batch start
+event, terminating and reaping the direct child before resuming the unwind so
+telemetry cannot leave an unreaped process; if the reap grace expires or the
+wait fails, the teardown failure retains the unreaped handle and hands it to a
+detached reaper rather than dropping it. A refused reaper start recomputes
+remaining grace at the wait boundary, a deferred wait that does not confirm the
+reap retains it too, and a retention worker retries retained children,
+including refused starts, so teardown neither blocks past its deadline nor
+reports a reap that was not confirmed. Recursive directory removal and
+synchronous termination commands remain the accepted non-interruptible residual
+in [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
+whole-case budget is bounded, but cleanup already started can still finish
+after the deadline.
 
 Every run has a single resource budget shared by all workers. Bound active
 browser process trees, pending cases, import bytes/depth, expanded nodes,
@@ -809,12 +850,18 @@ Deadline accounting includes queueing, setup, readiness, measurement, evidence,
 and cleanup. A timed-out command may still run in the daemon. Quarantine its
 slot, terminate or replace it, and await bounded cleanup before granting
 another lease. Cancelled work preserves the last confirmed counterexample and
-records incomplete coverage. After bounded cleanup, the synchronous API raises
-`RunCancelled`, a `KeyboardInterrupt` subclass whose `report` attribute exposes
-the partial `RunReport`. That report records cancellation as an execution
-error, retains established violations, and never claims complete coverage. An
-eventual asynchronous facade must specify equivalent retrieval alongside its
-cancellation mechanism before it becomes public.
+records incomplete coverage. The synchronous Python call returns promptly with
+`RunCancelled`, a `KeyboardInterrupt` subclass, without waiting for
+supervisor-owned cleanup. When a lease established a partial case, the
+exception's `report` attribute exposes the latest validated partial
+`CaseResult`; before lease evidence exists it raises `RunCancelled` without a
+report or an invented session. This `check()` case result is distinct from a
+future run-level `RunReport`. The detached supervisor continues bounded cleanup
+and verified survivor inspection, quarantining the slot and withholding
+admission if verification fails. The run's recorded report marks cancellation
+as an execution error, retains established violations, and never claims
+complete coverage. An eventual asynchronous facade must specify equivalent
+retrieval alongside its cancellation mechanism before it becomes public.
 
 Declarative expansion is the default language path. Any later JavaScript
 support must distinguish spec-evaluation JavaScript from scripts executed in a
@@ -876,18 +923,47 @@ quarantine/cleanup events. Libraries emit bounded structured telemetry without
 installing a global subscriber or exporting data on the caller's behalf.
 
 The 1.1.2 browser adapter implements the tracing and metrics parts of that
-surface. Spans cover each case, batch probe and cleanup, and bounded events
-record lease acquisition and failure, batch and cleanup outcome, busy
-rejection, quarantine entry and survivor-scan failures. Each event carries the
-adapter identity, the lease generation, a stable category and elapsed
-milliseconds; command arguments, page content and free-form error text stay out
-of the fields. Metrics are `gallus.browser.case.outcomes`,
+surface. Spans cover each case, staged batch, probe and cleanup, and bounded
+events record lease acquisition and failure, stage start and outcome, batch and
+cleanup outcome, busy rejection, quarantine entry, survivor-scan failures,
+cancellation requests, stage-boundary cancellations, pending wait expiry,
+capped close timeouts, unverified-cleanup admission withholding, and supervisor
+spawn failures. Batch start events are emitted only after confirmed stdin
+handoff, so a failed handoff cannot report a started batch. Cancellation and
+stage-boundary events carry the bounded `phase` when applicable and
+`category = "cancelled"`; pending expiry carries `category = "cleanup_pending"`
+and the caller's measured `elapsed_ms`; spawn failure carries
+`category = "spawn"`; unverified cleanup carries
+`category = "unverified_cleanup"`. Survivor warnings carry the adapter identity
+and lease generation, including scan failures and surviving owned processes.
+Each event carries the adapter identity and lease generation where one exists;
+command arguments, page content and free-form error text stay out of the
+fields. Python pool close and drop wait events log `operation`,
+`outstanding_runs`, and `elapsed_ms` without case content, with completion
+logged at info when runs were outstanding; closed-pool check rejections log
+`operation = "check"` and `category = "pool_closed"`. An interrupted Python
+check logs the dispatch-to-interrupt `elapsed_ms` and the cancellation-to-return
+`cancellation_return_ms`. Metrics are `gallus.browser.case.outcomes`,
 `gallus.browser.quarantine`, `gallus.browser.busy`,
-`gallus.browser.survivor_scan.failures`, and the
-`gallus.browser.{case,batch,cleanup}.duration_ms` histograms, labelled only by
-the bounded category or phase. The library installs neither a subscriber nor a
-metrics recorder. Caller-visible phase timing in the result remains with the
-fixed-case result and lifecycle contract in 1.2.2.
+`gallus.browser.survivor_scan.failures`, `gallus.browser.case.pending_expired`
+(category `cleanup_pending`), `gallus.browser.case.cancellation_requests`, and
+`gallus.browser.case.start_failures` (category `spawn`), plus the
+`gallus.browser.{case,batch,cleanup}.duration_ms` and
+`gallus.browser.case.pending_wait_ms` histograms and the
+`gallus.browser.case.outstanding_supervisors` gauge, labelled only by the
+bounded category or phase. `CaseRun` waits and expiry observations are
+read-only and return a `WaitOutcome` carrying the observed expiry interval;
+callers report cancellation requests and pending expiry through
+`CaseRunObserver` and render results with `render_case_result` at the caller
+edge. The Python pool and cancellation wait share an injected monotonic clock.
+The outstanding-supervisor gauge handle is resolved once at registration and
+reused for the matching decrement on drop, so registration and drop reach the
+same recorder across threads and a later-installed recorder cannot observe an
+unmatched decrement. The gauge is updated by +1 and -1 on the same registration
+and drop paths that own each adapter's outstanding count under the lock `drain`
+waits on, so every adapter contributes to one aggregate. The library installs
+neither a subscriber nor a metrics recorder. Caller-visible phase timing in the
+result remains with the fixed-case result and lifecycle contract in 1.2.2.
 
 ## 12. Verification and performance
 
@@ -1088,14 +1164,71 @@ capabilities remain proposals.
   here as that profile rule.
 - **Adapter protocol.** The `agent_browser` adapter owns one unique session,
   namespace, short socket directory, home, daemon, and browser tree per case.
-  It sends one `batch --json --bail` request whose commands carry URLs and
-  selectors as arguments and whose scripts are fixed, verifies every echoed
-  command and success flag, performs one read-only probe pass, waits for two
-  stable frames, and attempts to close within a five-second cleanup budget
-  reserved from the whole-case 30-second budget. Teardown already started is
-  best-effort and may finish after the deadline; the accepted residual and the
-  strict bound are tracked in issue #25. Cleanup failure quarantines the
-  adapter; there is no queue, retry, or warm reuse.
+  It runs three `batch --json --bail` stages on that one lease: setup (`open`,
+  `set viewport`, `navigate`), a single readiness `wait` capped by the
+  remaining measurement allowance, and a read-only probe pass that waits for
+  two stable frames. Each stage validates its own echoed commands and success
+  flags. A per-invocation cancellation token stops a waiting or draining
+  process group promptly, and the supervisor thread owns the slot and admission
+  until cleanup is verified; `CaseRun` exposes the latest validated snapshot
+  and a bounded completion wait. The whole-case deadline starts before the
+  supervisor is dispatched and is shared with the supervisor through
+  `CaseRun::start_at`; the supervisor rejects an expired dispatch or lease
+  acquisition with a `dispatch`-phase timeout before launching any stage, and a
+  held lease still gets verified survivor cleanup and directory removal without
+  spawning a close child. The system runner rejects a zero-budget command
+  before spawning a child, preserving cancellation precedence over timeout.
+  Pending expiry records the caller's measured elapsed wait outside the state
+  lock, and a completion that wins the race returns the final result without an
+  expiry event. Each batch start event is emitted only after the child confirms
+  stdin handoff, whose elapsed time is subtracted from the wait budget.
+  Failures are published atomically with the aggregate batch outcome, so a
+  snapshot cannot pair a failure with a stale batch outcome. Aggregate batch
+  evidence stays `unobserved` until the probe stage has completed and its
+  measurement rows have validated, so a partial report taken during readiness
+  or probe, or after a probe batch preparation or byte-cap failure, never
+  claims a completed batch. A non-zero exit status observed before cancellation
+  stops output collection is classified at the adapter boundary into a failed
+  batch on the cancellation failure, while cancellation before any observed
+  exit stays unobserved; a non-zero exit observed before output collection
+  fails through a transport or teardown error is likewise retained and still
+  classifies the aggregate batch as failed; raw exit codes remain adapter
+  telemetry. Cleanup still attempts `close`, verified survivor termination, and
+  directory removals within a five-second reserve; teardown already started can
+  finish after the deadline. A cancellation already requested before cleanup
+  starts caps the graceful close at one second without forwarding that
+  cancelled token, while a later cancellation still stops an in-flight close;
+  stopping at that cap is not itself a cleanup failure, and the survivor scan
+  decides whether the tree was terminated, quarantining the slot on any owned
+  or unverified survivor. Survivor verification still runs after the whole-case
+  deadline with a fresh bounded allowance; a deadline-truncated initial scan
+  retries once under that allowance so an owned survivor is still terminated,
+  and a termination that crosses the deadline starts the allowance for the
+  required rescan, while an allowance already started is reused exactly and
+  never renewed and a second truncation fails closed. A bounded `measure` that
+  returns with cleanup pending requires callers to run
+  `AgentBrowserAdapter::drain` before process exit, or hold the `DrainGuard`
+  from `AgentBrowserAdapter::drain_guard` across unwinding assertions and call
+  `DrainGuard::drain` before survivor inspection, so no owned browser tree or
+  scratch directory outlives the process. Cleanup failure quarantines the
+  adapter; a cleanup that fails verification (a failed or truncated survivor
+  scan, a surviving owned process, or an unverified process) also withholds
+  process-wide admission until the process ends. An unexpected supervisor panic
+  obeys the same rule: the slot and admission guard release (withholding
+  admission when a lease was owned and cleanup was unverified) before
+  quarantine and outcome telemetry run, so a panicking telemetry callback
+  cannot release a possibly live tree; the pending outcome and verification
+  flag are published before telemetry and carried through the outer panic
+  handler, and caller deadline, expiry and interrupt snapshots read that
+  published cleanup evidence so a stalled telemetry callback still leaves a
+  known cleanup failure visible alongside any unfinished handoff, while a panic
+  before lease ownership releases admission with no cleanup failure. The slot
+  lock held across the panic fails closed as poisoned. Ownership verification
+  comes from the survivor rescan alone: a close, removal, or termination
+  failure whose rescan is clean releases admission, although the failure is
+  still reported and the owning adapter remains quarantined. The adapter's own
+  quarantine is checked before admission, so it still reports `Quarantined`
+  while other adapters report `Busy`. There is no queue, retry, or warm reuse.
 - **Ownership at launch, verified after close.** A case's browser tree is not
   its process group. agent-browser's CLI spawns its daemon with `setsid`, so
   the daemon, Chrome, and Chrome's crashpad handler all leave the group the
@@ -1115,15 +1248,34 @@ capabilities remain proposals.
 - **Python boundary.** A separate `python/` extension crate built by maturin
   exposes `Contract`, `Scenario`, `Viewport`, `BrowserViewPool`, and
   `CaseResult`, with typed exceptions and a `RunCancelled` path that retains a
-  partial result. The core library does not depend on PyO3.
+  partial result. `check()` captures the caller deadline before dispatch,
+  starts a native `CaseRun`, polls pending signals with the GIL released,
+  requests cancellation on a signal, and raises `RunCancelled` with a partial
+  report when evidence exists and without one before lease evidence is
+  published; a signal handler that raises another exception keeps its own type
+  and message, with the partial report attached when available. Cancellation
+  returns without joining the supervisor; `close()` and `__exit__` wait for
+  outstanding supervisors with the GIL released before removing an owned
+  scratch root, retaining the root and raising `RunError` while any cleanup is
+  unverified, including on repeated close calls. Close keeps its run handles in
+  pool state until the wait returns and records a first unverified cleanup
+  before emitting warning telemetry, so a telemetry panic leaves pending
+  cleanup owned and the failure retained for a later close retry without
+  removing the root; `Drop` drains outstanding runs and logs unverified cleanup
+  while leaving the root in place, and a closed pool rejects further checks.
+  The core library does not depend on PyO3.
 - **Evidence.** The corpus has 84 comparable cases, the production compiler
   agrees on 4 eligible page cases, the evaluator agrees on 22 eligible
   validation witnesses, the live Selenium lane measures 720/pass and 721/fail,
   the live adapter lane proves fresh-session isolation, the Python lane passes
-  its control, failure, inconclusive, error, and interruption checks, and the
-  correspondence lane matches the two readers across selection, readiness,
-  presence, displayed state, geometry, and verdict. A deliberately perturbed
-  722-pixel reading fails geometry comparison although both verdicts still fail.
+  its control, failure, inconclusive, error, and interruption checks (including
+  a forwarded readiness batch whose serialized `wait` request is observed
+  written to the daemon socket and whose real CLI then waits there before
+  SIGINT, gated on a final ready marker written only after both process
+  identities and the readiness log are published), and the correspondence lane
+  matches the two readers across selection, readiness, presence, displayed
+  state, geometry, and verdict. A deliberately perturbed 722-pixel reading
+  fails geometry comparison although both verdicts still fail.
 - **Still outside this slice.** Height and `visible` predicates, fractional and
   approximate ranges, general selectors, frames, transforms, occlusion, other
   engines, warm reuse, parallel scheduling, breakpoint search, shrinking,

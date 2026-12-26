@@ -1,9 +1,11 @@
-//! The fixed agent-browser command vocabulary for one measurement batch.
+//! The fixed agent-browser command vocabulary for one measurement.
 //!
-//! The batch opens a session, sets the requested viewport, navigates, waits for
-//! readiness, and performs the read-only probe pass. Selectors and URLs are
-//! passed as argv or fixed script constants; no command text is assembled from
-//! untrusted input.
+//! The measurement runs as three batches on one leased session: setup opens
+//! the session, sets the requested viewport, and navigates; readiness is a
+//! single `wait` invocation so its start is observable and cancellation can
+//! stop it promptly; the probe pass is the read-only measurement sequence.
+//! Selectors and URLs are passed as argv or fixed script constants; no command
+//! text is assembled from untrusted input.
 
 use std::time::Duration;
 
@@ -44,13 +46,11 @@ const TRANSFORM_SCRIPT: &str = concat!(
     " })"
 );
 
-pub(super) fn build(
-    request: &CaseRequest<'_>,
-    readiness: Duration,
-) -> Result<Vec<CommandArgs>, MeasurementFailure> {
+/// The setup commands: open the owned session, establish the viewport, and
+/// navigate to the scenario URL.
+pub(super) fn setup(request: &CaseRequest<'_>) -> Result<Vec<CommandArgs>, MeasurementFailure> {
     let viewport = request.viewport;
-    let timeout = readiness.as_millis().to_string();
-    let commands = vec![
+    Ok(vec![
         command(&["open"])?,
         command(&[
             "set",
@@ -60,14 +60,29 @@ pub(super) fn build(
             &dpr_text(viewport.dpr()),
         ])?,
         command(&["navigate", request.scenario.url().as_str()])?,
-        command(&[
-            "wait",
-            request.scenario.ready_selector().as_str(),
-            "--state",
-            "visible",
-            "--timeout",
-            &timeout,
-        ])?,
+    ])
+}
+
+/// The single readiness command, with its wait capped by `timeout`.
+pub(super) fn readiness(
+    request: &CaseRequest<'_>,
+    timeout: Duration,
+) -> Result<Vec<CommandArgs>, MeasurementFailure> {
+    let timeout_ms = timeout.as_millis().to_string();
+    Ok(vec![command(&[
+        "wait",
+        request.scenario.ready_selector().as_str(),
+        "--state",
+        "visible",
+        "--timeout",
+        &timeout_ms,
+    ])?])
+}
+
+/// The read-only probe commands that measure selection, geometry, viewport and
+/// storage sentinel across two stable frames.
+pub(super) fn probe(request: &CaseRequest<'_>) -> Result<Vec<CommandArgs>, MeasurementFailure> {
+    Ok(vec![
         command(&["eval", VIEWPORT_SCRIPT])?,
         command(&["get", "count", request.contract.selector().as_str()])?,
         command(&["is", "visible", request.contract.selector().as_str()])?,
@@ -83,8 +98,7 @@ pub(super) fn build(
             ),
         ])?,
         command(&["eval", STORAGE_SCRIPT])?,
-    ];
-    Ok(commands)
+    ])
 }
 
 pub(super) fn as_json(commands: &[CommandArgs]) -> Vec<Vec<String>> {

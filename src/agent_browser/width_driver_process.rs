@@ -9,8 +9,15 @@ use std::{
 #[cfg(target_os = "linux")]
 use super::guard::ChildGuard;
 use crate::{
-    agent_browser::process::{ProcessRunner, ProcessSpec, STREAM_LIMIT, SystemRunner},
-    case::MeasurementFailure,
+    agent_browser::process::{
+        Deadline,
+        ProcessRunner,
+        ProcessSpec,
+        STREAM_LIMIT,
+        StartedEvent,
+        SystemRunner,
+    },
+    case::{BatchOutcome, CancellationToken, MeasurementFailure},
 };
 
 fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> ProcessSpec {
@@ -23,8 +30,68 @@ fn process_spec(program: &str, arguments: &[&str], deadline: Duration) -> Proces
         environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
         working_directory: None,
         stdin: Vec::new(),
-        deadline,
+        deadline: Deadline::after(deadline),
+        cancellation: None,
+        started_event: None,
     }
+}
+
+fn marker_spec(marker: &std::path::Path) -> ProcessSpec {
+    let script = "printf spawned > \"$1\"";
+    process_spec(
+        "/bin/sh",
+        &[
+            "-c",
+            script,
+            "sh",
+            marker.to_str().expect("the marker path must be UTF-8"),
+        ],
+        Duration::ZERO,
+    )
+}
+
+#[test]
+fn an_expired_launch_is_rejected_without_spawning_a_child() {
+    let root = tempfile::TempDir::new().expect("the scratch root should exist");
+    let marker = root.path().join("spawned");
+    let outcome = SystemRunner::default().run(&marker_spec(&marker));
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Timeout { ref phase }) if phase == "batch"
+        ),
+        "an expired process launch must time out before spawning: {outcome:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "an expired process launch must not create the child marker: {}",
+        marker.display()
+    );
+}
+
+#[test]
+fn cancellation_outranks_an_expired_launch_without_spawning() {
+    let root = tempfile::TempDir::new().expect("the scratch root should exist");
+    let marker = root.path().join("spawned");
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut spec = marker_spec(&marker);
+    spec.cancellation = Some(token);
+    let outcome = SystemRunner::default().run(&spec);
+    assert!(
+        matches!(
+            outcome,
+            Err(MeasurementFailure::Cancelled {
+                batch: BatchOutcome::Unobserved
+            })
+        ),
+        "cancellation must outrank an expired launch: {outcome:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "a cancelled expired launch must not create the child marker: {}",
+        marker.display()
+    );
 }
 
 #[test]
@@ -34,7 +101,9 @@ fn the_process_runner_bounds_each_stream() {
         &["-c", "head -c 70000 /dev/zero"],
         Duration::from_secs(5),
     );
-    let output = SystemRunner.run(&spec).expect("the shell should run");
+    let output = SystemRunner::default()
+        .run(&spec)
+        .expect("the shell should run");
     assert!(
         output.is_truncated,
         "a stream above the cap must be reported as truncated"
@@ -50,7 +119,7 @@ fn the_process_runner_bounds_each_stream() {
 fn the_process_runner_reaps_a_timeout() {
     let spec = process_spec("/bin/sh", &["-c", "sleep 5"], Duration::from_millis(100));
     let started = std::time::Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     let message = format!("a sleeping child must time out: {outcome:?}");
     assert!(
         matches!(
@@ -72,7 +141,7 @@ fn a_missing_program_is_unavailable() {
     let spec = process_spec("/no/such/program", &[], Duration::from_secs(1));
     assert!(
         matches!(
-            SystemRunner.run(&spec),
+            SystemRunner::default().run(&spec),
             Err(MeasurementFailure::Unavailable(_))
         ),
         "a missing executable is an unavailable runtime"
@@ -87,7 +156,7 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
         Duration::from_secs(5),
     );
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     assert!(
         matches!(
             outcome,
@@ -103,6 +172,31 @@ fn a_descendant_holding_the_streams_open_is_a_transport_failure() {
 }
 
 #[test]
+fn a_nonzero_exit_with_open_streams_retains_the_failed_batch() {
+    let spec = process_spec(
+        "/bin/sh",
+        &["-c", "(sleep 10) & exit 7"],
+        Duration::from_secs(5),
+    );
+    let outcome = SystemRunner::default().run_observed(&spec);
+    let Err(failure) = outcome else {
+        panic!("a child leaving its streams open must fail: {outcome:?}");
+    };
+    assert_eq!(
+        failure.observed_batch(),
+        BatchOutcome::Failed,
+        "a non-zero exit must survive a collection failure: {failure:?}"
+    );
+    assert!(
+        matches!(
+            failure.failure(),
+            MeasurementFailure::Transport(detail) if detail.contains("output streams")
+        ),
+        "the collection failure must remain a transport failure: {failure:?}"
+    );
+}
+
+#[test]
 fn a_lingering_descendant_is_bounded_by_the_collection_grace() {
     // Even with a long declared deadline, a descendant that holds the pipe open
     // after the child exits must not keep the run alive for the whole deadline:
@@ -113,7 +207,7 @@ fn a_lingering_descendant_is_bounded_by_the_collection_grace() {
         Duration::from_secs(20),
     );
     let started = Instant::now();
-    let outcome = SystemRunner.run(&spec);
+    let outcome = SystemRunner::default().run(&spec);
     assert!(
         matches!(
             outcome,
@@ -219,4 +313,78 @@ fn an_owned_pipe_holder_and_a_namespaced_stranger_are_told_apart() {
         thread::sleep(Duration::from_millis(50));
     }
     stranger.kill_and_reap();
+}
+
+#[test]
+fn a_cancellation_with_failed_teardown_is_not_reported_as_clean() {
+    use super::super::process_outcome::{Collection, WaitOutcome, resolve};
+
+    let cancelled = WaitOutcome::classify_cancelled_for_test();
+    let outcome = resolve(
+        cancelled,
+        Collection::Open {
+            teardown: Err("kill denied".to_owned()),
+            cancelled: true,
+        },
+    );
+    let Err(failure) = outcome else {
+        panic!("an unconfirmed teardown after cancellation must fail: {outcome:?}");
+    };
+    assert!(
+        matches!(
+            failure.failure(),
+            MeasurementFailure::Transport(detail)
+                if detail.contains("cancellation") && detail.contains("kill denied")
+        ),
+        "an unconfirmed teardown after cancellation must stay a transport failure: {failure:?}"
+    );
+}
+
+#[test]
+fn a_cancelled_drain_reports_cancellation() {
+    use super::super::process_outcome::{Collection, WaitOutcome, resolve};
+
+    let completed = WaitOutcome::classify_for_test(Some(0));
+    let outcome = resolve(
+        completed,
+        Collection::Open {
+            teardown: Ok(()),
+            cancelled: true,
+        },
+    );
+    let Err(failure) = outcome else {
+        panic!("a cancelled collection must report cancellation: {outcome:?}");
+    };
+    assert!(
+        matches!(failure.failure(), MeasurementFailure::Cancelled { .. }),
+        "a cancelled collection must not turn a completed child into a transport error: \
+         {failure:?}"
+    );
+}
+
+#[tracing_test::traced_test]
+#[test]
+fn a_start_event_requires_confirmed_input_handoff() {
+    let mut spec = process_spec("/bin/sh", &["-c", "exit 0"], Duration::from_secs(5));
+    // The child exits without reading a request larger than a pipe buffer, so
+    // the writer cannot confirm handoff; the event must not claim the stage
+    // started.
+    spec.stdin = vec![b'x'; STREAM_LIMIT.saturating_mul(32)];
+    spec.started_event = Some(StartedEvent {
+        adapter_id: 7,
+        generation: 1,
+        stage: "readiness",
+    });
+    let outcome = SystemRunner::default()
+        .run(&spec)
+        .expect("the quickly exiting child should still be collected");
+    assert_eq!(
+        outcome.status,
+        Some(0),
+        "the child exit must be observed independently of the failed write"
+    );
+    assert!(
+        !logs_contain("browser batch started"),
+        "a start event must not be emitted before confirmed input handoff"
+    );
 }

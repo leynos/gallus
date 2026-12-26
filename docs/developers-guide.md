@@ -304,25 +304,96 @@ against a stand-in CLI. One case leaves a detached descendant holding the batch
 pipe while an unrelated process names the session in its arguments: the holder
 must be terminated, the stranger left alone, the case must return on time and
 the slot must stay quarantined. A close that blocks for 40 s proves the default
-30-second whole-case budget cuts it short before cleanup. This lane complements
-`make width-browser`, which proves the same adapter against a real browser.
+30-second whole-case budget cuts it short before cleanup. The same lane
+includes a gated directory removal held past the default 30-second budget,
+asserting the case directory remains until release while a competing case is
+rejected as busy. This lane complements `make width-browser`, which proves the
+same adapter against a real browser.
 
 The adapter emits bounded `tracing` spans named `agent_browser.case`,
-`agent_browser.batch` and `agent_browser.cleanup`, plus events for lease
-acquisition and failure, busy rejection, batch and cleanup outcome, quarantine
-entry and survivor-scan failures. It also emits the counters
+`agent_browser.batch`, and `agent_browser.cleanup`, plus events for lease
+acquisition and failure, busy rejection, batch start, batch and cleanup
+outcome, quarantine entry, survivor-scan failures, cancellation requests,
+stage-boundary cancellations, pending wait expiry, capped close timeouts, and
+supervisor spawn failures, and unverified-cleanup admission withholding. Each
+batch start event is emitted only after the child confirms stdin handoff, so a
+failed handoff cannot report a started batch; handoff time is subtracted from
+the wait budget. Each batch span and its start and outcome events carry the
+bounded `phase` identity (`setup`, `readiness`, or `probe`), so a readiness
+wait has an observable start before it completes or is cancelled. Cancellation
+events carry `category = "cancelled"` and the stage `phase` when observed at a
+boundary; pending expiry carries `category = "cleanup_pending"` and the
+caller's measured `elapsed_ms`; spawn failure carries `category = "spawn"`;
+unverified cleanup carries `category = "unverified_cleanup"`. Survivor warnings
+carry `adapter_id` and `generation`, including the scan-failure and surviving
+owned-process warnings. It also emits the counters
 `gallus.browser.case.outcomes`, `gallus.browser.quarantine`,
-`gallus.browser.busy` and `gallus.browser.survivor_scan.failures`, and the
-`gallus.browser.{case,batch,cleanup}.duration_ms` histograms. Labels are
-limited to bounded categories and phases; event fields add the adapter
-identity, generation and elapsed milliseconds. The library uses only the
-tracing and metrics facades and installs neither a subscriber nor a recorder.
-The process runner bounds every phase by one absolute deadline. A subprocess is
-waited for until the budget less a reserved teardown, and the reap and the
-post-exit drain are both capped by the same deadline, so a `close` that times
-out returns inside the whole-case budget rather than adding its own graces on
-top. A killed child keeps a small drain floor so a timeout is still reported as
-a timeout. See [design §11](gallus-design.md#11-budgets-failures-and-artefacts).
+`gallus.browser.busy`, `gallus.browser.survivor_scan.failures`,
+`gallus.browser.case.pending_expired` (category `cleanup_pending`),
+`gallus.browser.case.cancellation_requests`, and
+`gallus.browser.case.start_failures` (category `spawn`), plus the
+`gallus.browser.{case,batch,cleanup}.duration_ms` and
+`gallus.browser.case.pending_wait_ms` histograms and the
+`gallus.browser.case.outstanding_supervisors` gauge. Labels are limited to
+bounded categories and phases; event fields add the adapter identity,
+generation and elapsed milliseconds. `CaseRun` waits and expiry observations
+are read-only in effect: they return a `WaitOutcome` carrying the observed
+expiry interval, and a caller reports cancellation requests and pending expiry
+through `CaseRunObserver` at its boundary. `CaseRun::cancel` only signals the
+token, and `render_case_result` renders the domain result at the caller edge.
+The Python pool and cancellation wait share an injected monotonic `Clock`
+instead of reading `Instant::now()` directly. The outstanding-supervisor gauge
+handle is resolved once at registration and reused for the matching decrement
+on drop, so registration and drop reach the same recorder even on different
+threads and a recorder installed later cannot observe an unmatched decrement.
+The gauge is updated by +1 and -1 on the same registration and drop paths that
+own each adapter's `Outstanding` count under the lock `drain` waits on, so
+every adapter contributes to one aggregate without a separate process-wide
+static counter. The metrics tests run their scenarios in isolated child test
+processes so the global debugging recorder is safe under both nextest and the
+`cargo test` fallback. The Python pool logs `operation`, `outstanding_runs`, and
+`elapsed_ms` while waiting for outstanding cases on close or drop, raising
+completion to info when runs were outstanding, and logs closed-pool check
+rejections with `operation = "check"` and `category = "pool_closed"`. An
+interrupted Python check logs `elapsed_ms` from before dispatch to the
+interrupt and `cancellation_return_ms` for the request to return. Pending
+expiry is reported by the caller outside the run-state lock with the caller's
+measured elapsed wait; if completion wins the race, the final result is
+returned without an expiry event. The library uses only the tracing and metrics
+facades and installs neither a subscriber nor a recorder. The supervisor shares
+the caller's original start instant through `CaseRun::start_at`, so dispatch
+and lease-acquisition delay count against the same budget. An expired dispatch
+or lease acquisition is rejected with a `dispatch`-phase timeout before any
+measurement stage launches; a lease acquired just before expiry still gets
+verified survivor cleanup and directory removal without spawning a close child.
+`SystemRunner::run_observed` computes its representable deadline, checks
+cancellation and the absolute deadline immediately before spawning as well as
+at launch entry, and rejects a zero-budget command before spawning, preserving
+cancellation precedence over timeout. Scheduling and the OS spawn are not
+atomic, so the pre-spawn check bounds rather than eliminates the interval
+between observation and child start; no child is started once the runner has
+observed the expiry or cancellation. The stdin handoff and child waits are
+anchored to the original launch instant and capped by the same absolute
+deadline, so spawn or setup delay cannot grant a fresh wait budget. The process
+runner bounds every phase by one absolute deadline. A subprocess is waited for
+until the budget less a reserved teardown, and the reap and the post-exit drain
+are both capped by the same deadline, so a `close` that times out returns
+inside the whole-case budget rather than adding its own graces on top. A killed
+child keeps a small drain floor so a timeout is still reported as a timeout.
+Cleanup after a cancellation caps the graceful close at one second
+(`CANCELLED_CLOSE_GRACE`) while passing no cancellation token when the
+cancellation was already requested; a cancellation that arrives while the close
+is running still stops it promptly. A close that reaches that capped deadline
+is not recorded as a cleanup failure: the survivor scan decides whether the
+tree was terminated, quarantining the slot on any owned or unverified survivor.
+Survivor verification runs even after the whole-case deadline, with one fresh
+bounded allowance of the cleanup budget so a delayed cleanup cannot skip the
+scan; a deadline-truncated initial scan retries once under that allowance
+before failing closed, and a started allowance is never renewed. `run_wait.rs`
+merges cleanup evidence the supervisor publishes before telemetry into
+deadline, polling-expiry and interrupt snapshots, retaining the known cleanup
+failure while reporting any unfinished ownership handoff. See
+[design §11](gallus-design.md#11-budgets-failures-and-artefacts).
 
 The Java reference adapter is development tooling under
 `tools/galen-oracle/src/main/java/gallus/oracle/`. `RealPageMain` reads one
@@ -339,13 +410,86 @@ non-zero exit.
 `src/case/` owns the browser-independent boundary between compilation and
 measurement. `MeasurementPort` is the only port: `check` sends one
 `CaseRequest<'_>` and receives a `MeasurementOutcome`. `input.rs` validates
-URLs, selectors, DPRs, viewports and scenario identities; `measurement.rs`
-holds the typed viewport, rectangle, object and session evidence; `evaluate.rs`
-applies viewport, selection, presentation and width rules; and `result.rs`
-defines the status, reason and diagnostic surface. `width_case.rs` and its
-support module exercise the algebra with an injected port, while
-`src/agent_browser/` is the production adapter that turns process output into
-the same measurements.
+URLs, selectors, DPRs, viewports and scenario identities; `owned.rs` holds the
+owned request that outlives a caller borrow for a supervised run;
+`cancellation.rs` provides the per-invocation `CancellationToken`;
+`measurement.rs` holds the typed viewport, rectangle, object and session
+evidence, including the cancelled failure; `evaluate.rs` applies viewport,
+selection, presentation and width rules; and `result.rs` defines the status,
+reason and diagnostic surface, including the `cancelled` reason.
+`width_case.rs` and its support module exercise the algebra with an injected
+port, while `src/agent_browser/` is the production adapter that turns process
+output into the same measurements. `run.rs` owns the `CaseRun` supervisor
+handle and snapshot state; `run_start.rs` owns supervisor-thread spawning,
+including entering the caller's inherited span inside the outer panic guard and
+publishing a terminal outcome when span entry or supervision panics;
+`run_wait.rs` owns bounded pending waits and expiry outside the state lock;
+`run_observer.rs` owns caller-boundary cancellation and pending-expiry
+telemetry; `run_supervisor.rs` owns the supervisor phase order and panic
+guards, releasing the slot and admission (withholding admission after an
+unverified lease-owned panic) before quarantine and outcome telemetry so a
+panicking callback cannot release a possibly live tree, while `RunShared`
+tracks lease ownership and verification for the outer panic handler;
+`execute.rs` owns the staged setup, readiness and probe batches, publishing
+each failure together with its aggregate batch outcome; `execute_progress.rs`
+owns `BatchProgress`, which keeps an observed non-zero exit as `Failed` and
+claims completion only after probe validation; `commands.rs` owns the fixed
+staged command vocabulary; `lease.rs` owns exclusive lease identities and
+directories; `rows.rs` converts staged rows into typed measurements and
+outcomes; `cleanup.rs` owns one cleanup pass through `CleanupInputs` and
+`CleanupReport`, ordering close, survivor verification and removal while
+retaining the first failure and whether ownership was verified;
+`cleanup_deadline.rs` owns `VerificationAllowance`, which selects one fresh
+bounded survivor-scan allowance, allows one retry after a deadline-truncated
+initial scan, and reuses it exactly; `close.rs` owns `CloseRequest` and the
+cancellation-capped graceful close outcome; `termination.rs` owns shared
+process signalling; `process.rs` and `process_streams.rs` own child
+start/handoff and bounded streams; `process_deadline.rs` owns the `Deadline`
+enum shared by staged measurement launches (an absolute case-deadline instant
+computed before command encoding and spans so a delayed supervisor cannot spawn
+a stage after expiry) and cleanup close (a budget measured from launch);
+`process_wait.rs` polls child waits and stream drains in cancellation-bounded
+slices; `process_streams.rs` also owns start-event emission and stream setup;
+`process_launch.rs` owns the pre-spawn deadline and cancellation checks that
+return the spawned child with its bounding deadline; `process_reap.rs` owns
+bounded child teardown, retaining an unreaped `Child` inside the teardown
+failure so its drop hands the handle to a detached reaper instead of abandoning
+it; a refused reaper start recomputes remaining grace at the wait boundary, a
+failed bounded deferred wait retains it rather than claiming an unconfirmed
+reap, and a retention worker retries retained children, including refused
+starts; and `process.rs` catches a callback panic while emitting the start
+event so it terminates and reaps the direct child before resuming the unwind,
+retaining ownership through `process_reap.rs` when the reap grace expires or
+the wait fails; `process_outcome.rs` resolves wait and collection outcomes and
+carries the observed batch outcome with a process failure so a non-zero exit is
+not lost when collection fails, including a pre-launch flag for rejected
+launches that never spawned a child; `admission.rs` withholds process-wide
+admission after unverified cleanup, where ownership verification comes from the
+survivor rescan rather than a termination error; `drain.rs` tracks outstanding
+supervisors so `AgentBrowserAdapter`'s `drain` and the `DrainGuard` returned by
+`drain_guard` can wait for them before process exit or during unwinding; and the
+`width_driver*.rs` test modules cover staging, prompt cancellation, admission
+retention, delayed removal and quarantine, shared-launch-deadline rejection at
+gated dispatch, lease acquisition and gated stage launch through the real
+`SystemRunner` (`width_driver_launch_deadline.rs` with `ManualClock`,
+`GatedAdmission`, and `LeaseGateClock` seams in
+`width_driver_deadline_support.rs`, plus launch cancellation, pre-spawn expiry
+and post-spawn wait-deadline regressions in
+`width_driver_process_deadline.rs`), survivor-scan retry after deadline
+truncation (`width_driver_scan_retry.rs`), blocked-telemetry snapshot evidence
+(`width_driver_handoff_snapshot.rs`), drain-guard unwinding, one-shot telemetry
+panics after unverified cleanup and before lease ownership, subscriber panics
+while entering the inherited caller span (`width_driver_span_panic.rs`, whose
+subscriber reports the entered caller span from `current_span` and panics only
+for that span ID), a start-event subscriber (`width_driver_start_panic.rs`,
+which proves the direct child is terminated and reaped, and with an injected
+failing reap wait proves the child is retained and still reaped by the deferred
+reaper), and oversized probe preparation with injected seams and a stand-in
+CLI. The unit test module `process_reap_tests.rs` covers deferred reaping on a
+failed wait and an expired grace. The unit test modules `cleanup_tests.rs`,
+`execute_tests.rs`, `process_outcome_tests.rs` and `width_driver_clock.rs`
+cover the cleanup allowance, progress aggregation, process outcomes and
+injected-clock waits respectively.
 
 `CaseResult` records the requested and observed viewport, rule line and span,
 object and selector, selection count, presence and displayed state, measured
@@ -366,9 +510,50 @@ browser starts. Inside the crate, `pool.rs` owns the exported resource scope,
 `scratch.rs` owns scratch-root ownership through the injectable
 `ScratchEnvironment` seam, `paths.rs` resolves executable, Chrome and
 scratch-root paths, consulting the working directory only for relative values,
-and `cancellation.rs` owns worker polling and exception mapping. The `pyo3`
-dependency omits the deprecated `extension-module` Cargo feature: maturin 1.16
-sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
+`cancellation.rs` owns pending-signal polling and exception mapping, `clock.rs`
+owns the injected `Clock`, `SystemClock` and `SharedClock`, `pool_runs.rs`
+waits for outstanding runs while retaining their cleanup outcomes and records
+the first unverified cleanup detail through a callback before emitting warning
+telemetry; a close propagates telemetry panics after retaining its state for a
+retry, while a drop captures the first telemetry panic until every drained
+supervisor has been awaited before resuming it. `pool_state.rs` records the
+closed flag, outstanding supervised runs and any unverified cleanup across
+register pruning and repeated close calls, retaining run handles through
+`begin_close()` until `complete_close()` clears them after the wait returns, so
+an unwind in close telemetry leaves ownership for a retry; `check()` rejects a
+closed pool, `close()`/`__exit__` wait for verified cleanup before removing an
+owned scratch root or raise `RunError` and retain the root when cleanup is
+unverified, and `Drop` drains outstanding runs and logs unverified cleanup
+while leaving the root in place. `pool.rs` captures the caller start before
+dispatch and registration; `pool_panic_support.rs` and `pool_stranger_guard.rs`
+share the isolated stand-in, subscriber and verified-pidfd stranger cleanup
+used by `pool_panic_tests.rs`, `pool_close_panic_tests.rs` and
+`pool_drop_panic_tests.rs`. The stranger cleanup opens a pidfd through the
+`rustix` development dependency only while the recorded `/proc/<pid>/stat`
+start time still matches and signals that handle rather than a raw PID.
+`pool_panic_tests.rs` runs an isolated one-shot telemetry panic scenario
+proving that `close()` retains the scratch root, reports the original
+unverified cleanup failure, and leaves process-wide admission withheld;
+`pool_close_panic_tests.rs` covers one-shot panics in wait telemetry and the
+unverified-cleanup warning, gating cleanup until the retry wait is reached and
+retrying `close()` to confirm pending cleanup and the retained unverified
+result; `pool_drop_panic_tests.rs` proves a drop telemetry panic still waits
+for every drained supervisor before propagating; `pool_expiry_tests.rs` proves
+the Python boundary returns a pending-cleanup result with session evidence and
+records the pending-expiry event when the whole-case budget expires;
+`pool_panic_support.rs` provides a panic-fired handoff so the drop regression
+does not assert its panic flag before the subscriber has run; `pool_tests.rs`
+covers path resolution and close gating. `check()` starts the core `CaseRun`
+supervisor, requests cancellation on a signal and returns `RunCancelled` with
+the latest partial report when evidence exists and without one before lease
+evidence; a non-`KeyboardInterrupt` signal-handler exception keeps its own type
+and message, with the partial report attached when available. On deadline
+expiry, the Python wait loop calls `CaseRun::expire_wait` with its measured
+elapsed time. Cancellation returns without joining the supervisor; `close()`,
+`__exit__`, and a destructor attached to Python wait with the GIL released,
+while a Rust-only drop with no attached interpreter still waits directly. The
+`pyo3` dependency omits the deprecated `extension-module` Cargo feature:
+maturin 1.16 sets `PYO3_BUILD_EXTENSION_MODULE` for the extension build, while
 `cargo test --manifest-path python/Cargo.toml --lib` links libpython so the
 test binary can run the scratch-root, path-resolution and pool-construction
 unit tests using fake environments and working directories.
@@ -378,7 +563,18 @@ The Python development dependencies are pinned in
 `cyclopts>=4.3,<5`. `make width-extension` creates `target/python-venv` on
 Python 3.14 and installs those packages before building the extension; nothing
 is installed globally. `make width-python` runs the pytest suite in that
-environment.
+environment. The real-readiness acceptance test
+(`tests/python/test_width_real_readiness.py` with the forwarding wrapper in
+`tests/python/real_readiness.py`) forwards every batch to the pinned CLI, runs
+the forwarded CLI under `strace` and requires the serialized `wait` request for
+the requested selector to be written to the daemon socket before observing the
+real CLI in that socket wait; it publishes both process identities and the
+readiness log, and then writes a final ready marker. The test waits for that
+marker, so its SIGINT interrupts a real in-flight readiness request only after
+the complete handoff is visible. The handoff regressions wait for a complete
+`REAL_READINESS` log entry; a gated publication test in the same module holds
+the final marker back and proves it appears only after both identities and the
+log exist, while an interrupted gated run never publishes it.
 
 `make test-scripts` runs `python -m pytest tests/scripts -q` against the
 development Python environment. It requires the pinned packages in

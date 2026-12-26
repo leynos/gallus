@@ -3,7 +3,9 @@
 Gallus checks responsive layout contracts against a real Chromium page from
 Python. This version delivers the first width slice of roadmap task 1.1.2: one
 Galen-compatible width contract, one scenario, one viewport, and one actionable
-result.
+result. Callers upgrading from v0.1.0 should read the
+[migration guide](v0-2-0-migration-guide.md) for the prompt-cancellation and
+cleanup-verification changes.
 
 ## Supported Rust version
 
@@ -155,10 +157,53 @@ These exceptions carry the result in their `result` attribute.
 
 `BrowserViewPool.check()` itself raises `RunCancelled`, a `KeyboardInterrupt`
 subclass carrying a partial result in `report`, when a pending interrupt stops
-the check. The interrupt does not cancel the in-flight native case: the worker
-finishes its bounded run (including cleanup) and `check()` then raises
-`RunCancelled` with the partial report. Callers should therefore not expect the
-browser work to stop immediately.
+the check. The interrupt cancels the in-flight native case: the readiness wait
+or probe process group is terminated promptly, and `check()` raises
+`RunCancelled` within a second or two with a partial `CaseResult` naming the
+owned session, or with no `report` attribute when the interrupt arrived before
+a session was leased; use `getattr(error, "report", None)` rather than assuming
+`None`. If cleanup evidence was published before a stalled telemetry callback,
+the partial report retains that known cleanup failure alongside the unfinished
+ownership handoff. A signal handler that raises an exception other than
+`KeyboardInterrupt` keeps its own exception type and message, with the partial
+report attached when one is available. Cleanup continues in the native
+supervisor after `RunCancelled` is raised, and `BrowserViewPool.close()` (or
+leaving the `with` block) waits for that verified cleanup before removing an
+owned scratch root. If an outstanding case's cleanup cannot be verified,
+`close()` retains the scratch root and raises `RunError`; repeated `close()`
+calls keep reporting the unverified cleanup without removing the root. Dropping
+a pool with an outstanding run waits for the supervisor's cleanup even when
+telemetry panics during the drain, but does not remove an owned scratch root;
+close the pool or leave its scope for root removal. A closed pool rejects
+further `check()` calls with `RunError`. A follow-up case is admitted only
+after verified-clean completion; failed verification quarantines the adapter
+and rejects further checks, and withholds process-wide browser admission so
+other pools in the same process report a busy rejection until the process ends.
+A close, removal, or termination failure whose survivor rescan is clean remains
+ownership-verified: the owning adapter still reports quarantine, but another
+pool is not blocked by the process-wide gate. An unexpected internal panic
+before cleanup ownership is verified follows the fail-closed rule: the adapter
+is quarantined, process-wide admission stays withheld, and `close()` retains
+the scratch root and reports the cleanup failure rather than removing it. Once
+a clean survivor rescan has verified ownership, a later panic in telemetry
+preserves that verified outcome and does not withhold process-wide admission
+for other pools; adapter quarantine still reflects any recorded cleanup failure.
+
+A whole-case budget of 30 seconds (5 seconds reserved for cleanup) bounds how
+long `check()` waits for an ordinary result; the budget starts before dispatch
+and registration, and the native supervisor shares that original start instant
+rather than restarting its budget. Dispatch or lease acquisition that completes
+after the budget expires is rejected with a dispatch-phase timeout without
+starting a measurement stage, and a stage launch whose runner observes the
+deadline or a cancellation after command construction is rejected without
+spawning a child (scheduling and the OS spawn are not atomic, so the check is
+made immediately before spawning); a lease already acquired still gets verified
+survivor cleanup and directory removal without launching a close process. If
+the budget expires during an active case, the returned result reports pending
+cleanup while the supervisor keeps ownership; an interrupted or overdue cleanup
+that later fails quarantines the adapter and blocks reuse. Recursive directory
+removal and synchronous termination commands still have no interruptible form,
+so a cleanup already started can finish after the deadline.
 
 Compilation and configuration fail before a result exists:
 

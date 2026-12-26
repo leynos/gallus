@@ -154,7 +154,7 @@ pub(crate) fn scan_owned_processes_before(
     let mut scan = OwnershipScan::default();
     for raw_entry in entries {
         if deadline.is_some_and(|limit| clock.now() >= limit) {
-            return Err("the process scan reached its deadline".to_owned());
+            return Err(SCAN_DEADLINE_ERROR.to_owned());
         }
         let entry = raw_entry.map_err(|error| format!("cannot read a /proc entry: {error}"))?;
         let Ok(name) = entry.file_name().into_string() else {
@@ -208,6 +208,9 @@ fn classify_entry(
     };
     Ok(names_label(&command_line, ownership).then_some(Found::Unverified))
 }
+
+/// The bounded scan error returned when its walk reaches the deadline.
+pub(crate) const SCAN_DEADLINE_ERROR: &str = "the process scan reached its deadline";
 
 /// The escaped errno for "no such process", which a `/proc` read reports when
 /// the process exits between listing and reading.

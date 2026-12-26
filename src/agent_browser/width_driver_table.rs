@@ -1,74 +1,28 @@
 //! Process-table injection and survivor tests.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use proptest::prelude::*;
 
+pub(super) use super::support::FakeProcessTable;
 use super::{
     super::{
+        CaseRun,
         Support,
         admission::OpenAdmission,
         fs::SystemDirectoryOps,
-        ownership::{CaseOwnership, OwnershipScan, ProcessTable},
-        trace::SystemClock,
+        ownership::{OwnershipScan, ProcessTable},
+        process::ProcessRunner,
+        trace::{Clock, SystemClock},
     },
+    cancel_support::{CLOSE, Gate, GatedRunner, owned_request, short_config},
+    deadline_support::ManualClock,
     directory_tests::FakeDirectoryOps,
-    fake::adapter_with_config,
+    fixture::adapter_with_config,
+    support::GateRelease,
     *,
 };
-
-pub(super) struct FakeProcessTable {
-    scans: Mutex<Vec<Result<OwnershipScan, String>>>,
-    terminated: Mutex<Vec<(Vec<u32>, Duration)>>,
-}
-
-impl FakeProcessTable {
-    pub(super) fn new(scans: Vec<Result<OwnershipScan, String>>) -> Self {
-        Self {
-            scans: Mutex::new(scans),
-            terminated: Mutex::new(Vec::new()),
-        }
-    }
-
-    pub(super) fn owned(pids: Vec<u32>) -> OwnershipScan {
-        OwnershipScan {
-            owned: pids,
-            unverified: Vec::new(),
-        }
-    }
-
-    fn terminated(&self) -> Vec<(Vec<u32>, Duration)> {
-        self.terminated
-            .lock()
-            .map_or_else(|_| Vec::new(), |terminated| terminated.clone())
-    }
-}
-
-impl ProcessTable for FakeProcessTable {
-    fn scan(&self, _ownership: &CaseOwnership) -> Result<OwnershipScan, String> {
-        self.scans.lock().map_or_else(
-            |_| Err("the fake scan lock is poisoned".to_owned()),
-            |mut scans| {
-                if scans.is_empty() {
-                    Ok(OwnershipScan::default())
-                } else {
-                    scans.remove(0)
-                }
-            },
-        )
-    }
-
-    fn terminate(&self, processes: &[u32], grace: Duration) -> Result<(), String> {
-        if let Ok(mut terminated) = self.terminated.lock() {
-            terminated.push((processes.to_vec(), grace));
-        }
-        Ok(())
-    }
-}
+use crate::case::CancellationToken;
 
 pub(super) fn adapter_with_table(
     root: &TempDir,
@@ -212,69 +166,75 @@ fn an_unverified_process_blocks_reuse_without_being_killed() {
     );
 }
 
-struct SteppingClock {
-    base: std::time::Instant,
-    step: Duration,
-    ticks: std::sync::atomic::AtomicU64,
-}
-
-impl SteppingClock {
-    fn new(step: Duration) -> Self {
-        Self {
-            base: std::time::Instant::now(),
-            step,
-            ticks: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
-}
-
-impl super::super::trace::Clock for SteppingClock {
-    fn now(&self) -> std::time::Instant {
-        let tick = self
-            .ticks
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let saturated = u32::try_from(tick).unwrap_or(u32::MAX);
-        self.base + self.step.saturating_mul(saturated)
-    }
-}
-
 #[test]
-fn the_survivor_scan_is_skipped_when_the_clock_passes_the_case_budget() {
+fn a_short_budget_lease_with_an_advanced_clock_still_verifies_survivors() {
+    // Cleanup always runs even when the whole-case deadline has passed by the
+    // time cleanup reaches the survivor scan. The survivor scan must still
+    // find and terminate verified survivors, and the failure must quarantine
+    // the slot.
     let root = TempDir::new().expect("the scratch root should exist");
-    let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let inner = FakeRunner::new(Mode::WellFormed(well_formed()));
+    let (gate, reached, release) = Gate::new(CLOSE);
+    let runner: Arc<dyn ProcessRunner> = Arc::new(GatedRunner {
+        inner: Arc::clone(&inner),
+        gate,
+    });
     let table = Arc::new(FakeProcessTable::new(vec![
         Ok(FakeProcessTable::owned(vec![42])),
         Ok(FakeProcessTable::owned(vec![42])),
     ]));
-    let config = AgentBrowserConfig::new(
-        PathBuf::from("/usr/bin/agent-browser"),
-        root.path().to_path_buf(),
-    );
-    let processes: Arc<dyn ProcessTable> = table.clone();
+    let clock = Arc::new(ManualClock::new());
     let adapter = AgentBrowserAdapter::with_support(
-        config,
+        short_config(&root),
         Support {
             runner,
-            processes,
+            processes: table.clone() as Arc<dyn ProcessTable>,
             directories: Arc::new(SystemDirectoryOps),
-            clock: Arc::new(SteppingClock::new(Duration::from_secs(10))),
+            clock: Arc::clone(&clock) as Arc<dyn Clock>,
             admission: Arc::new(OpenAdmission),
         },
     );
-    let result = measure(&adapter);
+    let run = CaseRun::start(adapter.clone(), owned_request(), CancellationToken::new());
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the close stage must be reached before the clock advances");
+    let mut release_guard = GateRelease::new(release);
+    clock.advance(Duration::from_secs(1));
+    release_guard.send();
+    let result = run.wait_completed_result();
     assert_eq!(
         result.status(),
         CaseStatus::Error,
-        "a passed whole-case deadline must skip the survivor scan"
+        "survivors found after the deadline must fail the cleanup: {result:?}"
+    );
+    assert_eq!(
+        result.reason().name(),
+        "cleanup",
+        "the survivor failure must remain the cleanup reason: {result:?}"
     );
     let detail = result.reason().detail().unwrap_or_default();
     assert!(
-        detail.contains("skipped at the whole-case deadline"),
-        "the skipped scan must be a bounded cleanup failure: {result:?}"
+        detail.contains("owned processes survived close"),
+        "the late verification must report the survivor: {result:?}"
+    );
+    let terminated = table.terminated();
+    assert_eq!(
+        terminated
+            .iter()
+            .map(|(pids, _)| pids.clone())
+            .collect::<Vec<_>>(),
+        vec![vec![42]],
+        "verified survivors must still be terminated after the deadline"
     );
     assert!(
-        table.terminated().is_empty(),
-        "no survivor may be terminated after the whole-case deadline"
+        super::fake::is_empty(root.path()),
+        "the late cleanup must still remove the scratch directory"
+    );
+    let second = measure(&adapter);
+    assert_eq!(
+        second.reason().name(),
+        "quarantined",
+        "a late cleanup failure must quarantine the slot: {second:?}"
     );
 }
 
