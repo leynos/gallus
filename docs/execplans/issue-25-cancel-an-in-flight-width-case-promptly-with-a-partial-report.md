@@ -234,6 +234,19 @@ owner instruction and direction to action all requested review changes, the
 code ceiling is revised to 15,800 net code lines, while the file, configuration
 and documentation ceilings remain 115, 200 and 800.
 
+The twenty-seventh repair round (moving child retention into
+`process_retention.rs` and keeping retained children polling on a detached
+reaper until reaped when no retry worker starts, bounding only the synchronous
+fallback, and passing zero grace from the refused-start fallback so its
+synchronous path cannot exceed the teardown deadline) brings the verified
+working-tree comparison to 112 non-ExecPlan files, 15,921 net code lines, 178
+net configuration lines and 799 net documentation lines (ExecPlan excluded;
+untracked new files included). The code count exceeds the 15,800-line ceiling
+by 121 lines; under the same owner instruction and direction to action all
+requested review changes, the code ceiling is revised to 16,000 net code lines,
+while the file, configuration and documentation ceilings remain 115, 200 and
+800.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -943,6 +956,39 @@ development-only addition.
   errors), and `make audit` (no vulnerabilities; one allowed unmaintained
   warning). `cs delta d2a82db` reports no introduced findings and `cs check`
   reports 10.00 for the changed reaper files.
+- [x] (2026-12-26 18:20Z) Twenty-seventh repair round, addressing the ExecPlan
+  and original-issue reassessment findings at `02833b1`: when all retry-worker
+  starts are refused on a detached reaper path, that reaper keeps polling
+  retained children until they exit, while a synchronous fallback polls only
+  its bounded teardown grace, so recovery no longer depends on another
+  retention event; a refused-start synchronous fallback passes zero grace so it
+  cannot extend the teardown deadline; and `typos.local.toml` adds the three
+  verbatim citation patterns that a bundled shared-dictionary bootstrap can
+  miss. Child retention and reaping moved into `process_retention.rs` to keep
+  modules under the 400-line limit. `process_reap_tests.rs` adds
+  `exhausted_retry_worker_starts_reap_a_live_child_after_exit`, exercising a
+  live gated child through three refused starts and verifying reaping without
+  another retention, and the fallback tests now assert the exact retained wait
+  policy. A second regression, `bounded_retention_polls_only_its_grace`,
+  exercises the zero-grace synchronous fallback against a live child.
+  Documentation in `docs/developers-guide.md`, `docs/gallus-design.md` and ADR
+  0002 names `process_retention.rs` and its detached polling. The Tolerances
+  section records 112 files, 15,921 net code lines, 178 net configuration lines
+  and 799 net documentation lines; the code ceiling is revised to 16,000.
+  Validation: focused reaper tests (11 passed), `make fmt`, `make check-fmt`
+  (27 files unchanged), `make lint` (including Python clippy and Whitaker),
+  `make test` (nextest 384 passed, 28 skipped; 7 doctests), `make test-ui` (no
+  compile targets), `make test-workflow-contracts`, `make test-scripts` (54
+  passed), `make markdownlint` (28 files, 0 issues, including spelling),
+  fresh-copy offline spelling bootstrap, `make nixie`, Python crate tests (30
+  passed, 5 ignored), `ruff check tests/python` (all checks passed),
+  `make width-adapter` (8 passed), the `width-python` extension build followed
+  by `pytest tests/python` (29 passed), `make width-browser` (1 passed),
+  `make verify-width` (14 verified, 0 errors), and `make audit` (no
+  vulnerabilities; one allowed unmaintained warning). The lint and
+  width-browser lanes were resumed after background execution time limits and
+  completed with exit 0. `cs delta d2a82db` reports no introduced findings and
+  `cs check` reports 10.00 for the changed reaper files.
 
 ## Surprises & discoveries
 
@@ -1501,6 +1547,23 @@ development-only addition.
   the wait. The comparison is now 110 files, 15,663 code lines, 173
   configuration lines and 797 documentation lines; the code ceiling is revised
   to 15,800 under the same owner authorization.
+- D45. The ExecPlan and original-issue reassessments at `02833b1` found that
+  three refused retry-worker starts could leave a still-running retained child
+  with no worker, so a child that exited afterwards would remain a zombie if no
+  further retention occurred, and that the hosted `build-test` job failed
+  `make spelling` on a fresh checkout whose bootstrap dictionary lacked three
+  citation ignore patterns. `process_retention.rs` now hands the detached reaper
+  `RetainWait::UntilReaped`, retaining that worker immediately after refused
+  starts and polling until children exit even if no retry thread ever starts;
+  the refused-start synchronous fallback uses
+  `RetainWait::Bounded(Duration::ZERO)`, which prunes once, retries worker
+  starts, and warns without extending teardown; `typos.local.toml` adds exact
+  patterns for the three verbatim citations. A regression exhausts worker
+  starts while a gated child is alive and verifies reaping after exit without
+  another retention; a second covers the zero-grace bounded fallback leaving
+  the retry state idle for a later retention. The comparison is now 112 files,
+  15,921 code lines, 178 configuration lines and 799 documentation lines; the
+  code ceiling is revised to 16,000 under the same owner authorization.
 
 ## Outcomes & retrospective
 

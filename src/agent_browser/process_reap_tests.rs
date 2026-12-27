@@ -7,8 +7,9 @@
 //! seam without falling back to an unbounded synchronous wait, with the
 //! refused-start fallback capped by the remaining deadline and recomputed at
 //! the wait boundary. A retained child that exits later is reaped by the
-//! retention worker, which retries an immediate refused start and recovers on
-//! the next retention after exhausting its bounded attempts.
+//! retention worker, which retries an immediate refused start; when every
+//! worker start is refused the current detachment keeps polling until the live
+//! child exits, so it is reaped without another retention.
 
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -17,6 +18,7 @@ use tempfile::TempDir;
 use super::{
     super::trace::{Clock, SystemClock},
     REAP_GRACE,
+    RetainWait,
     Teardown,
     support::{
         FLAKY_RETRY_ATTEMPTS,
@@ -29,8 +31,11 @@ use super::{
         failing_deferred_wait,
         failing_reap_wait,
         flaky_retry_start,
+        gated_child,
         hooks_with,
+        open_gate,
         proc_entry_exists,
+        proc_is_zombie,
         recording_expired_reap_wait,
         recording_retain,
         refused_retry_start,
@@ -114,7 +119,7 @@ fn refused_start_grants(
         .expect_err("an expired reap grace must be reported as teardown failure");
     drop(failure);
     let grants = take_fallback_grants(pid);
-    assert_retained_and_reap(pid);
+    assert_retained_and_reap(pid, RetainWait::Bounded(Duration::ZERO));
     (pid, grants)
 }
 
@@ -162,7 +167,7 @@ fn a_refused_reaper_start_after_the_deadline_does_not_wait_past_it() {
         "an expired deadline must cap the initial wait to its 1 ms floor and the refused-spawn \
          fallback to zero"
     );
-    assert_retained_and_reap(pid);
+    assert_retained_and_reap(pid, RetainWait::Bounded(Duration::ZERO));
 }
 
 /// A retained child that exits later must be reaped by the retention worker
@@ -173,7 +178,7 @@ fn a_retained_child_that_exits_later_is_reaped_without_another_failure() {
     wait_for_retention_idle();
     let root = TempDir::new().expect("the scratch root should exist");
     let (slot, pid) = exiting_child(&root);
-    super::retain_unreaped_child(take_child(&slot));
+    super::retain_unreaped_child(take_child(&slot), RetainWait::UntilReaped);
     assert!(
         wait_until_reaped(pid),
         "the retention worker must reap a child that exits later: pid {pid}"
@@ -234,6 +239,97 @@ fn exhausted_retry_worker_starts_leave_the_next_retention_to_retry() {
     );
 }
 
+/// Exhausting retry-worker starts while the child is alive must reap it after
+/// exit without another retention event, even though no retry thread started.
+#[test]
+fn exhausted_retry_worker_starts_reap_a_live_child_after_exit() {
+    let _guard = retention_guard();
+    wait_for_retention_idle();
+    let root = TempDir::new().expect("the scratch root should exist");
+    let (slot, pid) = gated_child(&root);
+    let before = RETRY_START_ATTEMPTS.load(Ordering::SeqCst);
+    let retained_handle = std::thread::spawn(move || {
+        super::retain_unreaped_with(take_child(&slot), refused_retry_start);
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while RETRY_START_ATTEMPTS.load(Ordering::SeqCst) < before + 3 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "all three retry-worker starts must be refused while the child is still alive: pid \
+             {pid}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        proc_entry_exists(pid) && !proc_is_zombie(pid),
+        "the child must still be alive while its retention fallback polls: pid {pid}"
+    );
+    open_gate(&root);
+    assert!(
+        wait_until_reaped(pid),
+        "the retained-child poll must reap the live child after it exits without another \
+         retention: pid {pid}"
+    );
+    assert_eq!(
+        RETRY_START_ATTEMPTS.load(Ordering::SeqCst),
+        before + 3,
+        "a refused retry-worker start must make the bounded three attempts"
+    );
+    wait_for_retention_idle();
+    retained_handle
+        .join()
+        .expect("the retention caller thread must finish after the child is reaped");
+}
+
+/// A synchronous retention fallback must poll only for its granted grace even
+/// when the child outlives the teardown deadline.
+#[test]
+fn bounded_retention_polls_only_its_grace() {
+    let _guard = retention_guard();
+    wait_for_retention_idle();
+    let root = TempDir::new().expect("the scratch root should exist");
+    let (slot, pid) = sleeping_child(&root);
+    let before = RETRY_START_ATTEMPTS.load(Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    super::retain_unreaped_bounded(take_child(&slot), refused_retry_start, Duration::ZERO);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "a zero-grace fallback must not wait for the live child: pid {pid}"
+    );
+    assert!(
+        RETRY_START_ATTEMPTS.load(Ordering::SeqCst) >= before + 3,
+        "the bounded fallback must exhaust its immediate retry attempts before giving up: pid \
+         {pid}"
+    );
+    reap_retained_for_test(pid);
+}
+
+/// Removes one retained child from the production registry and reaps it so a
+/// bounded-fallback regression leaves no zombie behind.
+fn reap_retained_for_test(pid: u32) {
+    let mut retained = super::UNREAPED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        !retained.is_retrying,
+        "an exhausted bounded fallback must leave the retry state idle for a later retention: pid \
+         {pid}"
+    );
+    let index = retained
+        .children
+        .iter()
+        .position(|entry| entry.id() == pid)
+        .expect("the bounded fallback must keep the still-running child retained");
+    let mut child = retained.children.remove(index);
+    drop(retained);
+    drop(child.kill());
+    drop(child.wait());
+    assert!(
+        wait_until_reaped(pid),
+        "the test must reap the retained child: pid {pid}"
+    );
+}
+
 /// A stepping clock proves the fallback recomputes its remaining grace at the
 /// wait boundary, so a deadline passing after the first read is honoured.
 #[test]
@@ -272,5 +368,5 @@ fn a_failed_deferred_wait_retains_the_child() {
     let failure = super::terminate(take_child(&slot), teardown)
         .expect_err("an expired reap grace must be reported as teardown failure");
     drop(failure);
-    assert_retained_and_reap(pid);
+    assert_retained_and_reap(pid, RetainWait::UntilReaped);
 }

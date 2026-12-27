@@ -20,11 +20,14 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 use tempfile::TempDir;
 
-use super::{super::trace::Clock, REAP_GRACE, ReapHooks};
+use super::{super::trace::Clock, REAP_GRACE, ReapHooks, RetainWait};
 
 /// Children handed to the test retention seam, keyed by process id so tests
 /// running in parallel in one test process stay isolated.
 pub(super) static RETAINED: Mutex<Vec<(u32, Child)>> = Mutex::new(Vec::new());
+
+/// Retention wait policies recorded by the test retention seam.
+pub(super) static RETAINED_WAITS: Mutex<Vec<(u32, RetainWait)>> = Mutex::new(Vec::new());
 
 /// Bounded wait grants made by the refused-spawn seam, keyed by process id.
 pub(super) static FALLBACK_GRANTS: Mutex<Vec<(u32, Duration)>> = Mutex::new(Vec::new());
@@ -41,17 +44,17 @@ pub(super) fn proc_entry_exists(pid: u32) -> bool {
     Dir::open_ambient_dir(format!("/proc/{pid}"), ambient_authority()).is_ok()
 }
 
-/// Retains the spawned child in a slot until the scenario takes it, so an
+/// Retains a spawned child in a slot until the scenario takes it, so an
 /// assertion failure still has the teardown failure or slot to clean up.
 #[expect(
     clippy::zombie_processes,
     reason = "the child is handed to terminate and then the deferred reaper; the slot is only a \
               fallback for a panicking assertion"
 )]
-pub(super) fn spawn_child_with(root: &TempDir, sleep: &str) -> (Arc<Mutex<Option<Child>>>, u32) {
+fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (Arc<Mutex<Option<Child>>>, u32) {
     let pid_file = root.path().join("child.pid");
     let script = format!(
-        "printf '%s' \"$$\" > '{}'; exec sleep {sleep}",
+        "printf '%s' \"$$\" > '{}'; {after_publish}",
         pid_file.to_string_lossy().replace('\'', "'\\''")
     );
     let child = Command::new("/bin/sh")
@@ -83,12 +86,37 @@ pub(super) fn spawn_child_with(root: &TempDir, sleep: &str) -> (Arc<Mutex<Option
 
 /// Spawns a child that sleeps for thirty seconds, for teardown scenarios.
 pub(super) fn sleeping_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
-    spawn_child_with(root, "30")
+    spawn_after_publish(root, "exec sleep 30")
 }
 
 /// Spawns a child that exits after half a second, for retention retry tests.
 pub(super) fn exiting_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
-    spawn_child_with(root, "0.5")
+    spawn_after_publish(root, "exec sleep 0.5")
+}
+
+/// Spawns a child that waits for the named file in `root` before exiting, so a
+/// regression can hold the child alive until its retention attempt is running.
+///
+/// The wait is bounded so a panicking assertion cannot strand the child for the
+/// lifetime of the test process.
+pub(super) fn gated_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
+    let gate_path = root.path().join("gate");
+    let gate = gate_path.to_string_lossy().replace('\'', "'\\''");
+    spawn_after_publish(
+        root,
+        &format!(
+            "ticks=0; while [ ! -f '{gate}' ] && [ \"$ticks\" -lt 250 ]; do sleep 0.02; \
+             ticks=$((ticks + 1)); done; exec sleep 1"
+        ),
+    )
+}
+
+/// Opens the gate for a child spawned by [`gated_child`] in `root`.
+pub(super) fn open_gate(root: &TempDir) {
+    Dir::open_ambient_dir(root.path(), ambient_authority())
+        .expect("the scratch root should open")
+        .write("gate", b"go")
+        .expect("the child gate should be created");
 }
 
 /// Takes the child out of its guard slot for a teardown call.
@@ -223,12 +251,25 @@ pub(super) fn failing_deferred_wait(_child: &mut Child) -> Result<(), String> {
 }
 
 /// Records a retained handle so the test can assert and clean it up.
-pub(super) fn recording_retain(child: Child) {
+pub(super) fn recording_retain(child: Child, wait: RetainWait) {
     let pid = child.id();
+    RETAINED_WAITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((pid, wait));
     RETAINED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push((pid, child));
+}
+
+/// Takes the retention wait policy recorded for one process id, if any.
+pub(super) fn take_retained_wait(pid: u32) -> Option<RetainWait> {
+    let mut waits = RETAINED_WAITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let index = waits.iter().position(|(entry, _)| *entry == pid)?;
+    Some(waits.remove(index).1)
 }
 
 /// Takes the retained handle for one process id, if the seam received it.
@@ -238,9 +279,9 @@ pub(super) fn take_retained(pid: u32) -> Option<Child> {
     Some(retained.remove(index).1)
 }
 
-/// Asserts the retention seam received the direct child, then waits on the
-/// retained handle so the test leaves no zombie behind.
-pub(super) fn assert_retained_and_reap(pid: u32) {
+/// Asserts the retention seam received the direct child with the expected wait,
+/// then waits on the retained handle so the test leaves no zombie behind.
+pub(super) fn assert_retained_and_reap(pid: u32, expected_wait: RetainWait) {
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut retained = loop {
         if let Some(child) = take_retained(pid) {
@@ -252,6 +293,11 @@ pub(super) fn assert_retained_and_reap(pid: u32) {
         );
         thread::sleep(Duration::from_millis(20));
     };
+    assert_eq!(
+        take_retained_wait(pid),
+        Some(expected_wait),
+        "the retention seam must receive the expected poll wait: pid {pid}"
+    );
     drop(retained.kill());
     drop(retained.wait());
     assert!(
@@ -290,7 +336,7 @@ pub(super) fn wait_until_reaped(pid: u32) -> bool {
 
 /// Reports whether `/proc/<pid>` shows a zombie, so the child has exited but
 /// its handle has not yet been waited on.
-fn proc_is_zombie(pid: u32) -> bool {
+pub(super) fn proc_is_zombie(pid: u32) -> bool {
     let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
         return false;
     };

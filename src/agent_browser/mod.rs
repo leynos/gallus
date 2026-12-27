@@ -25,6 +25,7 @@ mod process_deadline;
 mod process_launch;
 mod process_outcome;
 mod process_reap;
+mod process_retention;
 mod process_streams;
 mod process_wait;
 mod protocol;
