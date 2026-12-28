@@ -33,16 +33,24 @@ use crate::case::{BatchOutcome, CaseResult, CaseStatus};
 const CALLER_TOLERANCE: Duration = Duration::from_secs(2);
 
 /// Reports whether the scratch root still holds a case lease directory.
-fn has_case_directory(root: &Path) -> bool {
-    let Ok(directory) = Dir::open_ambient_dir(root, ambient_authority()) else {
-        return false;
-    };
-    let Ok(entries) = directory.entries() else {
-        return false;
-    };
-    entries
-        .filter_map(Result::ok)
-        .any(|entry| entry.file_name().to_string_lossy().starts_with("case-"))
+fn has_case_directory(root: &Path) -> std::io::Result<bool> {
+    let directory = Dir::open_ambient_dir(root, ambient_authority())?;
+    for entry in directory.entries()? {
+        if entry?.file_name().to_string_lossy().starts_with("case-") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[test]
+fn an_unreadable_scratch_root_is_not_reported_as_empty() {
+    let root = tempfile::tempdir().expect("the fixture root must exist");
+    let missing = root.path().join("missing");
+    assert!(
+        has_case_directory(&missing).is_err(),
+        "a missing scratch root must produce an inspection error"
+    );
 }
 
 /// Releases the delayed removal gate when the test unwinds.
@@ -176,14 +184,14 @@ fn the_default_budget_bounds_a_delayed_removal() {
     let pending = await_gated_result(&adapter, &reached_rx, &mut release);
     assert_pending_outcome(&pending, started.elapsed(), config.case_budget);
     assert!(
-        has_case_directory(root.path()),
+        has_case_directory(root.path()).expect("the scratch root must be inspectable"),
         "the case directory must remain while removal is gated"
     );
     assert_busy_before_release(&adapter);
     release.send();
     adapter.drain();
     assert!(
-        !has_case_directory(root.path()),
+        !has_case_directory(root.path()).expect("the scratch root must be inspectable"),
         "the released removal must remove the case directory"
     );
     let follow_up = measure(&adapter);

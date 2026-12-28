@@ -130,7 +130,7 @@ fn wait_for_runs_with(
             emit_telemetry(&mut panic_payload, policy, || {
                 tracing::warn!(
                     operation,
-                    cleanup = %detail,
+                    category = "unverified_cleanup",
                     "browser case cleanup was not verified"
                 );
             });

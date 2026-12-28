@@ -14,21 +14,18 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
 use tempfile::TempDir;
 
-use super::live::{is_alive, recorded, settles_within};
 use crate::{
     agent_browser::{
         process::{Deadline, ProcessOutput, ProcessRunner, ProcessSpec, SystemRunner},
-        termination,
         trace::Clock,
     },
     case::MeasurementFailure,
@@ -158,13 +155,26 @@ fn an_expiry_after_deadline_resolution_starts_no_child() {
     );
 }
 
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
+
+#[cfg(target_os = "linux")]
+use cap_std::{ambient_authority, fs::Dir};
+
+#[cfg(target_os = "linux")]
+use super::live::{is_alive, recorded, settles_within};
+#[cfg(target_os = "linux")]
+use crate::agent_browser::termination;
+
 /// Reports whether `/proc/<pid>` exists, so a zombie differs from a reaped
 /// child.
+#[cfg(target_os = "linux")]
 fn proc_entry_exists(pid: u32) -> bool {
     Dir::open_ambient_dir(format!("/proc/{pid}"), ambient_authority()).is_ok()
 }
 
 /// A clock that gates its first read after a child has started.
+#[cfg(target_os = "linux")]
 struct PostSpawnGateClock {
     base: Instant,
     offset_nanos: AtomicU64,
@@ -174,14 +184,12 @@ struct PostSpawnGateClock {
     gated: AtomicBool,
 }
 
+#[cfg(target_os = "linux")]
 impl PostSpawnGateClock {
     fn advance(&self, duration: Duration) {
         let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
         self.offset_nanos.fetch_add(nanos, Ordering::SeqCst);
     }
-}
-
-impl PostSpawnGateClock {
     fn should_gate(&self) -> bool {
         !self.gated.load(Ordering::SeqCst)
             && self.marker.exists()
@@ -200,6 +208,7 @@ impl PostSpawnGateClock {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Clock for PostSpawnGateClock {
     fn now(&self) -> Instant {
         if self.should_gate() {
@@ -214,6 +223,7 @@ impl Clock for PostSpawnGateClock {
 }
 
 /// The shared pieces of the post-spawn delay scenario.
+#[cfg(target_os = "linux")]
 struct PostSpawnHarness {
     root: TempDir,
     pid_file: PathBuf,
@@ -223,6 +233,7 @@ struct PostSpawnHarness {
 }
 
 /// Builds a shell command that records its pid and then sleeps.
+#[cfg(target_os = "linux")]
 fn pid_recording_script(pid_file: &Path) -> String {
     format!(
         "printf '%s' \"$$\" > '{}'; exec sleep 10",
@@ -231,6 +242,7 @@ fn pid_recording_script(pid_file: &Path) -> String {
 }
 
 /// Creates the post-spawn harness with a gated clock and a sleeping child.
+#[cfg(target_os = "linux")]
 fn post_spawn_harness() -> PostSpawnHarness {
     let root = TempDir::new().expect("the post-spawn root should exist");
     let handoff = root.path().join("handoff");
@@ -258,6 +270,7 @@ fn post_spawn_harness() -> PostSpawnHarness {
 
 /// Starts the thread that advances the clock after the child has started and
 /// returns the child PID and release time.
+#[cfg(target_os = "linux")]
 fn spawn_post_spawn_releaser(
     root: PathBuf,
     clock: Arc<PostSpawnGateClock>,
@@ -293,6 +306,7 @@ fn spawn_post_spawn_releaser(
 }
 
 /// Asserts the delayed child wait timed out promptly and left no child behind.
+#[cfg(target_os = "linux")]
 fn assert_delayed_child_timed_out(
     outcome: Result<ProcessOutput, crate::agent_browser::process::ProcessFailure>,
     pid: u32,
@@ -343,6 +357,7 @@ fn assert_delayed_child_timed_out(
 /// A post-spawn delay must not give the child wait a fresh budget: the runner
 /// times out promptly at the original deadline and terminates and reaps the
 /// child.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_post_spawn_delay_does_not_grant_the_child_wait_a_fresh_deadline() {
     let harness = post_spawn_harness();

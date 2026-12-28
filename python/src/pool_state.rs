@@ -104,6 +104,10 @@ impl<R: TrackedRun> PoolState<R> {
         std::mem::take(&mut self.runs)
     }
 
+    /// Clones the outstanding run handles without changing pool state.
+    #[cfg(test)]
+    pub(crate) fn retained_runs(&self) -> Vec<R> { self.runs.clone() }
+
     /// Retains the first unverified cleanup detail across pruning and repeated
     /// close calls.
     pub(crate) fn record_unverified_cleanup(&mut self, detail: String) {

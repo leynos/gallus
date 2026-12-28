@@ -8,8 +8,8 @@
 //! refused-start fallback capped by the remaining deadline and recomputed at
 //! the wait boundary. A retained child that exits later is reaped by the
 //! retention worker, which retries an immediate refused start; when every
-//! worker start is refused the current detachment keeps polling until the live
-//! child exits, so it is reaped without another retention.
+//! worker start is refused the process-wide reaping owner keeps polling until
+//! the live child exits, so it is reaped without another retention.
 
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -127,7 +127,11 @@ fn refused_start_grants(
 /// instead of falling back to an unbounded synchronous wait.
 #[test]
 fn a_refused_reaper_start_waits_one_bounded_grace_and_retains_the_child() {
-    let clock = SystemClock;
+    struct FixedClock(std::time::Instant);
+    impl Clock for FixedClock {
+        fn now(&self) -> std::time::Instant { self.0 }
+    }
+    let clock = FixedClock(std::time::Instant::now());
     let (_, grants) =
         refused_start_grants(&clock, clock.now() + Duration::from_secs(5), refused_spawn);
     assert_eq!(
@@ -207,8 +211,8 @@ fn a_refused_retry_worker_start_recovers_within_the_same_retention() {
 }
 
 /// Exhausting the bounded retry-worker attempts must warn without panicking,
-/// reap an already-exited retained child synchronously, and leave the next
-/// retention free to start a worker again.
+/// hand an already-exited retained child to the reaping owner, and leave the
+/// next retention free to start a worker again.
 #[test]
 fn exhausted_retry_worker_starts_leave_the_next_retention_to_retry() {
     let _guard = retention_guard();
@@ -241,6 +245,7 @@ fn exhausted_retry_worker_starts_leave_the_next_retention_to_retry() {
 
 /// Exhausting retry-worker starts while the child is alive must reap it after
 /// exit without another retention event, even though no retry thread started.
+/// The reaping owner holds the live child until its gate opens.
 #[test]
 fn exhausted_retry_worker_starts_reap_a_live_child_after_exit() {
     let _guard = retention_guard();
@@ -279,55 +284,6 @@ fn exhausted_retry_worker_starts_reap_a_live_child_after_exit() {
     retained_handle
         .join()
         .expect("the retention caller thread must finish after the child is reaped");
-}
-
-/// A synchronous retention fallback must poll only for its granted grace even
-/// when the child outlives the teardown deadline.
-#[test]
-fn bounded_retention_polls_only_its_grace() {
-    let _guard = retention_guard();
-    wait_for_retention_idle();
-    let root = TempDir::new().expect("the scratch root should exist");
-    let (slot, pid) = sleeping_child(&root);
-    let before = RETRY_START_ATTEMPTS.load(Ordering::SeqCst);
-    let started = std::time::Instant::now();
-    super::retain_unreaped_bounded(take_child(&slot), refused_retry_start, Duration::ZERO);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "a zero-grace fallback must not wait for the live child: pid {pid}"
-    );
-    assert!(
-        RETRY_START_ATTEMPTS.load(Ordering::SeqCst) >= before + 3,
-        "the bounded fallback must exhaust its immediate retry attempts before giving up: pid \
-         {pid}"
-    );
-    reap_retained_for_test(pid);
-}
-
-/// Removes one retained child from the production registry and reaps it so a
-/// bounded-fallback regression leaves no zombie behind.
-fn reap_retained_for_test(pid: u32) {
-    let mut retained = super::UNREAPED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(
-        !retained.is_retrying,
-        "an exhausted bounded fallback must leave the retry state idle for a later retention: pid \
-         {pid}"
-    );
-    let index = retained
-        .children
-        .iter()
-        .position(|entry| entry.id() == pid)
-        .expect("the bounded fallback must keep the still-running child retained");
-    let mut child = retained.children.remove(index);
-    drop(retained);
-    drop(child.kill());
-    drop(child.wait());
-    assert!(
-        wait_until_reaped(pid),
-        "the test must reap the retained child: pid {pid}"
-    );
 }
 
 /// A stepping clock proves the fallback recomputes its remaining grace at the

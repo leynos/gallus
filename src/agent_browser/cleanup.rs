@@ -5,7 +5,10 @@
 //! every step running even when an earlier one fails, and reports the first
 //! failure.
 
-use std::time::{Duration, Instant};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    time::{Duration, Instant},
+};
 
 use super::{
     AgentBrowserAdapter,
@@ -261,12 +264,15 @@ impl AgentBrowserAdapter {
         let _cleanup_span = span.enter();
         let report = self.compose_cleanup(inputs);
         let elapsed = self.support.clock.now().saturating_duration_since(started);
-        emit_cleanup(
-            self.id,
-            inputs.lease.generation,
-            report.failure.as_ref(),
-            elapsed,
-        );
+        // A telemetry callback cannot undo the already completed survivor scan.
+        drop(catch_unwind(AssertUnwindSafe(|| {
+            emit_cleanup(
+                self.id,
+                inputs.lease.generation,
+                report.failure.as_ref(),
+                elapsed,
+            );
+        })));
         report
     }
 

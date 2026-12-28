@@ -322,13 +322,9 @@ pub(super) fn run_guarded(
     })
 }
 
-/// Extracts a readable message from a panic payload for diagnostics.
-pub(super) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|message| (*message).to_owned())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".to_owned())
+/// Keeps arbitrary panic payloads out of caller-visible diagnostics.
+pub(super) fn panic_message(_payload: &(dyn std::any::Any + Send)) -> &'static str {
+    "internal panic"
 }
 
 /// Runs verified cleanup, converting a panic into an unverified cleanup

@@ -25,12 +25,14 @@ from interrupt_support import (
     close_gate_path,
     close_started_path,
     hanging_server,
+    process_session,
     readiness_wrapper,
     surviving_processes,
     wait_for_path,
     wrapper_log,
 )
 from process_handles import kill_process, open_marker_process, process_exited
+from readiness_run import SESSION_PATTERN
 
 CLOSE_CHILD = """\
 import os
@@ -175,7 +177,9 @@ class _LifecycleRun:
 
 def _hold_close_gate(run: _LifecycleRun) -> float | None:
     """Holds the gated close until the child reaches its close/drop call."""
-    assert run.gate is not None and run.process is not None
+    assert run.gate is not None and run.process is not None, (
+        "the close-gated run must hold both a gate file and a running child process"
+    )
     close_marker = close_started_path(run.tmp_path)
     assert wait_for_path(close_marker, 90), (
         "the gated close must run before the test releases it"
@@ -207,23 +211,30 @@ def _interrupt(
     run = _LifecycleRun(tmp_path, child_source, hold_close)
     run.start()
     process = run.process
-    assert process is not None
+    assert process is not None, "the lifecycle child process must have started"
     signalled_at = time.monotonic()
     released_at: float | None = None
     try:
         assert wait_for_path(run.marker, 90), (
             "the readiness wait must be positively recorded as in flight before SIGINT"
         )
-        _, wrapper_handle = open_marker_process(run.marker)
+        wrapper_pid, wrapper_handle = open_marker_process(run.marker)
         _, survivor_handle = open_marker_process(run.survivor_file)
         run.handles.extend([survivor_handle, wrapper_handle])
+        observed_session = process_session(str(wrapper_pid))
+        assert re.fullmatch(SESSION_PATTERN, observed_session), (
+            f"the readiness process must expose its real session: {observed_session!r}"
+        )
         signalled_at = time.monotonic()
         process.send_signal(signal.SIGINT)
         if run.gate is not None:
             released_at = _hold_close_gate(run)
         stdout, stderr = process.communicate(timeout=90)
         session = _line(stdout, "SESSION=") or ""
-        survivors = surviving_processes(session) if session else ""
+        assert session == observed_session, (
+            f"the partial report session {session!r} must match {observed_session!r}"
+        )
+        survivors = surviving_processes(observed_session)
         log_text = wrapper_log(tmp_path).read_text(encoding="utf-8")
     finally:
         _cleanup_lifecycle(run)

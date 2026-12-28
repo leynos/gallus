@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import pytest
 from interrupt_support import CHILD, wait_for_path
 from process_handles import (
     kill_process,
@@ -46,6 +48,8 @@ pair[1].recv(1)
 
 def test_sigint_interrupts_the_real_forwarded_readiness_wait(tmp_path: Path) -> None:
     """SIGINT stops the real CLI readiness wait promptly with a partial report."""
+    if shutil.which("strace") is None:
+        pytest.skip("strace is not installed")
     outcome = run_ready_child(
         tmp_path,
         CHILD,

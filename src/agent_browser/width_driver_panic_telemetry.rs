@@ -20,6 +20,7 @@ use metrics::{
     CounterFn,
     Gauge,
     Histogram,
+    HistogramFn,
     Key,
     KeyName,
     Metadata,
@@ -52,6 +53,7 @@ use crate::{
 /// The quarantine counter whose increment simulates a panicking telemetry
 /// callback after cleanup fails verification.
 const QUARANTINE_COUNTER: &str = "gallus.browser.quarantine";
+const CLEANUP_HISTOGRAM: &str = "gallus.browser.cleanup.duration_ms";
 
 /// A recorder that panics once when the selected counter is incremented.
 struct PanicOnceRecorder {
@@ -77,9 +79,19 @@ impl Recorder for PanicOnceRecorder {
 
     fn register_gauge(&self, _key: &Key, _metadata: &Metadata<'_>) -> Gauge { Gauge::noop() }
 
-    fn register_histogram(&self, _key: &Key, _metadata: &Metadata<'_>) -> Histogram {
-        Histogram::noop()
+    fn register_histogram(&self, key: &Key, _metadata: &Metadata<'_>) -> Histogram {
+        if key.name() == self.target {
+            Histogram::from_arc(Arc::new(PanicOnceHistogram(Arc::clone(&self.panicked))))
+        } else {
+            Histogram::noop()
+        }
     }
+}
+
+struct PanicOnceHistogram(Arc<AtomicBool>);
+
+impl HistogramFn for PanicOnceHistogram {
+    fn record(&self, _value: f64) { panic_once(&self.0, "injected cleanup histogram panic"); }
 }
 
 /// Panics on the first call and becomes inert after, for one-shot injections.
@@ -271,8 +283,9 @@ fn assert_pre_lease_panic_state(
         outcome
             .failure
             .as_ref()
-            .is_some_and(|failure| failure.to_string().contains("lease rollback panic")),
-        "the rollback panic must surface as the transport failure: {outcome:?}"
+            .is_some_and(|failure| failure.to_string().contains("internal panic")
+                && !failure.to_string().contains("lease rollback panic")),
+        "the transport failure must categorize the panic without exposing its payload: {outcome:?}"
     );
 }
 
@@ -326,3 +339,48 @@ fn a_telemetry_panic_after_unverified_cleanup_preserves_ownership() {
 #[ignore = "isolated child scenario for \
             a_telemetry_panic_after_unverified_cleanup_preserves_ownership"]
 fn one_shot_telemetry_panic_isolated_child() { one_shot_telemetry_panic_scenario(); }
+
+/// A completed clean scan remains verified even if its completion metric panics.
+#[test]
+fn a_cleanup_histogram_panic_preserves_verified_admission() {
+    run_isolated_children(&[
+        "agent_browser::width_driver::panic_telemetry::cleanup_histogram_panic_isolated_child",
+    ]);
+}
+
+#[test]
+#[ignore = "isolated child for cleanup histogram panic"]
+fn cleanup_histogram_panic_isolated_child() {
+    let panicked = Arc::new(AtomicBool::new(false));
+    metrics::set_global_recorder(PanicOnceRecorder {
+        panicked: Arc::clone(&panicked),
+        target: CLEANUP_HISTOGRAM,
+    })
+    .expect("the child must install its isolated recorder");
+    let root = TempDir::new().expect("the scratch root should exist");
+    let admission = Arc::new(SharedAdmission::default());
+    let adapter = panic_adapter(
+        Arc::clone(&admission) as Arc<dyn Admission>,
+        Arc::new(FakeProcessTable::new(Vec::new())),
+        Arc::new(SystemDirectoryOps),
+        short_config(&root),
+    );
+    let run = CaseRun::start(adapter, owned_request(), CancellationToken::new());
+    let outcome = run.wait_completed();
+    assert!(
+        panicked.load(Ordering::SeqCst),
+        "the cleanup metric must panic once"
+    );
+    assert!(
+        !run.has_unverified_cleanup(),
+        "the clean scan must stay verified: {outcome:?}"
+    );
+    assert!(
+        outcome.cleanup.is_none(),
+        "the completed cleanup report must survive telemetry: {outcome:?}"
+    );
+    assert!(
+        admission.try_acquire().is_some(),
+        "verified cleanup must release admission"
+    );
+}

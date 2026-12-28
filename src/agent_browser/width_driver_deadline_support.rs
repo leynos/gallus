@@ -1,4 +1,5 @@
-//! Deterministic clock and admission gates for launch-deadline tests.
+//! Deterministic clock, admission gate and marker-CLI helpers for
+//! launch-deadline tests.
 //!
 //! A manual clock lets a test advance time across a gated dispatch or lease
 //! acquisition without wall-clock sleeps. The lease gate clock recognises a
@@ -6,7 +7,7 @@
 //! after lease acquisition until the test releases it past the budget.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         Mutex,
@@ -16,7 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, Permissions, PermissionsExt as _},
+};
+use tempfile::TempDir;
 
 use crate::agent_browser::{
     admission::{Admission, AdmissionGuard, SharedAdmission},
@@ -154,4 +159,16 @@ impl Clock for LeaseGateClock {
         }
         self.expired_now()
     }
+}
+
+/// Writes a marker CLI that proves whether a stage child ever launched.
+pub(super) fn write_marker_cli(fixture: &TempDir, marker: &Path) -> std::io::Result<PathBuf> {
+    let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority())?;
+    let escaped = marker.to_string_lossy().replace('\'', "'\\''");
+    directory.write(
+        "marker-cli",
+        format!("#!/bin/sh\nprintf spawned > '{escaped}'\n"),
+    )?;
+    directory.set_permissions("marker-cli", Permissions::from_mode(0o755))?;
+    Ok(fixture.path().join("marker-cli"))
 }

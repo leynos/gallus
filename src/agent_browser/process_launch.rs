@@ -18,6 +18,7 @@ use super::{
         is_cancelled,
         spawn_failure,
     },
+    process_retention::ensure_reaping_owner,
     trace::Clock,
 };
 
@@ -41,11 +42,25 @@ pub(super) struct Launch {
 /// boundary is that no child is started once the runner has observed the
 /// expiry.
 pub(super) fn launch(spec: &ProcessSpec, clock: &dyn Clock) -> Result<Launch, ProcessFailure> {
+    launch_with_owner(spec, clock, ensure_reaping_owner)
+}
+
+/// Rejects a launch if an independent reaping owner cannot be established.
+fn launch_with_owner(
+    spec: &ProcessSpec,
+    clock: &dyn Clock,
+    ensure_owner: impl FnOnce() -> std::io::Result<()>,
+) -> Result<Launch, ProcessFailure> {
     let started = clock.now();
     let (deadline, budget) = spec.deadline.resolve(started);
     if budget.is_zero() || is_cancelled(spec) {
         return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
     }
+    ensure_owner().map_err(|error| {
+        ProcessFailure::before_launch(crate::case::MeasurementFailure::Transport(format!(
+            "cannot start the child reaping owner: {error}"
+        )))
+    })?;
     let mut command = build_command(spec);
     if is_cancelled(spec) || clock.now() >= deadline {
         return Err(ProcessFailure::before_launch(expired_launch_failure(spec)));
@@ -60,3 +75,7 @@ pub(super) fn launch(spec: &ProcessSpec, clock: &dyn Clock) -> Result<Launch, Pr
         child,
     })
 }
+
+#[cfg(test)]
+#[path = "process_launch_tests.rs"]
+mod tests;

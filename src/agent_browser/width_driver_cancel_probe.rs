@@ -201,8 +201,9 @@ fn a_supervisor_panic_publishes_a_transport_failure() {
         result
             .reason()
             .detail()
-            .is_some_and(|detail| detail.contains("execution panicked")),
-        "the panic failure must be explicit: {result:?}"
+            .is_some_and(|detail| detail.contains("execution panicked")
+                && !detail.contains("the injected runner panicked")),
+        "the panic failure must be categorized without exposing the payload: {result:?}"
     );
     assert!(
         run.is_finished(),
@@ -252,8 +253,9 @@ fn a_cleanup_panic_quarantines_the_slot_and_is_reported_as_cleanup() {
         first
             .reason()
             .detail()
-            .is_some_and(|detail| detail.contains("directory removal panicked")),
-        "the cleanup panic message must be retained: {first:?}"
+            .is_some_and(|detail| detail.contains("cleanup panicked")
+                && !detail.contains("directory removal panicked")),
+        "the cleanup panic must be categorized without exposing its payload: {first:?}"
     );
     let second = measure_on(&adapter);
     assert_eq!(
@@ -265,7 +267,8 @@ fn a_cleanup_panic_quarantines_the_slot_and_is_reported_as_cleanup() {
         second
             .reason()
             .detail()
-            .is_some_and(|detail| detail.contains("directory removal panicked")),
+            .is_some_and(|detail| detail.contains("cleanup panicked")
+                && !detail.contains("directory removal panicked")),
         "the quarantine reason must name the cleanup panic, not a poisoned lock: {second:?}"
     );
 }

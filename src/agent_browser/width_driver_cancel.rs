@@ -368,7 +368,7 @@ fn the_partial_report_keeps_request_metadata_and_session() {
             batch: BatchOutcome::Unobserved,
         }),
         cleanup: None,
-        evidence: Some(shared),
+        evidence: Some(shared.clone()),
     };
     let result = outcome_case(&request, &outcome);
     assert_eq!(
@@ -391,8 +391,9 @@ fn the_partial_report_keeps_request_metadata_and_session() {
         scenario.fixture_id(),
         "the partial report must keep the scenario identity"
     );
-    assert!(
-        result.evidence().is_some(),
-        "the partial report must keep the session evidence"
+    assert_eq!(
+        result.evidence(),
+        Some(&shared),
+        "the partial report must retain the complete session evidence"
     );
 }

@@ -208,11 +208,10 @@ impl Drop for BrowserViewPool {
         if attached.is_none() {
             waited = wait_for_dropped_runs(&runs, "drop", clock.as_ref());
         }
-        if let Some(detail) = waited.or(recorded_unverified) {
+        if waited.or(recorded_unverified).is_some() {
             tracing::warn!(
                 operation = "drop",
-                category = "cleanup",
-                cleanup = %detail,
+                category = "unverified_cleanup",
                 "dropping browser pool with unverified cleanup; retaining the scratch root"
             );
         }
@@ -309,6 +308,10 @@ mod close_panic_tests;
 #[cfg(test)]
 #[path = "pool_drop_panic_tests.rs"]
 mod drop_panic_tests;
+
+#[cfg(test)]
+#[path = "pool_expiry_support.rs"]
+mod expiry_support;
 
 #[cfg(test)]
 #[path = "pool_expiry_tests.rs"]

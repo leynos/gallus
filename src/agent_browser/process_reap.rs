@@ -8,9 +8,9 @@
 //! confirm the reap, the handle is retained instead of falling back to an
 //! unbounded synchronous wait or reporting a reap that did not happen. A
 //! refused reaper start is capped by the remaining teardown deadline, and
-//! `process_retention.rs` polls retained children, keeping a detached poller
-//! until they are reaped and bounding any synchronous fallback to the teardown
-//! grace.
+//! `process_retention.rs` polls retained children through a retry worker or a
+//! persistent process-wide reaping owner until they are reaped, bounding any
+//! synchronous fallback to the teardown grace.
 
 use std::{
     fmt,
@@ -27,8 +27,10 @@ pub(super) use super::process_retention::retain_unreaped_child;
 #[cfg(test)]
 pub(super) use super::process_retention::{
     UNREAPED,
-    retain_unreaped_bounded,
+    retain_unreaped_seams,
     retain_unreaped_with,
+    retain_unreaped_without_owner,
+    spawn_reaping_owner,
     spawn_retry_worker,
 };
 use super::trace::Clock;
@@ -259,6 +261,12 @@ fn defer_reap(child: Child, teardown: Teardown<'_>) {
     }
 }
 
+/// Exercises the deferred-reap fallback with injected teardown hooks.
+#[cfg(test)]
+pub(super) fn defer_reap_for_test(child: Child, teardown: Teardown<'_>) {
+    defer_reap(child, teardown);
+}
+
 /// Kills a retained child and waits for it to be reaped.
 ///
 /// A failed deferred wait keeps ownership in the retention seam rather than
@@ -329,8 +337,16 @@ pub(super) fn warn_unconfirmed_reap(outcome: &'static str) {
 }
 
 #[cfg(test)]
+#[path = "process_reap_proc_support.rs"]
+mod proc_support;
+
+#[cfg(test)]
 #[path = "process_reap_test_support.rs"]
 mod support;
+
+#[cfg(test)]
+#[path = "process_reap_owner_tests.rs"]
+mod owner_tests;
 
 #[cfg(test)]
 #[path = "process_reap_tests.rs"]

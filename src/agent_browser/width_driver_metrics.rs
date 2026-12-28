@@ -261,6 +261,11 @@ pub(super) fn run_isolated_children(test_paths: &[&str]) {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "isolated scenario {test_path} must execute exactly one test: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
     }
 }
 

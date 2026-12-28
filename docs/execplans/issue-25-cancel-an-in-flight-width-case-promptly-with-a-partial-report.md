@@ -247,6 +247,23 @@ requested review changes, the code ceiling is revised to 16,000 net code lines,
 while the file, configuration and documentation ceilings remain 115, 200 and
 800.
 
+The twenty-eighth repair round (a persistent process-wide reaping owner for
+retained children when retry-worker starts are refused, with the synchronous
+fallback bounded only when no poller starts; child-kill guards for spawned and
+retained test children; a required `phase="probe"` check for stage-boundary
+cancellation; a combined expired-deadline-and-cancelled launch rejection case;
+a close-gated pool expiry regression that keeps the run registered until
+`pool.close()` completes; and test diagnostics or an `strace` skip in the
+Python suites) brings the verified working-tree comparison to 115 non-ExecPlan
+files, 16,480 net code lines, 178 net configuration lines and 802 net
+documentation lines (ExecPlan excluded; untracked new files included). The code
+count exceeds the 16,000-line ceiling by 480 lines and the documentation count
+exceeds the 800-line ceiling by 2 lines; under the same owner instruction and
+direction to action all requested review changes, the file, code and
+documentation ceilings are revised to 120 files, 17,000 net code lines and 850
+net documentation lines, while configuration remains within its 200-line
+ceiling.
+
 ### Dependency escalation (recorded 2026-12-23)
 
 The dependency escalation trigger fired when `proptest` `1.12.0` was added to
@@ -989,6 +1006,69 @@ development-only addition.
   width-browser lanes were resumed after background execution time limits and
   completed with exit 0. `cs delta d2a82db` reports no introduced findings and
   `cs check` reports 10.00 for the changed reaper files.
+- [ ] (2026-12-27 08:40Z) Twenty-eighth repair round addressing CodeRabbit
+  review `6519768427` at `3ddd589`. Implemented: persistent process-wide
+  reaping owner (`process_retention.rs`, `process_reap_owner_tests.rs`) that
+  waits on a condvar and polls until the list empties, with synchronous
+  fallback only when no poller can start; `ChildKillGuard` in
+  `process_reap_proc_support.rs` used around spawned and retained children;
+  required `phase="probe"` expectation with negative tests in
+  `width_driver_event_expectations.rs`; combined `DeadlineAndCancelled`
+  rejection case with `write_marker_cli` moved to
+  `width_driver_deadline_support.rs`; close-gated pool expiry regression in
+  `python/src/pool_expiry_tests.rs` and `pool_expiry_support.rs` using
+  `retained_runs()` in `pool_state.rs`; assertion diagnostics in
+  `test_width_lifecycle.py` and an `strace` skip in
+  `test_width_real_readiness.py`; design, developer guide and ADR 0002 updated
+  for the persistent reaping owner. Focused reaper tests (12 passed) and
+  focused width-driver tests (133 passed, 18 ignored) passed.
+- [x] (2026-12-27) Continuation: `make fmt` and `make check-fmt` passed;
+  `make lint` failed on an obsolete zombie-process lint expectation and an
+  unnecessarily wrapped test kill seam. Both are corrected. Review of the
+  fallback found that starting the persistent owner only after worker refusal
+  could itself fail, leaving no poller. The runner now establishes the owner
+  before a child launch and rejects the launch when that fails; a regression
+  injects that failure and asserts that no child is launched. After correcting
+  a fixture wait diagnostic caught by Clippy, formatting, lint, test (388 tests
+  and seven doctests), UI, workflow contracts, Markdown, spelling and Mermaid
+  gates passed. `make width-adapter` passed eight tests, including the
+  cancellation and strict deadline cases; `make width-python` passed 29 tests;
+  `make width-browser` passed its real-page case; `make verify-width` verified
+  14 obligations; and Python crate tests passed 30 with five ignored. CLI and
+  hosted review remain pending.
+- [ ] (2026-12-27) The subsequent CLI review completed with 24 findings. The
+  missing launch-test file finding is false: the file is untracked and the
+  388-test gate compiled and ran it. Repairs in progress include panic-safe
+  drain accounting and notification, retention of a verified cleanup report
+  across a telemetry panic, bounded panic and cleanup diagnostics, guarded test
+  children, fixed-clock and directory-inspection regressions, high-pidfd
+  polling, and fixture-server cleanup on a refused launch. A focused drain run
+  passed five tests but overlapped later edits and is not candidate validation.
+  The owner cancelled the forms requesting higher numerical ceilings and a
+  direct `rustix` dependency without answering; neither is authorized. The
+  process-group identity finding and other undisposed review findings remain
+  open. No review finding is cleared until the repaired candidate is gated and
+  published.
+- [ ] (2026-12-28) The frozen partial repair passed five drain tests, 13 reaper
+  tests, three panic-telemetry tests, five cancellation tests and two deadline
+  tests. The full Python width suite passed 31 tests, including the two new
+  high-descriptor and failed-spawn regressions. A second focused pytest command
+  initially omitted the lane environment and failed before collection; after
+  supplying that environment, both selected tests passed. These focused results
+  do not replace the required full gates or the still-open CLI findings. The
+  comparison against the baseline is 116 files, 16,852 net code lines, 178
+  configuration lines and 808 documentation lines, within the existing
+  ceilings. The group-signal finding also requires an ownership-safe design;
+  Linux `waitid` with `WNOWAIT` can observe exit without reaping, but a direct
+  dependency to access that API was not approved.
+- [ ] (2026-12-28) The partial review-repair checkpoint passed formatting,
+  lint, 394 workspace tests and seven doctests, UI and workflow contracts,
+  Markdown, spelling and Mermaid checks, eight width-adapter tests, 31 Python
+  width tests, the real-browser isolation test, all 14 width proofs, 30 Python
+  crate tests (five ignored), Ruff and 54 script tests. The checkpoint remains
+  incomplete: the process-group identity issue, stream error propagation and
+  other review findings still need disposition, followed by renewed review and
+  hosted validation.
 
 ## Surprises & discoveries
 
@@ -1564,6 +1644,34 @@ development-only addition.
   the retry state idle for a later retention. The comparison is now 112 files,
   15,921 code lines, 178 configuration lines and 799 documentation lines; the
   code ceiling is revised to 16,000 under the same owner authorization.
+- D46. The CodeRabbit review at `3ddd589` raised eight findings. The
+  retention code now hands a refused-worker child to a persistent process-wide
+  reaping owner (`gallus-width-reap-owner`) that waits on a condvar when idle
+  and polls until the list empties, so a child that exits later is reaped
+  without another retention event. The runner establishes the owner before
+  launching any child and rejects a launch if it cannot start, so thread
+  exhaustion after launch cannot leave a retained child without a poller.
+  `process_reap_proc_support.rs` adds a `ChildKillGuard` used immediately after
+  spawn in `spawn_after_publish` and around retained children in
+  `assert_retained_and_reap`, so assertion failures cannot strand live children.
+  `width_driver_event_expectations.rs` requires `phase="probe"` for the
+  stage-boundary cancellation event and rejects missing or wrong phases with
+  negative tests. `width_driver_launch_deadline.rs` adds a combined expired
+  deadline and cancellation rejection case (`DeadlineAndCancelled`) asserting
+  no child launch and cleanup, with `write_marker_cli` moved to
+  `width_driver_deadline_support.rs` to stay under the module limit. The pool
+  expiry regression in `python/src/pool_expiry_tests.rs` (with fixtures in
+  `python/src/pool_expiry_support.rs`) now gates the stand-in close command
+  with files and uses 60 s/55 s budgets with a 30 s readiness bound so the
+  caller observes the budget expiry while the supervisor is still in cleanup;
+  it keeps the run registered, asserts `close()` is pending, cancels the
+  retained handles, releases the gate, and verifies `close()` returns cleanly
+  with no unverified cleanup. `tests/python/test_width_lifecycle.py` adds
+  assertion diagnostics and `tests/python/test_width_real_readiness.py` skips
+  when `strace` is absent. The comparison is now 116 files, 16,552 code lines,
+  178 configuration lines and 806 documentation lines; the file, code and
+  documentation ceilings are revised to 120 files, 17,000 net code lines and
+  850 net documentation lines under the same owner authorization.
 
 ## Outcomes & retrospective
 

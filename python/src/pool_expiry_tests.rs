@@ -4,215 +4,44 @@
 //! readiness while an injected clock advances past the whole-case budget. The
 //! caller must receive a pending-cleanup result with the leased session
 //! evidence, and the pending-expiry warning must be recorded at the Python
-//! boundary. The test runs in an isolated child process so its tracing
-//! subscriber cannot interfere with other tests.
+//! boundary. The stand-in's close is gated so the native supervisor cannot
+//! complete before the pending result is asserted; retained run handles are
+//! then cancelled without draining pool state, and `pool.close()` must wait
+//! for verified cleanup before returning. The test runs in an isolated child
+//! process so its tracing subscriber cannot interfere with other tests.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
-    thread::ThreadId,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, Permissions, PermissionsExt as _},
-};
-use gallus_core::{
-    case::{Dpr, Scenario as CoreScenario, Selector, Url, Viewport as CoreViewport},
-    contract::Contract,
-};
+use gallus_core::agent_browser::CaseRun;
 use pyo3::{Py, Python};
-use tempfile::TempDir;
-use tracing::{
-    Event,
-    Metadata,
-    Subscriber,
-    field::{Field, Visit},
-    span::{Attributes, Id, Record},
-    subscriber::with_default,
-};
+use tracing::subscriber::with_default;
 
 use super::{
     BrowserViewPool,
     Contract as PyContract,
     Scenario as PyScenario,
-    SuppliedPaths,
     Viewport as PyViewport,
+    expiry_support::{
+        ExpiryFixture,
+        ExpirySubscriber,
+        expiry_contract,
+        expiry_fixture,
+        expiry_pool,
+        expiry_scenario,
+        expiry_viewport,
+    },
     lock_state,
-    panic_support::run_isolated_child,
+    panic_support::{run_isolated_child, write_release_close},
 };
-use crate::{CaseResult, clock::Clock, scratch::SystemEnvironment};
-
-/// A stand-in CLI returning valid setup rows and blocking in readiness.
-const SCRIPT: &str = r#"#!/usr/bin/env python3
-import json, os, sys, time
-args = sys.argv[1:]
-if "close" in args:
-    sys.exit(0)
-commands = json.load(sys.stdin)
-if commands and commands[0] and commands[0][0] == "wait":
-    open("@MARKER@", "w").close()
-    time.sleep(30)
-    sys.exit(0)
-result = []
-for command in commands:
-    head = command[0] if command else ""
-    if head == "open":
-        body = {"launched": True}
-    elif head == "set":
-        body = {"mobile": False, "deviceScaleFactor": 1}
-    else:
-        body = {}
-    result.append({"command": command, "success": True, "result": body, "error": None})
-json.dump(result, sys.stdout)
-sys.stdout.flush()
-"#;
-
-/// A clock that advances past the whole-case budget only on the caller thread
-/// once the stand-in reaches readiness. The supervisor keeps the original
-/// instant, so it stays in flight while the Python wait deterministically
-/// expires into a pending-cleanup result with the leased evidence.
-struct ExpiryClock {
-    base: Instant,
-    budget: Duration,
-    marker: PathBuf,
-    caller: ThreadId,
-}
-
-impl ExpiryClock {
-    fn new(budget: Duration, marker: PathBuf) -> Self {
-        Self {
-            base: Instant::now(),
-            budget,
-            marker,
-            caller: std::thread::current().id(),
-        }
-    }
-}
-
-impl Clock for ExpiryClock {
-    fn now(&self) -> Instant {
-        if std::thread::current().id() != self.caller || !self.marker.exists() {
-            return self.base;
-        }
-        self.base
-            .checked_add(self.budget + Duration::from_secs(1))
-            .unwrap_or(self.base)
-    }
-}
-
-/// A tracing subscriber that records the pending-expiry warning.
-struct ExpirySubscriber {
-    seen: Arc<AtomicBool>,
-}
-
-impl Subscriber for ExpirySubscriber {
-    fn enabled(&self, _metadata: &Metadata<'_>) -> bool { true }
-
-    fn new_span(&self, _span: &Attributes<'_>) -> Id { Id::from_u64(1) }
-
-    fn record(&self, _span: &Id, _values: &Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut visitor = MessageVisitor::default();
-        event.record(&mut visitor);
-        if visitor
-            .message
-            .contains("browser case wait expired while cleanup remained pending")
-        {
-            self.seen.store(true, Ordering::SeqCst);
-        }
-    }
-
-    fn enter(&self, _span: &Id) {}
-
-    fn exit(&self, _span: &Id) {}
-}
-
-#[derive(Default)]
-struct MessageVisitor {
-    message: String,
-}
-
-impl Visit for MessageVisitor {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        }
-    }
-}
-
-/// Writes the stand-in CLI and returns its executable path and marker path.
-fn write_stand_in(root: &Path) -> (PathBuf, PathBuf) {
-    let marker = root.join("readiness-started");
-    let source = SCRIPT.replacen("@MARKER@", &marker.display().to_string(), 1);
-    let directory = Dir::open_ambient_dir(root, ambient_authority()).expect("the root should open");
-    directory
-        .write("stand-in", source)
-        .expect("the stand-in should be writable");
-    directory
-        .set_permissions("stand-in", Permissions::from_mode(0o755))
-        .expect("the stand-in should be executable");
-    (root.join("stand-in"), marker)
-}
-
-/// The stand-in pool's construction inputs for the budget-expiry scenario.
-struct ExpiryFixture {
-    root: TempDir,
-    executable: PathBuf,
-    scratch: PathBuf,
-    clock: Arc<ExpiryClock>,
-    seen: Arc<AtomicBool>,
-}
-
-/// Creates the stand-in CLI and scratch roots under a temporary root.
-fn expiry_fixture() -> ExpiryFixture {
-    let root = TempDir::new().expect("the temporary root should exist");
-    let (executable, marker) = write_stand_in(root.path());
-    let scratch = root.path().join("scratch");
-    Dir::create_ambient_dir_all(&scratch, ambient_authority())
-        .expect("the scratch root should be creatable");
-    Dir::create_ambient_dir_all(root.path().join("runtime"), ambient_authority())
-        .expect("the runtime root should be creatable");
-    let budget = Duration::from_secs(1);
-    let clock = Arc::new(ExpiryClock::new(budget, marker));
-    ExpiryFixture {
-        root,
-        executable,
-        scratch,
-        clock,
-        seen: Arc::new(AtomicBool::new(false)),
-    }
-}
-
-/// Builds a pool configured with the short expiry budget and injected clock.
-fn expiry_pool(fixture: &ExpiryFixture, budget: Duration) -> BrowserViewPool {
-    let executable_text = fixture.executable.display().to_string();
-    let scratch_text = fixture.scratch.display().to_string();
-    BrowserViewPool::construct_with_config(
-        Arc::new(SystemEnvironment),
-        Arc::clone(&fixture.clock) as Arc<dyn Clock>,
-        SuppliedPaths {
-            executable: Some(executable_text),
-            chrome: None,
-            scratch_root: Some(scratch_text),
-        },
-        |config| {
-            config.runtime_root = fixture.root.path().join("runtime");
-            config.browser_root = fixture.root.path().join("browsers");
-            config.case_budget = budget;
-            config.cleanup_budget = Duration::from_millis(400);
-            config.readiness_budget = Duration::from_secs(30);
-        },
-    )
-    .expect("the pool should construct")
-}
+use crate::CaseResult;
 
 /// Runs one check against the pool with the expiry tracing subscriber.
 fn run_expiry_check(pool: &BrowserViewPool, seen: &Arc<AtomicBool>) -> CaseResult {
@@ -255,37 +84,6 @@ fn run_expiry_check(pool: &BrowserViewPool, seen: &Arc<AtomicBool>) -> CaseResul
     .expect("a budget expiry must return a case result")
 }
 
-/// The contract compiled for the budget-expiry scenario.
-fn expiry_contract() -> Contract {
-    Contract::from_galen(
-        "@objects\n    checkout css #checkout\n\n= Checkout =\n    checkout:\n        width 240 \
-         to 720 px\n",
-        "galen-core-v1",
-    )
-    .expect("the contract should compile")
-}
-
-/// The scenario admitted for the budget-expiry scenario.
-fn expiry_scenario() -> CoreScenario {
-    CoreScenario::new(
-        Url::new("http://127.0.0.1:9/control.html").expect("the URL should be admitted"),
-        Selector::new("[data-test-ready]").expect("the selector should be admitted"),
-        "budget-expiry",
-        "width-v1",
-    )
-    .expect("the scenario should be admitted")
-}
-
-/// The viewport admitted for the budget-expiry scenario.
-fn expiry_viewport() -> CoreViewport {
-    CoreViewport::new(
-        1280,
-        800,
-        Dpr::new(1.0).expect("the DPR should be admitted"),
-    )
-    .expect("the viewport should be admitted")
-}
-
 /// Asserts the expired check reports pending cleanup with leased evidence.
 fn assert_expiry_result(result: &CaseResult, seen: &AtomicBool) {
     let reason = result.inner.reason();
@@ -316,20 +114,129 @@ fn assert_expiry_result(result: &CaseResult, seen: &AtomicBool) {
     );
 }
 
+/// Waits for a handoff marker written by the stand-in CLI.
+fn wait_for_close_waiting(fixture: &ExpiryFixture) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let waiting = fixture.close_waiting();
+    while std::time::Instant::now() < deadline {
+        if waiting.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    waiting.exists()
+}
+
+/// Releases the stand-in's close gate when the scenario exits, even on unwind.
+struct CloseGateGuard {
+    handoff: std::path::PathBuf,
+}
+
+impl CloseGateGuard {
+    const fn new(handoff: std::path::PathBuf) -> Self { Self { handoff } }
+}
+
+impl Drop for CloseGateGuard {
+    fn drop(&mut self) { write_release_close(&self.handoff); }
+}
+
+/// Releases the gated close if an assertion unwinds inside the scoped close.
+struct ScopedGateRelease<'a> {
+    handoff: &'a Path,
+}
+
+impl Drop for ScopedGateRelease<'_> {
+    fn drop(&mut self) { write_release_close(self.handoff); }
+}
+
+/// The outcome of a close call made while the supervisor was gated.
+struct GatedClose {
+    result: Result<(), pyo3::PyErr>,
+}
+
+/// Starts `pool.close()` while the supervisor is gated, proves it waits, then
+/// cancels the retained handles and releases the gate.
+fn close_while_gated(
+    pool: &mut BrowserViewPool,
+    fixture: &ExpiryFixture,
+    retained: &[CaseRun],
+) -> GatedClose {
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let close = scope.spawn(|| {
+            let result = Python::attach(|py| pool.close(py));
+            let _ = done_tx.send(()).ok();
+            result
+        });
+        let _release = ScopedGateRelease {
+            handoff: &fixture.handoff,
+        };
+        assert!(
+            wait_for_close_waiting(fixture),
+            "the supervisor must reach its gated close while the run is retained"
+        );
+        assert!(
+            retained.iter().all(|run| !run.is_finished()),
+            "the gated supervisor must keep every retained run unfinished"
+        );
+        assert!(
+            matches!(
+                done_rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "pool.close must wait while the supervisor remains gated"
+        );
+        for run in retained {
+            run.cancel();
+        }
+        write_release_close(&fixture.handoff);
+        GatedClose {
+            result: close.join().expect("the close thread should finish"),
+        }
+    })
+}
+
+/// Asserts `close()` returned verified cleanup for the cancelled retained run.
+fn assert_verified_close_outcome(closed: &Result<(), pyo3::PyErr>, run: &CaseRun) {
+    assert!(
+        closed.is_ok(),
+        "pool.close must report verified cleanup: {:?}",
+        closed.as_ref().err().map(|error| error.to_string())
+    );
+    let outcome = run.wait_completed();
+    assert!(
+        run.is_finished() && !run.has_unverified_cleanup(),
+        "the cancelled supervisor must finish with verified cleanup: {outcome:?}"
+    );
+    assert!(
+        outcome.cleanup.is_none(),
+        "the supervisor must record no cleanup failure: {outcome:?}"
+    );
+}
+
 /// Runs the budget-expiry scenario in the calling process.
 fn budget_expiry_scenario() {
     Python::initialize();
     let fixture = expiry_fixture();
-    let budget = Duration::from_secs(1);
-    let mut pool = expiry_pool(&fixture, budget);
+    let mut pool = expiry_pool(&fixture);
+    let _gate = CloseGateGuard::new(fixture.handoff.clone());
     let result = run_expiry_check(&pool, &fixture.seen);
     assert_expiry_result(&result, &fixture.seen);
-    for run in lock_state(&pool.state).drain() {
-        run.cancel();
-        drop(run.wait_completed());
-    }
-    Python::attach(|py| pool.close(py))
-        .expect("closing the pool must wait for the bounded supervisor cleanup");
+    let retained = lock_state(&pool.state).retained_runs();
+    assert_eq!(
+        retained.len(),
+        1,
+        "the pending check must leave one run registered without draining pool state"
+    );
+    let Some(run) = retained.first() else {
+        panic!("the pending check must retain its run handle in pool state");
+    };
+    assert!(
+        !run.is_finished(),
+        "the gated supervisor must remain unfinished while the pending result is asserted"
+    );
+    let closed = close_while_gated(&mut pool, &fixture, &retained);
+    assert_verified_close_outcome(&closed.result, run);
 }
 
 /// The ignored child scenario for the budget-expiry regression.

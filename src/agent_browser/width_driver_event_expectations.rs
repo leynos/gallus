@@ -1,7 +1,8 @@
 //! Event-field expectations for telemetry assertions in the adapter tests.
 //!
 //! The helpers locate a bounded tracing event by message and verify only the
-//! stable structured fields the adapter promises: identity, category and counts.
+//! stable structured fields the adapter promises: identity, category, phase
+//! and counts.
 //! Scope is local to the width-driver tests and is not a production abstraction.
 
 use super::event_fields::field_matches;
@@ -28,10 +29,12 @@ impl EventIdentity {
     }
 }
 
-/// A telemetry event expectation: message, optional category and identity.
+/// A telemetry event expectation: message, optional category, phase and
+/// identity.
 pub(super) struct EventExpectation<'a> {
     message: &'a str,
     category: Option<&'a str>,
+    phase: Option<&'a str>,
     identity: Option<EventIdentity>,
     survivors: Option<u32>,
 }
@@ -41,6 +44,7 @@ impl<'a> EventExpectation<'a> {
         Self {
             message,
             category: None,
+            phase: None,
             identity: None,
             survivors: None,
         }
@@ -48,6 +52,11 @@ impl<'a> EventExpectation<'a> {
 
     pub(super) const fn with_category(mut self, category: &'a str) -> Self {
         self.category = Some(category);
+        self
+    }
+
+    pub(super) const fn with_phase(mut self, phase: &'a str) -> Self {
+        self.phase = Some(phase);
         self
     }
 
@@ -65,6 +74,9 @@ impl<'a> EventExpectation<'a> {
     fn matches_line(&self, line: &str) -> Result<(), String> {
         if let Some(category) = self.category {
             require_field(line, &format!("category=\"{category}\""))?;
+        }
+        if let Some(phase) = self.phase {
+            require_field(line, &format!("phase=\"{phase}\""))?;
         }
         if let Some(identity) = self.identity
             && !identity.matches(line)
@@ -141,6 +153,7 @@ pub(super) fn validate_stage_cancellation_events(
         .validate(lines)?;
     EventExpectation::new("browser batch observed cancellation before start")
         .with_category("cancelled")
+        .with_phase("probe")
         .with_identity(identity)
         .validate(lines)
 }
@@ -151,4 +164,67 @@ pub(super) fn validate_spawn_failure_event(lines: &[&str]) -> Result<(), String>
         .with_category("spawn")
         .with_identity(EventIdentity::new(7, 0))
         .validate(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Negative checks that stage-cancellation expectations reject a missing or
+    //! incorrect phase while accepting the bounded probe phase.
+
+    use super::{EventExpectation, EventIdentity, validate_stage_cancellation_events};
+
+    /// Builds the two trace lines expected for one cancelled probe stage.
+    fn stage_lines(second_phase: Option<&str>) -> Vec<String> {
+        let requested = String::from(
+            "adapter_id=7 generation=3 category=\"cancelled\" browser case cancellation requested",
+        );
+        let observed = second_phase.map_or_else(
+            || {
+                String::from(
+                    "adapter_id=7 generation=3 category=\"cancelled\" browser batch observed \
+                     cancellation before start",
+                )
+            },
+            |phase| {
+                format!(
+                    "adapter_id=7 generation=3 phase=\"{phase}\" category=\"cancelled\" browser \
+                     batch observed cancellation before start"
+                )
+            },
+        );
+        vec![requested, observed]
+    }
+
+    /// Validates the formatted lines for the given observed phase.
+    fn validate_phase(second_phase: Option<&str>) -> Result<(), String> {
+        let lines = stage_lines(second_phase);
+        let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
+        validate_stage_cancellation_events(&borrowed, 7, 3)
+    }
+
+    #[test]
+    fn a_probe_stage_cancellation_requires_its_phase() {
+        assert!(
+            validate_phase(Some("probe")).is_ok(),
+            "the expected probe cancellation must validate"
+        );
+        assert!(
+            validate_phase(None).is_err(),
+            "a missing phase must be rejected"
+        );
+        assert!(
+            validate_phase(Some("setup")).is_err(),
+            "a different phase must be rejected"
+        );
+        let identity = EventIdentity::new(7, 3);
+        let line = stage_lines(Some("probe")).remove(1);
+        assert!(
+            EventExpectation::new("browser batch observed cancellation before start")
+                .with_phase("probe")
+                .with_identity(identity)
+                .validate(&[line.as_str()])
+                .is_ok(),
+            "the probe phase must match the complete field value"
+        );
+    }
 }

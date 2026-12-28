@@ -215,12 +215,13 @@ impl AgentBrowserAdapter {
         }
     }
 
-    /// Blocks until every supervisor started by this adapter has finished
-    /// cleanup and released its slot and admission.
+    /// Blocks until every supervisor started by this adapter has finished its
+    /// cleanup attempt and released its slot.
     ///
     /// A bounded `measure` can return before its supervisor finishes cleanup;
-    /// callers that are about to exit the process should call `drain` first,
-    /// so no owned browser tree or scratch directory outlives the process.
+    /// callers that are about to exit the process should call `drain` first.
+    /// Completion does not prove cleanup succeeded: inspect cleanup failures,
+    /// since unverified ownership withholds admission and may leave resources.
     /// Prefer [`Self::drain_guard`] for a scope that may unwind.
     pub fn drain(&self) { self.outstanding.wait_idle(); }
 

@@ -155,8 +155,12 @@ def process_exited(pidfd: int | None) -> bool:
     """
     if pidfd is None:
         return True
-    readable, _, _ = select.select([pidfd], [], [], 0)
-    return bool(readable)
+    poller = select.poll()
+    poller.register(pidfd, select.POLLIN)
+    events = poller.poll(0)
+    if any(flags & (select.POLLERR | select.POLLNVAL) for _, flags in events):
+        raise OSError("cannot poll the process handle")
+    return any(flags & select.POLLIN for _, flags in events)
 
 
 def wait_for_process_exit(pidfd: int | None, timeout: float) -> bool:

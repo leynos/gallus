@@ -827,10 +827,13 @@ wait fails, the teardown failure retains the unreaped handle and hands it to a
 detached reaper rather than dropping it. A refused reaper start recomputes
 remaining grace at the wait boundary, a deferred wait that does not confirm the
 reap retains it too, and `process_retention.rs` keeps polling retained children
-on a detached reaper until reaped while bounding only the synchronous fallback,
-so teardown neither blocks past its deadline nor reports a reap that was not
-confirmed. Recursive directory removal and synchronous termination commands
-remain the accepted non-interruptible residual in
+through a retry worker or a persistent process-wide reaping owner until reaped.
+The runner establishes that owner before launching a child and rejects the
+launch if the owner cannot start, so a later refusal to start a retry worker
+cannot leave the child without an independent poller. Teardown neither blocks
+past its deadline nor reports a reap that was not confirmed. Recursive
+directory removal and synchronous termination commands remain the accepted
+non-interruptible residual in
 [issue #25](https://github.com/leynos/gallus/issues/25); the caller-observed
 whole-case budget is bounded, but cleanup already started can still finish
 after the deadline.

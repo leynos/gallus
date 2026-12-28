@@ -20,6 +20,13 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 use tempfile::TempDir;
 
+pub(super) use super::proc_support::{
+    ChildKillGuard,
+    proc_entry_exists,
+    proc_is_zombie,
+    wait_until_reaped,
+    wait_until_zombie,
+};
 use super::{super::trace::Clock, REAP_GRACE, ReapHooks, RetainWait};
 
 /// Children handed to the test retention seam, keyed by process id so tests
@@ -38,20 +45,13 @@ pub(super) static RETRY_START_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
 /// Worker-start attempts made through the flaky-retry seam.
 pub(super) static FLAKY_RETRY_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
 
-/// Reports whether `/proc/<pid>` exists, so a zombie differs from a reaped
-/// child.
-pub(super) fn proc_entry_exists(pid: u32) -> bool {
-    Dir::open_ambient_dir(format!("/proc/{pid}"), ambient_authority()).is_ok()
-}
-
 /// Retains a spawned child in a slot until the scenario takes it, so an
-/// assertion failure still has the teardown failure or slot to clean up.
-#[expect(
-    clippy::zombie_processes,
-    reason = "the child is handed to terminate and then the deferred reaper; the slot is only a \
-              fallback for a panicking assertion"
-)]
-fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (Arc<Mutex<Option<Child>>>, u32) {
+/// assertion failure still has the teardown failure or slot to clean up. The
+/// guard covers the spawn until the scenario takes ownership.
+/// Keeps fixture cleanup armed until teardown explicitly takes the child.
+pub(super) type ChildSlot = Arc<Mutex<Option<ChildKillGuard>>>;
+
+fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (ChildSlot, u32) {
     let pid_file = root.path().join("child.pid");
     let script = format!(
         "printf '%s' \"$$\" > '{}'; {after_publish}",
@@ -64,6 +64,7 @@ fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (Arc<Mutex<Option
         .stderr(Stdio::null())
         .spawn()
         .expect("the child should start");
+    let guarded = ChildKillGuard::new(child);
     let deadline = Instant::now() + Duration::from_secs(5);
     let directory = Dir::open_ambient_dir(root.path(), ambient_authority())
         .expect("the scratch root should open");
@@ -73,7 +74,7 @@ fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (Arc<Mutex<Option
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
         if let Some(pid) = published {
-            return (Arc::new(Mutex::new(Some(child))), pid);
+            return (Arc::new(Mutex::new(Some(guarded))), pid);
         }
         assert!(
             Instant::now() < deadline,
@@ -85,12 +86,12 @@ fn spawn_after_publish(root: &TempDir, after_publish: &str) -> (Arc<Mutex<Option
 }
 
 /// Spawns a child that sleeps for thirty seconds, for teardown scenarios.
-pub(super) fn sleeping_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
+pub(super) fn sleeping_child(root: &TempDir) -> (ChildSlot, u32) {
     spawn_after_publish(root, "exec sleep 30")
 }
 
 /// Spawns a child that exits after half a second, for retention retry tests.
-pub(super) fn exiting_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
+pub(super) fn exiting_child(root: &TempDir) -> (ChildSlot, u32) {
     spawn_after_publish(root, "exec sleep 0.5")
 }
 
@@ -99,7 +100,7 @@ pub(super) fn exiting_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) 
 ///
 /// The wait is bounded so a panicking assertion cannot strand the child for the
 /// lifetime of the test process.
-pub(super) fn gated_child(root: &TempDir) -> (Arc<Mutex<Option<Child>>>, u32) {
+pub(super) fn gated_child(root: &TempDir) -> (ChildSlot, u32) {
     let gate_path = root.path().join("gate");
     let gate = gate_path.to_string_lossy().replace('\'', "'\\''");
     spawn_after_publish(
@@ -120,11 +121,12 @@ pub(super) fn open_gate(root: &TempDir) {
 }
 
 /// Takes the child out of its guard slot for a teardown call.
-pub(super) fn take_child(slot: &Arc<Mutex<Option<Child>>>) -> Child {
+pub(super) fn take_child(slot: &ChildSlot) -> Child {
     slot.lock()
         .ok()
         .and_then(|mut guard| guard.take())
         .expect("the spawned child should still be retained in the test slot")
+        .take()
 }
 
 /// A reap wait that always fails, simulating an unconfirmed reap.
@@ -283,7 +285,7 @@ pub(super) fn take_retained(pid: u32) -> Option<Child> {
 /// then waits on the retained handle so the test leaves no zombie behind.
 pub(super) fn assert_retained_and_reap(pid: u32, expected_wait: RetainWait) {
     let deadline = Instant::now() + Duration::from_secs(3);
-    let mut retained = loop {
+    let retained = loop {
         if let Some(child) = take_retained(pid) {
             break child;
         }
@@ -293,17 +295,39 @@ pub(super) fn assert_retained_and_reap(pid: u32, expected_wait: RetainWait) {
         );
         thread::sleep(Duration::from_millis(20));
     };
+    let guarded = ChildKillGuard::new(retained);
     assert_eq!(
         take_retained_wait(pid),
         Some(expected_wait),
         "the retention seam must receive the expected poll wait: pid {pid}"
     );
-    drop(retained.kill());
-    drop(retained.wait());
+    drop(guarded);
     assert!(
         !proc_entry_exists(pid),
         "the test must reap its retained child: pid {pid}"
     );
+}
+
+/// A kill that leaves the child running, so a regression can keep a live
+/// child until its gate opens.
+pub(super) fn noop_kill(child: &mut Child) -> std::io::Result<()> { child.try_wait().map(|_| ()) }
+
+/// Retains a child with refused retry-worker starts while granting it to the
+/// process-wide reaping owner.
+pub(super) fn retain_with_refused_retry_and_owner(child: Child, wait: RetainWait) {
+    super::retain_unreaped_seams(child, refused_retry_start, super::spawn_reaping_owner, wait);
+}
+
+/// Hooks whose initial reaper spawn is refused and whose retained child stays
+/// alive for the owner to reap after a gate opens.
+pub(super) fn hooks_for_live_retention() -> ReapHooks {
+    ReapHooks {
+        wait: expired_reap_wait,
+        spawn: refused_spawn,
+        deferred: super::wait_for_deferred_reap,
+        kill: noop_kill,
+        retain: retain_with_refused_retry_and_owner,
+    }
 }
 
 /// Production hooks with the injected overrides applied.
@@ -322,43 +346,6 @@ pub(super) fn hooks_with(
     }
 }
 
-/// Waits for the child to disappear from `/proc`, meaning it was reaped.
-pub(super) fn wait_until_reaped(pid: u32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if !proc_entry_exists(pid) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
-/// Reports whether `/proc/<pid>` shows a zombie, so the child has exited but
-/// its handle has not yet been waited on.
-pub(super) fn proc_is_zombie(pid: u32) -> bool {
-    let Ok(proc_dir) = Dir::open_ambient_dir("/proc", ambient_authority()) else {
-        return false;
-    };
-    let Ok(stat) = proc_dir.read_to_string(format!("{pid}/stat")) else {
-        return false;
-    };
-    stat.rsplit_once(')')
-        .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
-}
-
-/// Waits for the child to become a zombie without waiting on its handle.
-pub(super) fn wait_until_zombie(pid: u32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if proc_is_zombie(pid) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
 /// Serializes tests sharing the process-wide retention registry so one test
 /// cannot observe or satisfy another's retention state.
 pub(super) fn retention_guard() -> std::sync::MutexGuard<'static, ()> {
@@ -366,18 +353,29 @@ pub(super) fn retention_guard() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Reports whether the retention registry is empty and no poller is running.
+fn retention_is_idle() -> bool {
+    let retained = super::UNREAPED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !retained.children.is_empty() {
+        return false;
+    }
+    if retained.is_retrying {
+        return false;
+    }
+    !retained.owner_active
+}
+
 /// Waits until the process-wide retention registry is empty and no retry
-/// worker is running, so a scenario starts from a clean registry.
+/// worker or reaping owner is running, so a scenario starts from a clean
+/// registry.
 pub(super) fn wait_for_retention_idle() {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        let retained = super::UNREAPED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if retained.children.is_empty() && !retained.is_retrying {
+        if retention_is_idle() {
             return;
         }
-        drop(retained);
         assert!(
             Instant::now() < deadline,
             "the retention registry must become idle before the scenario starts"

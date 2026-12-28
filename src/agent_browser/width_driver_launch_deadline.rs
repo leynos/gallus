@@ -12,16 +12,12 @@ use std::{
     time::Duration,
 };
 
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, Permissions, PermissionsExt as _},
-};
 use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{
     cancel_support::{measure_on, owned_request, short_config},
-    deadline_support::{GatedAdmission, LeaseGateClock, ManualClock},
+    deadline_support::{GatedAdmission, LeaseGateClock, ManualClock, write_marker_cli},
     fake::{FakeRunner, Mode},
     support::{FakeProcessTable, GateRelease, GatedSystemRunner},
 };
@@ -234,23 +230,6 @@ fn a_gated_lease_past_the_deadline_launches_no_stage() {
     );
 }
 
-/// Writes a marker CLI that proves whether a stage child ever launched.
-fn write_marker_cli(fixture: &TempDir, marker: &Path) -> PathBuf {
-    let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority())
-        .expect("the fixture directory should open");
-    let escaped = marker.to_string_lossy().replace('\'', "'\\''");
-    directory
-        .write(
-            "marker-cli",
-            format!("#!/bin/sh\nprintf spawned > '{escaped}'\n"),
-        )
-        .expect("the marker CLI should be writable");
-    directory
-        .set_permissions("marker-cli", Permissions::from_mode(0o755))
-        .expect("the marker CLI should be executable");
-    fixture.path().join("marker-cli")
-}
-
 struct GatedLaunchFixture {
     root: TempDir,
     _fixture: TempDir,
@@ -264,11 +243,11 @@ struct GatedLaunchFixture {
 }
 
 /// Builds a real-runner stage launch held at its first invocation gate.
-fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
-    let root = TempDir::new().expect("the scratch root should exist");
-    let fixture = TempDir::new().expect("the fixture root should exist");
+fn gated_launch_fixture(token: CancellationToken) -> std::io::Result<GatedLaunchFixture> {
+    let root = TempDir::new()?;
+    let fixture = TempDir::new()?;
     let marker = fixture.path().join("spawned");
-    let executable = write_marker_cli(&fixture, &marker);
+    let executable = write_marker_cli(&fixture, &marker)?;
     let mut config = short_config(&root);
     config.executable = executable;
     let clock = Arc::new(ManualClock::new());
@@ -292,7 +271,7 @@ fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
     );
     let started = adapter.now();
     let run = CaseRun::start_at(adapter, owned_request(), token.clone(), started);
-    GatedLaunchFixture {
+    Ok(GatedLaunchFixture {
         root,
         _fixture: fixture,
         marker,
@@ -302,7 +281,7 @@ fn gated_launch_fixture(token: CancellationToken) -> GatedLaunchFixture {
         release: release_tx,
         run,
         token,
-    }
+    })
 }
 
 /// Asserts a rejected stage launch started nothing and still cleaned up.
@@ -336,6 +315,7 @@ fn assert_stage_launch_rejected(
 enum StageRejection {
     Deadline,
     Cancelled,
+    DeadlineAndCancelled,
 }
 
 /// Applies the rejection to a gated stage launch fixture before release.
@@ -343,6 +323,10 @@ fn reject_stage_launch(rejection: StageRejection, clock: &ManualClock, token: &C
     match rejection {
         StageRejection::Deadline => clock.advance(Duration::from_secs(1)),
         StageRejection::Cancelled => token.cancel(),
+        StageRejection::DeadlineAndCancelled => {
+            clock.advance(Duration::from_secs(1));
+            token.cancel();
+        }
     }
 }
 
@@ -356,7 +340,7 @@ fn assert_rejection_failure(rejection: StageRejection, outcome: &MeasurementOutc
             ),
             "the expired stage launch must report a batch timeout: {outcome:?}"
         ),
-        StageRejection::Cancelled => assert!(
+        StageRejection::Cancelled | StageRejection::DeadlineAndCancelled => assert!(
             matches!(
                 outcome.failure.as_ref(),
                 Some(MeasurementFailure::Cancelled {
@@ -371,9 +355,10 @@ fn assert_rejection_failure(rejection: StageRejection, outcome: &MeasurementOutc
 #[rstest]
 #[case(StageRejection::Deadline)]
 #[case(StageRejection::Cancelled)]
+#[case(StageRejection::DeadlineAndCancelled)]
 fn a_gated_stage_launch_rejected_before_release_starts_no_child_and_still_cleans_up(
     #[case] rejection: StageRejection,
-) {
+) -> std::io::Result<()> {
     let GatedLaunchFixture {
         root,
         _fixture,
@@ -384,7 +369,7 @@ fn a_gated_stage_launch_rejected_before_release_starts_no_child_and_still_cleans
         release: release_sender,
         run,
         token,
-    } = gated_launch_fixture(CancellationToken::new());
+    } = gated_launch_fixture(CancellationToken::new())?;
     reached
         .recv_timeout(Duration::from_secs(5))
         .expect("the first stage must reach the launch gate");
@@ -395,4 +380,5 @@ fn a_gated_stage_launch_rejected_before_release_starts_no_child_and_still_cleans
 
     assert_stage_launch_rejected(&marker, &root, &shared, &outcome);
     assert_rejection_failure(rejection, &outcome);
+    Ok(())
 }

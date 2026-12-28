@@ -75,6 +75,7 @@ mod scan_retry;
 mod snapshot_tests;
 #[path = "width_driver_span_panic.rs"]
 mod span_panic;
+#[cfg(target_os = "linux")]
 #[path = "width_driver_start_panic.rs"]
 mod start_panic;
 #[path = "width_driver_support.rs"]

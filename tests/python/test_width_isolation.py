@@ -15,10 +15,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import readiness_run
 from conftest import AGENT_BROWSER, CHROME
 from gallus import BrowserViewPool, ConfigurationError, RunError
 from interrupt_support import CHILD
-from process_handles import open_process
+from process_handles import open_process, process_exited
 from readiness_run import (
     ReadyChildOptions,
     assert_followup_passed,
@@ -26,6 +27,57 @@ from readiness_run import (
     assert_prompt_run_cancelled,
     run_ready_child,
 )
+
+
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="pidfds require Linux")
+def test_process_exit_check_accepts_high_descriptor() -> None:
+    """Poll a real pidfd above select's limit before and after child exit."""
+    import fcntl
+    import resource
+
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] <= 1024:
+        pytest.skip("descriptor limit does not permit a high pidfd")
+    with subprocess.Popen(["sleep", "30"]) as child:
+        handle = os.pidfd_open(child.pid)
+        high = None
+        try:
+            high = fcntl.fcntl(handle, fcntl.F_DUPFD_CLOEXEC, 1024)
+            assert not process_exited(handle), "the low pidfd must observe the live child"
+            assert not process_exited(high), "the high pidfd must observe the live child"
+            child.terminate()
+            child.wait(timeout=5)
+            assert process_exited(handle), "the low pidfd must observe the exited child"
+            assert process_exited(high), "the high pidfd must observe the exited child"
+        finally:
+            os.close(handle)
+            if high is not None:
+                os.close(high)
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+def test_readiness_child_spawn_failure_closes_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused child launch must close the already-started HTTP server."""
+    servers = []
+    start_server = readiness_run.hanging_server
+
+    def tracked_server(event):
+        server, url = start_server(event)
+        servers.append(server)
+        return server, url
+
+    def refused_spawn(*args, **kwargs):
+        raise OSError("injected spawn failure")
+
+    monkeypatch.setattr(readiness_run, "hanging_server", tracked_server)
+    monkeypatch.setattr(readiness_run.subprocess, "Popen", refused_spawn)
+    with pytest.raises(OSError, match="injected spawn failure"):
+        readiness_run.run_ready_child(tmp_path, CHILD)
+    assert len(servers) == 1, "the fixture server must have been started"
+    assert servers[0].socket.fileno() == -1, "the fixture socket must be closed"
 
 COLLISION_CHILD = """\
 import os

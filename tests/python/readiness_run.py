@@ -108,13 +108,19 @@ class _ReadyChildRun:
         self.thread.start()
         environment = os.environ.copy()
         environment["GALLUS_AGENT_BROWSER"] = str(self.wrapper)
-        self.process = subprocess.Popen(
-            [sys.executable, str(child), url, "[data-test-never]", control_url],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=environment,
-        )
+        try:
+            self.process = subprocess.Popen(
+                [sys.executable, str(child), url, "[data-test-never]", control_url],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=environment,
+            )
+        except BaseException:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join()
+            raise
 
     def wait_ready(self) -> None:
         """Waits for readiness and opens verified handles to every process."""
