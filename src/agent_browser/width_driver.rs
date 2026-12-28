@@ -210,74 +210,31 @@ fn a_missing_batch_exit_is_unobserved_in_the_evidence() {
     );
 }
 
-#[test]
-fn an_absent_object_is_a_failure() {
+#[rstest]
+#[case::absent(false, 6, CaseStatus::Failed, "absent")]
+#[case::visible_conflict(true, 7, CaseStatus::Inconclusive, "unstable")]
+#[case::successful_box(false, 9, CaseStatus::Inconclusive, "unstable")]
+#[case::hidden_absent(false, 7, CaseStatus::Failed, "absent")]
+fn a_zero_count_with_partial_probes_uses_available_evidence(
+    #[case] visible: bool,
+    #[case] fail_at: usize,
+    #[case] status: CaseStatus,
+    #[case] reason: &str,
+) {
     let mut settings = well_formed();
     settings.count = 0;
-    settings.fail_at = Some(6);
+    settings.visible = visible;
+    settings.fail_at = Some(fail_at);
     let result = run(settings);
     assert_eq!(
         result.status(),
-        CaseStatus::Failed,
-        "an absent object is a measured failure"
-    );
-    assert_eq!(result.reason().name(), "absent", "the absent reason");
-}
-
-#[test]
-fn a_zero_count_with_visible_evidence_and_a_failed_box_is_unstable() {
-    let mut settings = well_formed();
-    settings.count = 0;
-    settings.visible = true;
-    settings.fail_at = Some(7);
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "positive visibility cannot be reported as absence"
+        status,
+        "the available evidence must determine the status"
     );
     assert_eq!(
         result.reason().name(),
-        "unstable",
-        "the zero-count conflict with visibility must be unstable"
-    );
-}
-
-#[test]
-fn a_zero_count_with_a_successful_box_and_a_failed_second_box_is_unstable() {
-    let mut settings = well_formed();
-    settings.count = 0;
-    settings.visible = false;
-    settings.fail_at = Some(9);
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Inconclusive,
-        "a successful box probe cannot be reported as absence"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "unstable",
-        "the zero-count conflict with a successful box probe must be unstable"
-    );
-}
-
-#[test]
-fn a_zero_count_with_hidden_evidence_and_a_failed_box_stays_absent() {
-    let mut settings = well_formed();
-    settings.count = 0;
-    settings.visible = false;
-    settings.fail_at = Some(7);
-    let result = run(settings);
-    assert_eq!(
-        result.status(),
-        CaseStatus::Failed,
-        "a zero count with no positive object evidence supports absence"
-    );
-    assert_eq!(
-        result.reason().name(),
-        "absent",
-        "the absence reason must be preserved"
+        reason,
+        "the reason must match the evidence"
     );
 }
 
