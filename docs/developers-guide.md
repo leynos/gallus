@@ -414,6 +414,11 @@ describes every key. When a feature is added that enables an optional
 dependency, or that holds `dependency/feature`, name it in the default set, in
 a feature set or in `internal-features` with a reason.
 
+CI runs the check in `.github/workflows/fresh-consumer.yml`, on every pull
+request that changes more than documentation, and weekly, because a
+dependency's release can break a consumer with no change here. A failed weekly
+run raises an issue. The check is not required for merging.
+
 ## Release workflow
 
 Application projects render `.github/workflows/release.yml`. A tag push matching
