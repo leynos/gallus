@@ -29,7 +29,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@c325c8135eea3c3386b869c062cc8fb91381b4ef
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@2b7a65ae7235c95fffa4447078afaf31590ff4a2
     with:
       # Match the CI baseline (`make test` runs --all-targets
       # --all-features) so the test command exercised against mutants
