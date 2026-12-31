@@ -31,6 +31,9 @@ jobs:
       id-token: write # OIDC workflow-source resolution
     uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@c325c8135eea3c3386b869c062cc8fb91381b4ef
     with:
+      # These files send signals to process IDs. A mutated ID can signal the
+      # run itself and end it, so they are not mutated.
+      exclude-globs: "src/agent_browser/termination.rs,src/agent_browser/process.rs,src/agent_browser/ownership.rs"
       # Match the CI baseline (`make test` runs --all-targets
       # --all-features) so the test command exercised against mutants
       # mirrors what gates pull requests.
