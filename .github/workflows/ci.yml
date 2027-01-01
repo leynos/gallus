@@ -89,7 +89,7 @@ jobs:
       # installed because rust-toolchain.toml lists it for opt-in builds, and
       # `make check-build-tools` requires every listed component.
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@0eabb6bc07148981de5da395e30cd78d83f5c7c2
+        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
         with:
           cranelift: 'true'
       - name: Audit dependencies
