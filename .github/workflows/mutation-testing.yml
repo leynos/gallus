@@ -29,7 +29,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@c325c8135eea3c3386b869c062cc8fb91381b4ef
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
     with:
       # Match the CI baseline (`make test` runs --all-targets
       # --all-features) so the test command exercised against mutants
@@ -58,7 +58,7 @@ jobs:
       group: report-failure-mutation-testing
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           lane: mutation-testing
           needs: ${{ toJSON(needs) }}

@@ -54,7 +54,7 @@ jobs:
       group: report-failure-coverage-backstop
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           lane: coverage-backstop
           needs: ${{ toJSON(needs) }}
