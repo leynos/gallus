@@ -6,23 +6,26 @@ the interruption test stays a readable sequence of steps.
 
 from __future__ import annotations
 
-import select
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from interrupt_wrapper_template import READINESS_WRAPPER_TEMPLATE
+
 CHILD = """\
 import os
 import sys
+import time
 import gallus
 
 source = {source!r}
-url, ready = sys.argv[1], sys.argv[2]
+url, ready, follow_up = sys.argv[1], sys.argv[2], sys.argv[3]
 contract = gallus.Contract.from_galen(source)
 scenario = gallus.Scenario(
     url=url, ready_selector=ready, fixture_id="interrupt", app_revision="width-v1"
 )
+was_cancelled = False
 try:
     with gallus.BrowserViewPool(
         engine="chromium",
@@ -32,14 +35,34 @@ try:
         scratch_root=os.environ["GALLUS_SCRATCH"],
     ) as pool:
         print("READY", flush=True)
-        result = pool.check(
-            scenario=scenario,
-            contract=contract,
-            viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
-        )
-    # A never-ready page yields an error result, not an exception; printing the
-    # status distinguishes a completed case from a cancellation.
-    print("RETURNED=" + result.status, flush=True)
+        try:
+            result = pool.check(
+                scenario=scenario,
+                contract=contract,
+                viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
+            )
+        except gallus.RunCancelled as error:
+            # Timestamp before leaving the pool scope: `__exit__` calls `close()`
+            # and waits for native cleanup, so measuring after the `with` block
+            # would conflate prompt cancellation with cleanup duration.
+            was_cancelled = True
+            print("CANCELLED_AT=%.6f" % time.monotonic(), flush=True)
+            print(type(error).__name__, flush=True)
+            report = getattr(error, "report", None)
+            if report is not None:
+                evidence = report.evidence or {{}}
+                session = evidence.get("session")
+                if isinstance(session, str) and session:
+                    print("SESSION=" + session, flush=True)
+                else:
+                    print("SESSION_MISSING", flush=True)
+            else:
+                print("SESSION_MISSING", flush=True)
+        else:
+            # A never-ready page yields an error result, not an exception;
+            # printing the status distinguishes a completed case from a
+            # cancellation.
+            print("RETURNED=" + result.status, flush=True)
 except BaseException as error:
     print(type(error).__name__, flush=True)
     report = getattr(error, "report", None)
@@ -50,29 +73,193 @@ except BaseException as error:
             print("SESSION=" + session, flush=True)
         else:
             print("SESSION_MISSING", flush=True)
+    raise
+if was_cancelled:
+    with gallus.BrowserViewPool(
+        engine="chromium",
+        workers=1,
+        executable_path=os.environ["GALLUS_AGENT_BROWSER"],
+        chrome_path=os.environ["GALLUS_CHROME"],
+        scratch_root=os.environ["GALLUS_SCRATCH"],
+    ) as pool:
+        follow_scenario = gallus.Scenario(
+            url=follow_up,
+            ready_selector="[data-test-ready]",
+            fixture_id="follow-up",
+            app_revision="width-v1",
+        )
+        follow = pool.check(
+            scenario=follow_scenario,
+            contract=contract,
+            viewport=gallus.Viewport(width=1280, height=800, dpr=1.0),
+        )
+    print("FOLLOWUP=" + follow.status, flush=True)
 """
 
 
-def read_until(stream, markers: set[str], timeout: float) -> str:
-    """Reads lines until one matches a marker, returning that line or ""."""
+WRAPPER_LOG_NAME = "wrapper.log"
+CLOSE_STARTED_NAME = "close.started"
+CLOSE_GATE_NAME = "close.gate"
+
+
+def wrapper_log(root: Path) -> Path:
+    """Returns the invocation log written by the readiness wrapper.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path of the wrapper's invocation log.
+    """
+    return root / WRAPPER_LOG_NAME
+
+
+def close_started_path(root: Path) -> Path:
+    """Returns the marker written when the wrapper's close begins.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path of the wrapper's close-started marker, whose content is the close
+        process's PID and creation start-time identity.
+    """
+    return root / CLOSE_STARTED_NAME
+
+
+def close_gate_path(root: Path) -> Path:
+    """Returns the release file that lets a gated close proceed.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+
+    Returns
+    -------
+    Path
+        Path whose creation releases a gated close invocation.
+    """
+    return root / CLOSE_GATE_NAME
+
+
+
+
+def readiness_wrapper(
+    root: Path,
+    real_agent_browser: str,
+    close_gate: Path | None = None,
+) -> tuple[Path, Path, Path]:
+    """Writes a wrapper that blocks the first readiness wait positively.
+
+    Except for a gated close, every invocation is forwarded to the real CLI,
+    and each invocation is recorded in the log returned by
+    :func:`wrapper_log`. The first `wait` batch records its process, spawns a
+    detached TERM-ignoring descendant that inherits the lease environment, and
+    then blocks until cancelled. The descendant publishes its own PID and
+    kernel start-time identity only after `setsid` and the TERM trap are in
+    place, and the marker is published atomically last, so its appearance
+    proves both the readiness wait is in flight and the owned survivor exists.
+    A `close` invocation with
+    `close_gate` waits for the gate, then ends without forwarding because the
+    gated tests intercept the readiness wait and open no real CLI session. This
+    holds cleanup unfinished while staying inside the cancellation cap, proving
+    that close, context exit, and drop wait for it.
+
+    Parameters
+    ----------
+    root : Path
+        Directory that receives the wrapper script and handoff files.
+    real_agent_browser : str
+        Path to the pinned agent-browser executable to forward to.
+    close_gate : Path | None
+        When present, the close waits for this file before forwarding.
+
+    Returns
+    -------
+    tuple[Path, Path, Path]
+        The wrapper script, the readiness identity marker, and the survivor
+        identity file, in that order. Each marker publishes ``<pid> <start>``.
+    """
+    marker = root / "readiness.marker"
+    survivor = root / "readiness.survivor"
+    log_path = wrapper_log(root)
+    close_started = close_started_path(root)
+    close_gate_value = "" if close_gate is None else str(close_gate)
+    script = root / "readiness-wrapper"
+    script.write_text(
+        READINESS_WRAPPER_TEMPLATE.format(
+            real=real_agent_browser,
+            marker=str(marker),
+            survivor=str(survivor),
+            log_path=str(log_path),
+            close_started=str(close_started),
+            close_gate=close_gate_value,
+        ),
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script, marker, survivor
+
+
+def process_session(pid: str) -> str:
+    """Returns the `--session` value from a process's command line.
+
+    Parameters
+    ----------
+    pid : str
+        Process identifier whose command line is inspected.
+
+    Returns
+    -------
+    str
+        The session value, or an empty string when absent.
+    """
+    command_line = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    arguments = [part.decode() for part in command_line if part]
+    if "--session" not in arguments:
+        return ""
+    index = arguments.index("--session")
+    return arguments[index + 1] if index + 1 < len(arguments) else ""
+
+
+def wait_for_path(path: Path, timeout: float) -> bool:
+    """Waits for a file to appear, bounded so a stuck wrapper fails.
+
+    Parameters
+    ----------
+    path : Path
+        File whose appearance is awaited.
+    timeout : float
+        Maximum seconds to wait.
+
+    Returns
+    -------
+    bool
+        ``True`` when the path exists before the timeout.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        readable, _, _ = select.select(
-            [stream], [], [], max(0.0, deadline - time.monotonic())
-        )
-        if not readable:
-            break
-        line = stream.readline()
-        if not line:
-            break
-        text = line.strip()
-        if text in markers:
-            return text
-    return ""
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
 
 
 def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str]:
-    """Serves bytes for a page whose readiness marker never appears."""
+    """Serves a never-ready page and the control fixture on one server."""
+
+    control = (
+        Path(__file__).resolve().parents[2] / "tests/fixtures/width/control.html"
+    ).read_bytes()
 
     class NeverReadyHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -81,9 +268,12 @@ def hanging_server(requested: threading.Event) -> tuple[ThreadingHTTPServer, str
                 self.send_response(204)
                 self.end_headers()
                 return
-            body = b'<!doctype html><html><body><div id="checkout"></div>'
-            body += b"<script>window.addEventListener('load',"
-            body += b" () => fetch('/loaded'));</script></body></html>"
+            if self.path == "/control.html":
+                body = control
+            else:
+                body = b'<!doctype html><html><body><div id="checkout"></div>'
+                body += b"<script>window.addEventListener('load',"
+                body += b" () => fetch('/loaded'));</script></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

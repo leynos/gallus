@@ -49,6 +49,8 @@ pub enum CaseReason {
     Protocol(String),
     /// Readiness failed.
     Readiness(String),
+    /// Cancellation stopped the case before it completed.
+    Cancelled,
     /// The selector matched an ambiguous number of elements.
     Selection {
         /// The observed count.
@@ -95,6 +97,7 @@ impl CaseReason {
             Self::Timeout(_) => "timeout",
             Self::Protocol(_) => "protocol",
             Self::Readiness(_) => "readiness",
+            Self::Cancelled => "cancelled",
             Self::Selection { .. } => "ambiguous_selection",
             Self::ViewportMismatch(_) => "viewport_mismatch",
             Self::UnstableGeometry => "unstable_geometry",

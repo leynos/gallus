@@ -21,7 +21,7 @@ pub(super) struct FailureSet {
     pub(super) cleanup: Option<(CaseStatus, CaseReason)>,
 }
 
-pub(super) fn outcome_case(request: &CaseRequest<'_>, outcome: &MeasurementOutcome) -> CaseResult {
+pub(crate) fn outcome_case(request: &CaseRequest<'_>, outcome: &MeasurementOutcome) -> CaseResult {
     let failure = outcome.failure.as_ref().map(failure_status);
     let cleanup = outcome.cleanup.as_ref().map(failure_status);
     let failures = FailureSet {
@@ -131,6 +131,7 @@ fn failure_case(
         | CaseReason::Timeout(_)
         | CaseReason::Protocol(_)
         | CaseReason::Readiness(_)
+        | CaseReason::Cancelled
         | CaseReason::Cleanup(_)
         | CaseReason::InvariantViolation(_) => CaseStatus::Error,
         CaseReason::ViewportMismatch(_)
@@ -174,6 +175,7 @@ fn failure_status(failure: &MeasurementFailure) -> (CaseStatus, CaseReason) {
         MeasurementFailure::Cleanup(detail) => {
             (CaseStatus::Error, CaseReason::Cleanup(detail.clone()))
         }
+        MeasurementFailure::Cancelled { .. } => (CaseStatus::Error, CaseReason::Cancelled),
     }
 }
 

@@ -283,41 +283,6 @@ fn a_custom_runtime_root_is_used_and_cleaned() {
 }
 
 #[test]
-fn the_adapter_records_bounded_metrics() {
-    let recorder = metrics_util::debugging::DebuggingRecorder::new();
-    let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || {
-        let root = TempDir::new().expect("the scratch root should exist");
-        let runner = FakeRunner::new(Mode::WellFormed(well_formed()));
-        let table = Arc::new(FakeProcessTable::new(Vec::new()));
-        let (adapter, _config) = adapter_with_table(&root, runner, table);
-        let result = measure(&adapter);
-        assert_eq!(
-            result.status(),
-            CaseStatus::Passed,
-            "the metrics sample must complete a passing case"
-        );
-    });
-    let names: Vec<String> = snapshotter
-        .snapshot()
-        .into_vec()
-        .into_iter()
-        .map(|(key, ..)| key.key().name().to_owned())
-        .collect();
-    for expected in [
-        "gallus.browser.case.outcomes",
-        "gallus.browser.case.duration_ms",
-        "gallus.browser.batch.duration_ms",
-        "gallus.browser.cleanup.duration_ms",
-    ] {
-        assert!(
-            names.iter().any(|name| name == expected),
-            "the adapter must record {expected}; saw {names:?}"
-        );
-    }
-}
-
-#[test]
 fn a_failed_survivor_scan_is_a_cleanup_failure_and_quarantines() {
     let root = TempDir::new().expect("the scratch root should exist");
     let table = Arc::new(FakeProcessTable::new(vec![

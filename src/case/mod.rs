@@ -6,10 +6,12 @@
 //! kernel, and preserves a confirmed violation when later evidence fails.
 //! Nothing here starts a process, reads the environment, or parses JSON.
 
+mod cancellation;
 mod evaluate;
 mod input;
 mod measurement;
 mod outcome;
+mod owned;
 mod result;
 #[cfg(test)]
 mod width_case;
@@ -18,6 +20,7 @@ mod width_case_support;
 #[cfg(test)]
 mod width_policy;
 
+pub use cancellation::CancellationToken;
 pub use evaluate::check;
 pub use input::{
     CaseRequest,
@@ -46,4 +49,6 @@ pub use measurement::{
     StorageSentinel,
     ZeroCountProbe,
 };
+pub(crate) use outcome::outcome_case;
+pub use owned::OwnedCaseRequest;
 pub use result::{CaseReason, CaseResult, CaseStatus, ScenarioIdentity};

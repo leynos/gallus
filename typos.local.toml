@@ -15,6 +15,11 @@ ignore = [
   # Inline code spans were masked by the previous dictionary snapshot; kept
   # until the shared dictionary rules on it.
   '`[^`\n]+`',
+  # Verbatim citation titles that a bundled shared-dictionary bootstrap can
+  # miss when the live dictionary is temporarily unreachable.
+  'Azure\s+Architecture\s+Center\s*\|\s*Microsoft\s+Learn\b',
+  'GitHub\s+Flavored\s+Markdown\b(?:\s\(GFM\))?',
+  'How to organise your Rust tests',
 ]
 
 [files]

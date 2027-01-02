@@ -8,20 +8,76 @@ sharing state with the live width checks.
 from __future__ import annotations
 
 import os
-import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 import pytest
-from conftest import AGENT_BROWSER, CHROME, SOURCE
+import readiness_run
+from conftest import AGENT_BROWSER, CHROME
 from gallus import BrowserViewPool, ConfigurationError, RunError
-from interrupt_support import CHILD, hanging_server, surviving_processes
+from interrupt_support import CHILD
+from process_handles import open_process, process_exited
+from readiness_run import (
+    ReadyChildOptions,
+    assert_followup_passed,
+    assert_no_survivors,
+    assert_prompt_run_cancelled,
+    run_ready_child,
+)
+
+
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="pidfds require Linux")
+def test_process_exit_check_accepts_high_descriptor() -> None:
+    """Poll a real pidfd above select's limit before and after child exit."""
+    import fcntl
+    import resource
+
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] <= 1024:
+        pytest.skip("descriptor limit does not permit a high pidfd")
+    with subprocess.Popen(["sleep", "30"]) as child:
+        handle = os.pidfd_open(child.pid)
+        high = None
+        try:
+            high = fcntl.fcntl(handle, fcntl.F_DUPFD_CLOEXEC, 1024)
+            assert not process_exited(handle), "the low pidfd must observe the live child"
+            assert not process_exited(high), "the high pidfd must observe the live child"
+            child.terminate()
+            child.wait(timeout=5)
+            assert process_exited(handle), "the low pidfd must observe the exited child"
+            assert process_exited(high), "the high pidfd must observe the exited child"
+        finally:
+            os.close(handle)
+            if high is not None:
+                os.close(high)
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+def test_readiness_child_spawn_failure_closes_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused child launch must close the already-started HTTP server."""
+    servers = []
+    start_server = readiness_run.hanging_server
+
+    def tracked_server(event):
+        server, url = start_server(event)
+        servers.append(server)
+        return server, url
+
+    def refused_spawn(*args, **kwargs):
+        raise OSError("injected spawn failure")
+
+    monkeypatch.setattr(readiness_run, "hanging_server", tracked_server)
+    monkeypatch.setattr(readiness_run.subprocess, "Popen", refused_spawn)
+    with pytest.raises(OSError, match="injected spawn failure"):
+        readiness_run.run_ready_child(tmp_path, CHILD)
+    assert len(servers) == 1, "the fixture server must have been started"
+    assert servers[0].socket.fileno() == -1, "the fixture socket must be closed"
 
 COLLISION_CHILD = """\
 import os
@@ -219,63 +275,27 @@ def test_an_empty_scratch_root_is_rejected_before_startup() -> None:
 def test_an_interrupted_readiness_wait_raises_run_cancelled(
     tmp_path: Path,
 ) -> None:
-    """SIGINT during native readiness work produces RunCancelled and cleanup."""
-    child = tmp_path / "interrupt_child.py"
-    child.write_text(CHILD.format(source=SOURCE), encoding="utf-8")
-    requested = threading.Event()
-    server, url = hanging_server(requested)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    started = time.monotonic()
-    process = subprocess.Popen(
-        [sys.executable, str(child), url, "[data-test-never]"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=os.environ.copy(),
+    """SIGINT during the readiness wait returns RunCancelled promptly."""
+    outcome = run_ready_child(
+        tmp_path,
+        CHILD,
+        ReadyChildOptions(
+            child_name="interrupt_child.py",
+            pre_signal_survivor_message=(
+                "the owned survivor from the blocked readiness wait must exist"
+                " before SIGINT"
+            ),
+        ),
     )
-    try:
-        # The page has loaded (its `/loaded` beacon fired) and its readiness
-        # marker never appears. The batch runs navigate and then the readiness
-        # wait with no other work between them, so once the page has loaded the
-        # only step that can still be outstanding is that blocking wait: the
-        # interruption is confirmed-readiness, not one that lands before the
-        # native case starts. Startup (agent-browser and Chrome cold start) can
-        # take tens of seconds under load, so the beacon gets a generous window.
-        requested_ready = requested.wait(timeout=90)
-        assert requested_ready, (
-            "the page must load and confirm the readiness wait is in progress"
-            " before SIGINT"
-        )
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=90)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=5)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-    # The signal lands while the native readiness wait is the only work
-    # outstanding, so the call must be cancelled with the module's typed error
-    # and a partial report that names the owned session.
-    elapsed = time.monotonic() - started
-    assert elapsed < 120, (
-        f"the interrupted check must stay within the budget, took {elapsed:.1f}s"
-    )
-    assert "RunCancelled" in stdout, (
-        "a confirmed-readiness interrupt must raise RunCancelled, not return or"
-        f" surface a raw interrupt: {stdout!r} {stderr!r}"
-    )
-    sessions = [
-        line.split("=", 1)[1]
-        for line in stdout.splitlines()
-        if line.startswith("SESSION=")
-    ]
-    assert sessions, f"RunCancelled must carry a partial report with a session: {stdout!r}"
-    assert re.fullmatch(r"gallus-\d+-\d+-\d+-\d+", sessions[0]), (
-        f"the partial report must carry a real session identifier, got {sessions[0]!r}"
-    )
-    assert not surviving_processes(sessions[0]), (
-        f"the cancelled case must leave no surviving owned process: {sessions[0]}"
+    assert_prompt_run_cancelled(outcome)
+    assert_no_survivors(outcome, "the cancelled case")
+    assert_followup_passed(outcome, "a clean follow-up case after verified cleanup")
+
+
+def test_a_reused_pid_identity_is_rejected_without_signalling() -> None:
+    """A marker's creation identity is checked before opening a process handle."""
+    handle = open_process(os.getpid(), "0")
+    assert handle is None, (
+        "a pidfd must not be returned when the live process identity does not"
+        " match the marker"
     )

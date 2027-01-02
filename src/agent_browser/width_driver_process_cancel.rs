@@ -1,0 +1,195 @@
+//! Process cancellation tests for the bounded runner.
+//!
+//! Launch deadline and post-spawn wait-deadline regressions live in
+//! `width_driver_process_deadline.rs`.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use super::live::{is_alive, recorded, settles_within};
+use crate::{
+    agent_browser::{
+        process::{Deadline, ProcessRunner, ProcessSpec, SystemRunner},
+        termination,
+    },
+    case::{CancellationToken, MeasurementFailure},
+};
+
+/// Creates the handoff directory used by commands under test to publish pids.
+fn handoff_root() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::TempDir::new().expect("the scratch root should exist");
+    let handoff = root.path().join("handoff");
+    cap_std::fs::Dir::create_ambient_dir_all(&handoff, cap_std::ambient_authority())
+        .expect("the handoff directory should be creatable");
+    (root, handoff)
+}
+
+/// Escapes a path for interpolation into a `/bin/sh` script.
+fn shell_path(path: &Path) -> String { path.to_string_lossy().replace('\'', "'\\''") }
+
+/// Polls for a pid that a command publishes, bounded so a stuck command fails.
+fn wait_for_recorded(root: &Path, name: &str) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(pid) = recorded(root, name) {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the command never published {name} under {}",
+            root.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Returns the command name of a live process from `/proc/<pid>/comm`.
+fn process_name(pid: u32) -> Option<String> {
+    let directory =
+        cap_std::fs::Dir::open_ambient_dir(format!("/proc/{pid}"), cap_std::ambient_authority())
+            .ok()?;
+    let bytes = directory.read("comm").ok()?;
+    String::from_utf8(bytes)
+        .ok()
+        .map(|name| name.trim().to_owned())
+}
+
+/// Waits until a command has entered its `sleep`, proving cancellation cannot
+/// arrive before the wait starts.
+fn wait_until_sleeping(pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if process_name(pid).as_deref() == Some("sleep") {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child process {pid} never entered its sleep wait"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits until a command is gone from `/proc`, bounded so a leaked process
+/// still fails the teardown assertion.
+fn settle_dead(pid: u32, what: &str) {
+    let settled = settles_within(Duration::from_secs(3), || is_alive(pid).map(|alive| !alive))
+        .expect("the process liveness must be inspectable");
+    assert!(
+        settled,
+        "{what} must be terminated; pid {pid} is still alive"
+    );
+}
+
+/// Builds a cancellable shell spec with a bounded deadline.
+fn cancellable_spec(script: &str, token: CancellationToken) -> ProcessSpec {
+    ProcessSpec {
+        program: PathBuf::from("/bin/sh"),
+        arguments: vec![OsString::from("-c"), OsString::from(script)],
+        environment: vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))],
+        working_directory: None,
+        stdin: Vec::new(),
+        deadline: Deadline::after(Duration::from_secs(20)),
+        cancellation: Some(token),
+        started_event: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cancelled_child_is_terminated_promptly() {
+    let (root, handoff) = handoff_root();
+    let pid_file = handoff.join("child.pid");
+    let script = format!(
+        "printf '%s' \"$$\" > '{}'; exec sleep 30",
+        shell_path(&pid_file)
+    );
+    // The child records its own pid and replaces itself with `sleep 30`, so
+    // the process group identifier is that pid. Cancellation happens only
+    // after the child is observably sleeping, and the test then asserts the
+    // whole group is gone.
+    let token = CancellationToken::new();
+    let cancel_token = token.clone();
+    let spec = cancellable_spec(&script, token);
+    let root_path = root.path().to_path_buf();
+    let canceller = thread::spawn(move || {
+        let pid = wait_for_recorded(&root_path, "child.pid");
+        wait_until_sleeping(pid);
+        cancel_token.cancel();
+        pid
+    });
+    let started = Instant::now();
+    let outcome = SystemRunner::default().run(&spec);
+    let child_pid = canceller
+        .join()
+        .expect("the canceller thread should finish");
+    assert!(
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
+        "a cancelled wait must report cancellation, not a timeout: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "cancellation must end a long wait promptly, took {:?}",
+        started.elapsed()
+    );
+    settle_dead(child_pid, "the cancelled child");
+    assert!(
+        !termination::process_group_exists(child_pid),
+        "the cancelled child's process group must have no surviving process (pgid {child_pid})"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cancelled_collection_stops_waiting_for_a_lingering_descendant_promptly() {
+    let (root, handoff) = handoff_root();
+    let child_file = handoff.join("child.pid");
+    let descendant_file = handoff.join("descendant.pid");
+    let script = format!(
+        "printf '%s' \"$$\" > '{}'; sleep 30 & printf '%s' \"$!\" > '{}'; exit 0",
+        shell_path(&child_file),
+        shell_path(&descendant_file)
+    );
+    // The direct child records its pid and exits at once, while a descendant
+    // keeps the output pipes open for thirty seconds. Cancellation happens
+    // only after the direct child is gone and the descendant is still alive.
+    let token = CancellationToken::new();
+    let cancel_token = token.clone();
+    let spec = cancellable_spec(&script, token);
+    let root_path = root.path().to_path_buf();
+    let canceller = thread::spawn(move || {
+        let direct_pid = wait_for_recorded(&root_path, "child.pid");
+        let descendant_pid = wait_for_recorded(&root_path, "descendant.pid");
+        settle_dead(direct_pid, "the direct child");
+        assert!(
+            is_alive(descendant_pid)
+                .expect("the lingering descendant liveness must be inspectable"),
+            "the lingering descendant must still hold the output pipes before cancellation (pid \
+             {descendant_pid})"
+        );
+        cancel_token.cancel();
+        descendant_pid
+    });
+    let started = Instant::now();
+    let outcome = SystemRunner::default().run(&spec);
+    let descendant_pid = canceller
+        .join()
+        .expect("the canceller thread should finish");
+    assert!(
+        matches!(outcome, Err(MeasurementFailure::Cancelled { .. })),
+        "a cancelled drain must report cancellation, not wait out its grace: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancellation must stop drain collection promptly, took {:?}",
+        started.elapsed()
+    );
+    settle_dead(
+        descendant_pid,
+        "the lingering descendant after cancelled collection",
+    );
+}

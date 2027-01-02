@@ -5,7 +5,9 @@
 //! page is absent from the next fresh case, checks that a missing readiness
 //! marker times out as an error within the budget, and demonstrates the
 //! negative control: the same sentinel persists when one session is reused.
-//! It is ignored in ordinary runs and selected by `make width-browser`.
+//! An adapter drain guard waits through an assertion unwind and drains before
+//! survivor inspection. It is ignored in ordinary runs and selected by `make
+//! width-browser`.
 
 use std::{
     path::{Path, PathBuf},
@@ -14,7 +16,13 @@ use std::{
 };
 
 use gallus::{
-    agent_browser::{AgentBrowserAdapter, AgentBrowserConfig, CaseOwnership, scan_owned_processes},
+    agent_browser::{
+        AgentBrowserAdapter,
+        AgentBrowserConfig,
+        CaseOwnership,
+        DrainGuard,
+        scan_owned_processes,
+    },
     case::{CaseRequest, CaseResult, CaseStatus, Dpr, Scenario, Selector, Url, Viewport, check},
     contract::Contract,
 };
@@ -126,11 +134,14 @@ fn width_browser_fresh_sessions_and_isolation() {
         AgentBrowserConfig::new(paths.executable.clone(), paths.scratch.clone())
             .with_chrome(paths.chrome.clone()),
     );
+    let guard: DrainGuard = adapter.drain_guard();
     let mut sessions = assert_verdicts(&adapter, &server);
     sessions.extend(assert_storage_isolation(&adapter, &server));
     sessions.extend(assert_transforms_rejected(&adapter, &server));
     sessions.push(assert_missing_marker(&adapter, &server));
+    guard.drain();
     assert_no_survivors(&sessions);
+    drop(guard);
     let reused = reuse::reused_session(&paths, &server);
     assert_eq!(
         reused.as_deref(),

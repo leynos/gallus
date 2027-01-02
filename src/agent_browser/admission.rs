@@ -23,6 +23,16 @@ impl AdmissionGuard {
         }
     }
 
+    /// Keeps this admission held for the rest of the process because cleanup
+    /// left process ownership unverified.
+    ///
+    /// Consuming the guard without running its release action is the explicit
+    /// safe failure policy: no replacement browser case may be admitted while
+    /// an unverified tree could still be live. The owning adapter also
+    /// quarantines its slot, so repeated cases on that adapter report
+    /// `Quarantined` rather than `Busy`.
+    pub(crate) fn withhold(mut self) { self.release = None; }
+
     #[cfg(test)]
     const fn open() -> Self { Self { release: None } }
 }
